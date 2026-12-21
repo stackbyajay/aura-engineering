@@ -1,0 +1,6 @@
+services:
+  aura:
+    build: .
+    command: ["python3","-m","aura","doctor"]
+    volumes: ["aura-state:/app/state"]
+volumes: {aura-state: {}}
