@@ -3,3 +3,5 @@
 - MVP orchestrator CLI, persistent state, ring-buffer benchmark
 ## v0.1.0
 - Phase 0 research and architecture
+## v0.2.1
+Validation hardening: atomic/quarantined state, input validation, edge tests (16), C/RTOS-sim/perf/kernel-source benchmarks, honest NOT TESTED list.

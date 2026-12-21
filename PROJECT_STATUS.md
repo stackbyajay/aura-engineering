@@ -1,2 +1,2 @@
 # Status
-Phase 0 PASS, Phase 1 MVP PASS (local tests). VPS deploy: see docs/operations. Kernel/RTOS benchmarks NOT TESTED yet.
+v0.2.1 validated locally: 16 tests PASS. Kernel build/runtime, Docker, VPS deploy, patch-review benchmark: NOT TESTED (see docs/validation/validation-2026-12-22.md).
