@@ -1,0 +1,6 @@
+{
+  "frames": 2000000,
+  "median_fps": 30443837.0,
+  "min_ratio": 0.5,
+  "note": "Recorded by defect_injection.py --update-baseline. Machine-dependent: re-record on the target machine; the gate allows a 50% drop before failing."
+}
