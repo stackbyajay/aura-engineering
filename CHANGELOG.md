@@ -12,3 +12,6 @@ Best open-source projects/papers survey added (Paperclip, LangGraph, Temporal, O
 
 ## v0.2.2
 ChatGPT-review P0: VPS deploy documented as verified, Docker hardened (non-root user, .dockerignore, slim copy), MIT licence added, CI notes with intended workflow, README About/status. Docker build + CI still NOT TESTED.
+
+## Unreleased
+- Assignment 2: C11 embedded audio pipeline benchmark (1M frames, overload, ASan/UBSan).
