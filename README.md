@@ -10,9 +10,9 @@ Principles: plan first, research before building, reuse over reinvention,
 evidence over assumptions, independent verification (maker ≠ approver),
 honest PASS/FAIL/NOT TESTED reporting, versioned Git releases.
 
-Status: v0.3.0 — multi-agent execution engine (distinct agent
+Status: v0.4.0 — multi-agent execution engine (distinct agent
 invocations, dependency tasks, hash-chained evidence, verifier
-rejection/rework, no self-approval) + CLI, 26 tests.
+rejection/rework, no self-approval) + CLI, 35 tests.
 Demo: `PYTHONPATH=src python3 -m aura.workload state/demo` Deployed on Ajay's VPS (see
 `docs/operations/deploy.md`). Not production-ready; kernel/RTOS/
 hardware benchmarks are roadmap items, honestly marked NOT TESTED.

@@ -38,13 +38,14 @@ class Engine:
         self.state=self._load()
         self._recover()
     def _load(self):
-        if not self.state_path.exists(): return {"workflows":{},"tasks":{}}
+        if not self.state_path.exists(): return {"workflows":{},"tasks":{},"agents":{}}
         try: data=json.loads(self.state_path.read_text())
         except (json.JSONDecodeError,UnicodeDecodeError) as e:
             q=self.state_path.with_suffix(f".corrupt-{int(time.time())}")
             self.state_path.replace(q)
             raise EngineError(f"corrupt state quarantined to {q}: {e}") from e
         if not isinstance(data,dict) or "tasks" not in data: raise EngineError("invalid state shape")
+        data.setdefault("agents",{})
         return data
     def _save(self):
         fd,tmp=tempfile.mkstemp(dir=self.state_path.parent,suffix=".tmp")
@@ -62,11 +63,42 @@ class Engine:
         changed=False
         for t in self.state["tasks"].values():
             if t["status"]=="running":
-                t["status"]="ready"; t["assignee"]=None; changed=True
+                t["status"]="ready"; t["assignee"]=None; t["lease_expires"]=None; changed=True
                 self.log.append("recovered","engine",t["id"],{"reason":"running at load"})
         if changed: self._save()
+
+    def _canonical(self,agent_id):
+        a=str(agent_id).strip().lower()
+        for canon,info in self.state.get("agents",{}).items():
+            if a==canon or a in info.get("aliases",[]): return canon
+        return a
+    def register_agent(self,agent_id,aliases=(),role=None):
+        canon=str(agent_id).strip().lower()
+        def fn():
+            self.state.setdefault("agents",{})[canon]={"aliases":[str(x).strip().lower() for x in aliases],"role":role}
+            self.log.append("agent_registered",canon,canon,{"aliases":list(aliases)})
+            return canon
+        return self._locked(fn)
+    @staticmethod
+    def _validate_specs(specs):
+        ids=[s["id"] for s in specs]
+        if len(ids)!=len(set(ids)): raise EngineError("duplicate task id")
+        known=set(ids)
+        for s in specs:
+            for d in s.get("deps",[]):
+                if d not in known: raise EngineError(f"unknown dependency: {d}")
+        # cycle detection (DFS)
+        graph={s["id"]:list(s.get("deps",[])) for s in specs}; state={}
+        def visit(n,path):
+            if state.get(n)==1: raise EngineError("dependency cycle: "+"->".join(path+[n]))
+            if state.get(n)==2: return
+            state[n]=1
+            for d in graph[n]: visit(d,path+[n])
+            state[n]=2
+        for n in ids: visit(n,[])
     def submit_workflow(self,workflow_key,specs,agent_id="orchestrator"):
         """Idempotent: same workflow_key returns existing, no duplicates."""
+        self._validate_specs(specs)
         def fn():
             if workflow_key in self.state["workflows"]:
                 return self.state["workflows"][workflow_key]
@@ -76,40 +108,61 @@ class Engine:
                 self.state["tasks"][tid]={"id":tid,"title":s["title"],"role":s["role"],
                     "deps":[f"{workflow_key}:{d}" for d in s.get("deps",[])],
                     "status":"pending","assignee":None,"output":None,"output_hash":None,
-                    "attempts":0,"verdict":None}
+                    "attempts":0,"verdict":None,"lease_expires":None}
                 ids.append(tid)
             self.state["workflows"][workflow_key]=ids
             self.log.append("workflow_submitted",agent_id,workflow_key,{"tasks":ids})
             return ids
         return self._locked(fn)
-    def claim(self,task_id,agent_id,role):
+    def claim(self,task_id,agent_id,role,lease_seconds=300):
         def fn():
+            nonlocal agent_id
             t=self.state["tasks"].get(task_id)
             if not t: raise EngineError("unknown task")
             if t["role"]!=role: raise EngineError(f"role mismatch: need {t['role']}")
             for d in t["deps"]:
                 if self.state["tasks"][d]["status"]!="verified":
                     raise EngineError(f"dependency not verified: {d}")
+            agent_id=self._canonical(agent_id)
+            if t["status"]=="running" and t.get("lease_expires") and t["lease_expires"]<time.time():
+                self.log.append("lease_expired",agent_id,task_id,{"previous":t["assignee"]})
+                t["status"]="ready"; t["assignee"]=None
             if t["status"] not in ("pending","ready","rejected"):
                 raise EngineError(f"task not claimable: {t['status']}")
             t["status"]="running"; t["assignee"]=agent_id; t["attempts"]+=1
-            self.log.append("claimed",agent_id,task_id,{"attempt":t["attempts"]})
+            t["lease_expires"]=time.time()+lease_seconds
+            self.log.append("claimed",agent_id,task_id,{"attempt":t["attempts"],"lease_seconds":lease_seconds})
+            return dict(t)
+        return self._locked(fn)
+    def heartbeat(self,task_id,agent_id,extend_seconds=300):
+        def fn():
+            nonlocal agent_id
+            t=self.state["tasks"].get(task_id)
+            if not t or t["status"]!="running": raise EngineError("task not running")
+            if t["assignee"]!=self._canonical(agent_id): raise EngineError("only assignee may heartbeat")
+            t["lease_expires"]=time.time()+extend_seconds
+            self.log.append("heartbeat",t["assignee"],task_id,{})
             return dict(t)
         return self._locked(fn)
     def complete(self,task_id,agent_id,output):
         def fn():
+            nonlocal agent_id
             t=self.state["tasks"].get(task_id)
             if not t or t["status"]!="running": raise EngineError("task not running")
+            agent_id=self._canonical(agent_id)
             if t["assignee"]!=agent_id: raise EngineError("only assignee may complete")
-            t["output"]=output; t["output_hash"]=_hash(output); t["status"]="done"
+            if t.get("lease_expires") and t["lease_expires"]<time.time(): raise EngineError("lease expired")
+            t["output"]=output; t["output_hash"]=_hash(output); t["status"]="done"; t["lease_expires"]=None
             self.log.append("completed",agent_id,task_id,{"output_hash":t["output_hash"]})
             return dict(t)
         return self._locked(fn)
     def verify(self,task_id,verifier_id,approve,reason=""):
         def fn():
+            nonlocal verifier_id
             t=self.state["tasks"].get(task_id)
             if not t or t["status"]!="done": raise EngineError("task not awaiting verification")
-            if verifier_id==t["assignee"]: raise EngineError("self-approval forbidden: maker != verifier")
+            verifier_id=self._canonical(verifier_id)
+            if verifier_id==t["assignee"]: raise EngineError("self-approval forbidden: maker != verifier (alias-resolved)")
             if _hash(t["output"])!=t["output_hash"]: raise EngineError("output hash tampered")
             t["status"]="verified" if approve else "rejected"; t["verdict"]={"by":verifier_id,"approve":approve,"reason":reason}
             self.log.append("verified" if approve else "rejected",verifier_id,task_id,{"reason":reason,"output_hash":t["output_hash"]})

@@ -1,4 +1,6 @@
 # Changelog
+## v0.4.0
+Assignments 1-3 + improvements: lease/cycle/alias hardening, Ollama localhost LLM adapter with labelled mock fallback, paired baseline trials (team 2/2 vs single 0/2 defect catch), TSan PASS via setarch -R, synthetic kernel patch qualification (8/8 seeded, both majors). 35 tests PASS. NOT TESTED: real Ollama execution (not running in VM), real kernel/linux-next, hardware, Docker, CI.
 ## v0.3.0
 Assignment 1 multi-agent execution engine: distinct agent invocations, dependency-gated tasks, hash-chained evidence log, handoff hashes, verifier rejection/rework, no self-approval, concurrency/idempotency/recovery/corrupt-state tests, firmware manifest validation workload. 26 tests PASS. NOT TESTED: real LLM agents inside engine, hardware, kernel build, Docker build, CI.
 ## v0.2.0
