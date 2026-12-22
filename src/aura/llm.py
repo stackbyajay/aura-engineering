@@ -69,3 +69,22 @@ class LLMWorker:
         except json.JSONDecodeError: output={"result":text}
         if isinstance(output,dict): output.setdefault("provider",getattr(self.llm,"provider","unknown"))
         return self.engine.complete(task_id,self.agent_id,output)
+
+# --- v0.5 explicit execution modes: never silent downgrade ---
+from enum import Enum
+class ExecutionMode(Enum):
+    MOCK="MOCK"; REAL="REAL"; FAULT_INJECTION="FAULT_INJECTION"
+class FaultLLM:
+    provider="fault-injection"
+    def __init__(self,fault="timeout"): self.fault=fault
+    def generate(self,prompt,model=None):
+        if self.fault=="malformed": return "{not-json"
+        raise LLMError(f"injected fault: {self.fault}")
+def get_llm_for_mode(mode,**kw):
+    mode=ExecutionMode(mode)
+    if mode is ExecutionMode.MOCK: return MockLLM()
+    if mode is ExecutionMode.FAULT_INJECTION: return FaultLLM(kw.pop("fault","timeout"))
+    c=OllamaClient(**kw)
+    if not c.available():
+        raise LLMError("BLOCKED: REAL mode requires Ollama at localhost:11434; no mock downgrade")
+    return c
