@@ -10,9 +10,10 @@ Principles: plan first, research before building, reuse over reinvention,
 evidence over assumptions, independent verification (maker ≠ approver),
 honest PASS/FAIL/NOT TESTED reporting, versioned Git releases.
 
-Status: v0.2.x MVP — deterministic Python orchestrator CLI
-(`submit`/`status`/`doctor`/`demo`), persistent state, ring-buffer
-benchmark, 16 tests. Deployed on Ajay's VPS (see
+Status: v0.3.0 — multi-agent execution engine (distinct agent
+invocations, dependency tasks, hash-chained evidence, verifier
+rejection/rework, no self-approval) + CLI, 26 tests.
+Demo: `PYTHONPATH=src python3 -m aura.workload state/demo` Deployed on Ajay's VPS (see
 `docs/operations/deploy.md`). Not production-ready; kernel/RTOS/
 hardware benchmarks are roadmap items, honestly marked NOT TESTED.
 Existing projects (KRI patch review, n8n workflows) are customers of

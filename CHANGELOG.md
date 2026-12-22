@@ -1,4 +1,6 @@
 # Changelog
+## v0.3.0
+Assignment 1 multi-agent execution engine: distinct agent invocations, dependency-gated tasks, hash-chained evidence log, handoff hashes, verifier rejection/rework, no self-approval, concurrency/idempotency/recovery/corrupt-state tests, firmware manifest validation workload. 26 tests PASS. NOT TESTED: real LLM agents inside engine, hardware, kernel build, Docker build, CI.
 ## v0.2.0
 - MVP orchestrator CLI, persistent state, ring-buffer benchmark
 ## v0.1.0
