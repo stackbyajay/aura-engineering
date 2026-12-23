@@ -1756,6 +1756,16 @@
     }
    ],
    "source": "GOV-REV-026 parent label (exact definition pending); REV026 label only (pending intake)"
+  },
+  {
+   "id": "REV027",
+   "definition": "DEFINITION_PENDING: parent label OBS027 supplied for GOV-EVIDENCE-026 with no exact GOV-REV-027 report/definitions in workspace, either repo, registry or reviews/intake (coordinator grep verified); not invented, no closure claimed",
+   "severity": "P0",
+   "status": "OPEN",
+   "regression": "none - definition pending",
+   "fixture_refs": [],
+   "source": "OBS027 parent label (exact definition pending)",
+   "disposition_reason": "OPEN: exact OBS027/GOV-REV-027 definitions must be supplied via reviews/intake before closure can be claimed; packet026 instead fixes adjacent bypasses of packet025 fixes reproduced independently in both repos"
   }
  ],
  "superseded_history": [
@@ -1974,6 +1984,7 @@
   "GOV-EVIDENCE-024: REV024 + REV025 recorded DEFINITION_PENDING/OPEN (exact definitions not found in workspace/repos/intake/runtime DB, not invented; REV023 remains DEFINITION_PENDING). Practical: KRI ground-truth labelling 0/8 definitive + Phase2 UI test-isolation defect found; AURA mid-task requirement-change + baseline, criteria-change restart defect found.",
   "GOV-EVIDENCE-024/025/026 (KRI side): REV024-001 history pin, REV024-002 malformed IDs, REV025-001 evidence pseudo-contract, REV026-002 quota isolation (branch fix/gemini-quota-isolation), REV026-003 registry sync registered individually FIXED_PENDING_VERIFICATION from parent labels only (exact GOV-REV-024/025/026 definitions unavailable, not invented; durable intake and coordinator cross-repo sync pending); REV024/REV025 aggregates preserved in superseded_history.",
   "GOV-EVIDENCE-026 (AURA side): REV024-001/002 + REV025-001 + REV026-001/003 registered individually FIXED_PENDING_VERIFICATION from labels only (exact reviewer definitions unavailable, not invented; label definitions pinned in review_intake_check LABEL_REGISTERED_PENDING_INTAKE pending reviewer intake; aggregate REV024/REV025 placeholders preserved in superseded_history; REV023 remains DEFINITION_PENDING/OPEN). History notes digest-pinned append-only and baseline record hashes verified (REV024-001). Coordinator cross-repo (KRI) sync pending.",
-  "GOV-EVIDENCE-025 coordinator registry sync (REV026-003): diverged KRI/AURA registries (130 findings each; KRI-only REV026-002, AURA-only REV026-001) merged into one canonical byte-identical registry, 131 findings; REV024-001/002, REV025-001, REV026-003 union definitions preserving both reproduced behaviours, severity the higher of the two provisional severities; exact GOV-REV-024/025/026 definitions unavailable, labels only, not invented, closure not claimed, REVIEW PENDING; history_notes keep shared prefix plus both KRI-side and AURA-side notes plus this sync note, append-only pins updated deliberately in both checkers; REV024/REV025 aggregates preserved in superseded_history (union)."
+  "GOV-EVIDENCE-025 coordinator registry sync (REV026-003): diverged KRI/AURA registries (130 findings each; KRI-only REV026-002, AURA-only REV026-001) merged into one canonical byte-identical registry, 131 findings; REV024-001/002, REV025-001, REV026-003 union definitions preserving both reproduced behaviours, severity the higher of the two provisional severities; exact GOV-REV-024/025/026 definitions unavailable, labels only, not invented, closure not claimed, REVIEW PENDING; history_notes keep shared prefix plus both KRI-side and AURA-side notes plus this sync note, append-only pins updated deliberately in both checkers; REV024/REV025 aggregates preserved in superseded_history (union).",
+  "GOV-EVIDENCE-026 coordinator registry sync: REV027 aggregate registered OPEN/DEFINITION_PENDING from parent label OBS027 (exact definitions unavailable in any accessible source, not invented, closure not claimed); adjacent-bypass fixes to packet025 label fixes landed KRI 4151b55 and AURA 5030f3d with permanent regression tests; AURA label pin expanded to full-record digest; canonical registry 132 findings byte-identical KRI/AURA; REVIEW PENDING"
  ]
 }

@@ -89,8 +89,8 @@ does an id live in both findings and superseded_history
 without self-canonical supersession (adjacent probe);
 registry/intake canonical-id rules above are unchanged. Label-registered severity/source/regression/
 fixture_refs are not yet pin-bound (only definition+status);
-expanding LABEL_REGISTERED_PENDING_INTAKE to a full-record
-digest is a coordinator pin change, reported not done here.
+LABEL_REGISTERED_PENDING_INTAKE expanded to full-record
+digest in GOV-EVIDENCE-026 coordinator sync.
 
 REV026-003 registry sync: exact findings registered from a label
 only (exact reviewer definition unavailable, not invented) are
@@ -225,9 +225,9 @@ CANONICAL_INTAKE_PINS = {
 # baseline + anchor) cannot update these.
 CANONICAL_REGISTRY_PINS = {
     "registry_anchor.json":
-        "d6dfa623d018e58da804d207787798a766425f319336a1bee498cdb21cd8c503",
+        "a854b08c12e115635ea5923299fdde2d2baf768c3c713b5f760f8e3d6f4b06ee",
     "REGISTRY.md":
-        "c723dd82b844cfb2bc834d72975f29715f80bbb36efd05bfc7a1c795e4daec58",
+        "cec9c8343ef1f2e22740e8d3bb24b44577a80927328bad09ae46c1d49ef661ad",
 }
 
 # REV024-001 canonical history-note pins: ordered sha256 of each
@@ -257,21 +257,24 @@ CANONICAL_HISTORY_NOTE_PINS = (
     "57e50c9427843fd02abef87c61ace43be7d3dbb4f28a690017647a5978f3e59a",
     "fcdf56e556b716f81f08eb328512cfc4836b848870a91bf5ff7924409676bed2",
     "23c66c10827272181d708a4df09a8070e5bd84cda17807dc3280e53336964676",
+    "bae3216711d608a86703b7d5e37a614885dd5ac5d88066cb06f0ed9731b540e8",  # GOV-EVIDENCE-026 sync note
 )
 
 # REV026-003 label-registered findings pending reviewer intake:
-# finding id -> sha256 of the registered label+reproduced-
-# behaviour definition. Exact reviewer definitions were
+# finding id -> full-record digest (record_digest) of the
+# registered label finding (GOV-EVIDENCE-026: expanded from
+# definition-only so severity/source/regression/fixture_refs
+# substitution also fails). Exact reviewer definitions were
 # unavailable for these labels and are not invented; no intake
 # receipt exists for them. Only these ids/definitions are exempt
 # from intake coverage (see module docstring).
 LABEL_REGISTERED_PENDING_INTAKE = {
-    "REV024-001": "4390b20065fdba3b67cd4f5fbb0f1fa6275ba89c0e98be588f8ff4d15d7f46bd",
-    "REV024-002": "09e445b4a61fcc300462c7479ab3a09bdc839fccd8e92d23cd8468739069387e",
-    "REV025-001": "7b72819b94b4f2d92682ec57dea415ef3535c05c51cfe0c60c585e8306ed0617",
-    "REV026-001": "da4a29ddb9df756a33adf75e9a2b8236f0f5972ef3e3a6ebe6f370b6a442e553",
-    "REV026-002": "c86d05b20f30ad45d8e81725a9e22748178f78a602fe3927777453cab14e6641",
-    "REV026-003": "7cd7470b40341aa373d850dd7781af362af6bd234caf3c519555a4f106088cf5",
+    "REV024-001": "9ae80d54226fa75752ceb7d46c24aa020de69215823e2c44acac9586096bd52d",
+    "REV024-002": "45877a7f716df103e00672739591cce853722cc55024bf69ab6171701a780c6e",
+    "REV025-001": "68672a6326934269dc5b419eace79f2420b630e066b00ff5b0f4f782191d66dd",
+    "REV026-001": "9e8304311decd2a7a9a48c771be84836ac26e2d128fddb63c612a979cdb6e499",
+    "REV026-002": "a7318fda8dd12df7381df1e078e2c12ce08f3e57d937e9e98749673f3d09bfd9",
+    "REV026-003": "afeccc30b0512d3daef3f7089f41db92427c05ad40bbf6158af945379134341b",
 }
 
 
@@ -758,9 +761,7 @@ def _check(root):
             _entry.get("id"))
         if _pin is not None and (
                 not _nonempty_str(_entry.get("definition"))
-                or hashlib.sha256(
-                    _entry["definition"].encode()).hexdigest()
-                != _pin
+                or record_digest(_entry) != _pin
                 or _entry.get("status")
                 != "FIXED_PENDING_VERIFICATION"):
             failures.append(
