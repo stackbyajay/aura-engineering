@@ -47,7 +47,7 @@ m.complete("a", "eng1", {"x": 1}, evidence=[{"result": "PASS","dependency_mode":
 """ + BIND + """
 try:
     m.verify("a", "eng1", True, **bind)
-    raise AssertionError("self-approval allowed")
+    raise AssertionError("PROBE_ASSERT:self-approval allowed")
 except InvariantError:
     pass
 """},
@@ -58,12 +58,12 @@ except InvariantError:
 m = InvariantMachine(new_state(budget_limit=10)); m.register_agent("ver1",role="verifier"); m.register_agent("eng1",role="eng")
 m.submit("a", "eng", requires_real=True); c=m.claim("a", "eng1", "eng")
 m.complete("a", "eng1", {"x": 1},
-           evidence=[{"result": "PASS", "dependency_mode": "mock"}],
+           evidence=[{"result": "PASS", "dependency_mode": "mock", "exit_code": 0, "success": True}],
            lease_generation=c["lease_generation"])
 """ + BIND + """
 try:
     m.verify("a", "ver1", True, **bind)
-    raise AssertionError("mock satisfied real")
+    raise AssertionError("PROBE_ASSERT:mock satisfied real")
 except InvariantError:
     pass
 """},
@@ -73,7 +73,7 @@ except InvariantError:
      "probe": INV_PROBE_HEAD + """
 m = InvariantMachine(new_state(budget_limit=5))
 try:
-    m.spend(6); raise AssertionError("overspend allowed")
+    m.spend(6); raise AssertionError("PROBE_ASSERT:overspend allowed")
 except InvariantError:
     pass
 """},
@@ -84,7 +84,7 @@ except InvariantError:
 m = InvariantMachine(new_state(budget_limit=10))
 m.register_agent("eng1",role="eng"); m.submit("a", "eng"); m.submit("b", "eng", deps=["a"])
 try:
-    m.claim("b", "eng1", "eng"); raise AssertionError("unverified dep allowed")
+    m.claim("b", "eng1", "eng"); raise AssertionError("PROBE_ASSERT:unverified dep allowed")
 except InvariantError:
     pass
 """},
@@ -98,7 +98,7 @@ m.register_agent("eng1",role="eng"); m.submit("a", "eng"); c=m.claim("a", "eng1"
 now[0] = 2000.0
 try:
     m.complete("a", "eng1", {"x": 1}, lease_generation=c["lease_generation"])
-    raise AssertionError("expired lease completed")
+    raise AssertionError("PROBE_ASSERT:expired lease completed")
 except InvariantError:
     pass
 """},
@@ -110,7 +110,7 @@ m = InvariantMachine(new_state(budget_limit=10))
 m.submit("a", "eng", idempotency_key="k1")
 try:
     m.submit("b", "eng", idempotency_key="k1")
-    raise AssertionError("key reuse with other payload allowed")
+    raise AssertionError("PROBE_ASSERT:key reuse with other payload allowed")
 except InvariantError:
     pass
 """},
@@ -132,7 +132,7 @@ m = {"commit": "c1", "verdict": "GO", "implementer": "muse",
                    "accepted_by": "muse-dev"}],
      "metrics": {}, "execution": {}, "acceptance_criteria": {}}
 codes = {c for c, _ in validate(m)}
-assert "F08" in codes, f"alias accepted_by not flagged: {codes}"
+assert "F08" in codes, f"PROBE_ASSERT:alias accepted_by not flagged: {codes}"
 """},
     {"id": "M8-F18-gate-mock-real", "file": "tools/engineering/quality_gate.py",
      "old": 'if "real" not in modes:',
@@ -147,7 +147,7 @@ m = {"commit": "c1", "verdict": "CONDITIONAL GO", "implementer": "muse",
      "findings": [], "metrics": {}, "execution": {},
      "acceptance_criteria": {}}
 codes = {c for c, _ in validate(m)}
-assert "F18" in codes, f"mock-as-real not flagged: {codes}"
+assert "F18" in codes, f"PROBE_ASSERT:mock-as-real not flagged: {codes}"
 """},
 ]
 
@@ -157,8 +157,12 @@ import sys, traceback
 src = open(sys.argv[1]).read()
 try:
     exec(compile(src, "<probe>", "exec"), {"__name__": "__main__"})
-except AssertionError:
-    traceback.print_exc(); sys.exit(42)
+except AssertionError as _e:
+    # REV010-005: only the probe's own marked assertion counts as a
+    # killed mutant; an unrelated assertion inside mutant/probe setup
+    # is a harness ERROR, never KILLED.
+    traceback.print_exc()
+    sys.exit(42 if str(_e).startswith("PROBE_ASSERT:") else 43)
 except BaseException:
     traceback.print_exc(); sys.exit(43)
 """

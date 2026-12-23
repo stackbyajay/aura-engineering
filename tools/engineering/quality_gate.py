@@ -697,14 +697,18 @@ def validate(m):
     # and no failure/NOT_TESTED status, in any field.
     _FAIL_STATES = {"FAIL", "FAILED", "ERROR", "BLOCKED", "TIMED_OUT",
                     "TIMEOUT", "CANCELLED", "REJECTED", "NOT_TESTED",
-                    "UNVERIFIED", "SKIPPED", "NOT_RUN"}
+                    "UNVERIFIED", "SKIPPED", "NOT_RUN", "PENDING",
+                    "RUNNING", "QUEUED", "IN_PROGRESS", "WAITING",
+                    "UNKNOWN", "INCOMPLETE"}
     def _exec_failed(rec):
         if not isinstance(rec, dict): return "not an object"
         if rec.get("error"): return "carries error"
         if "success" in rec and rec["success"] is not True:
             return f"success={rec['success']!r} is not boolean true"
-        if "exit_code" in rec and rec["exit_code"] is not None:
+        if "exit_code" in rec:
             _ec = rec["exit_code"]
+            if _ec is None:
+                return "exit_code is null (incomplete, REV010-002)"
             if not isinstance(_ec, int) or isinstance(_ec, bool) or _ec != 0:
                 return f"exit_code={_ec!r} is not integer 0"
         for _k in ("status", "result", "state", "execution_status", "verdict"):
@@ -721,14 +725,22 @@ def validate(m):
                 v.append(("REV009-002", f"PASS evidence {_e.get('id')} is a failed/not-tested execution: {_why}"))
     if GO and _exec_failed(execution):
         v.append(("REV009-002", f"GO with failed/not-tested execution: {_exec_failed(execution)}"))
-    # REV009-005: human/criteria/review decisions bind to the current
-    # evidence generation; a decision predating fresh evidence is obsolete.
+    # REV009-005/REV010-001/004: every decision (review, human,
+    # compatibility/criteria) binds to the CURRENT evidence generation
+    # and criteria snapshot. Stripping generations does not evade: a GO
+    # manifest must declare the current generation and each decision
+    # must carry it exactly; outdated human approval never supports GO.
     def _gen(rec):
+        _vals = []
         for _k in ("evidence_generation", "generation", "criteria_generation"):
             if isinstance(rec, dict) and _k in rec:
                 _g = rec[_k]
-                return _g if isinstance(_g, int) and not isinstance(_g, bool) else "malformed"
-        return None
+                if not isinstance(_g, int) or isinstance(_g, bool):
+                    return "malformed"
+                _vals.append(_g)
+        if not _vals:
+            return None
+        return _vals[0] if len(set(_vals)) == 1 else "malformed"
     _cur_gen = _gen(m)
     for _e in evidence:
         _g = _gen(_e)
@@ -738,15 +750,42 @@ def validate(m):
             v.append(("REV009-005", f"evidence {_e.get('id')} generation malformed"))
     if _cur_gen == "malformed":
         v.append(("REV009-005", "manifest evidence_generation malformed")); _cur_gen = None
+    if GO and not isinstance(_cur_gen, int):
+        v.append(("REV009-005", "GO manifest does not declare current evidence generation; decisions are unbound"))
     if isinstance(_cur_gen, int) and (GO or review.get("status") == "COMPLETED"):
         if _gen(review) != _cur_gen:
-            v.append(("REV009-005", f"review decision generation {_gen(review)!r} != current evidence generation {_cur_gen} (obsolete/unbound)"))
-        _human_req9 = any(s.get("human_approval_required") is True
-                          for s in (m, review, approvals))
-        if _human_req9 and _gen(approvals) != _cur_gen and _gen(review) != _cur_gen:
-            v.append(("REV009-005", "human decision generation != current evidence generation"))
-        elif _human_req9 and "generation" in approvals and _gen(approvals) != _cur_gen:
-            v.append(("REV009-005", "human decision generation is obsolete"))
+            v.append(("REV010-001", f"previous review decision generation {_gen(review)!r} != current evidence generation {_cur_gen} (obsolete after fresh evidence/criteria revision)"))
+        _human_req9 = any(isinstance(s2, dict) and s2.get("human_approval_required") is True
+                          for s2 in (m, review, approvals))
+        if _human_req9 and _gen(approvals) != _cur_gen:
+            v.append(("REV010-004", f"outdated/unbound human approval generation {_gen(approvals)!r} != current {_cur_gen}; cannot support GO"))
+        for _dk in ("compatibility_review", "criteria_decision", "criteria_review"):
+            _dec = m.get(_dk)
+            if isinstance(_dec, dict) and _gen(_dec) != _cur_gen:
+                v.append(("REV009-005", f"obsolete {_dk} generation {_gen(_dec)!r} != current evidence generation {_cur_gen}"))
+    # REV010-001: previous review after criteria revision -- every
+    # criteria hash/revision declaration (manifest, acceptance_criteria,
+    # review, evidence) must agree; string revisions bind like hashes.
+    for _k in ("criteria_revision", "criteria_hash"):
+        _decls = {str(s2[_k]) for s2 in (m, ac0, review)
+                  if isinstance(s2, dict) and s2.get(_k) is not None}
+        _decls |= {str(_e[_k]) for _e in evidence if _e.get(_k) is not None}
+        if len(_decls) > 1:
+            v.append(("REV010-001", f"contradictory {_k} declarations {sorted(_decls)}: previous review/evidence under superseded criteria"))
+    # REV009-005: criteria/compatibility decisions nested in
+    # acceptance_criteria are generation-checked too.
+    if isinstance(_cur_gen, int):
+        for _dk in ("compatibility_review", "criteria_decision", "criteria_review"):
+            _dec = ac0.get(_dk) if isinstance(ac0, dict) else None
+            if isinstance(_dec, dict) and _gen(_dec) != _cur_gen:
+                v.append(("REV009-005", f"obsolete acceptance_criteria.{_dk} generation {_gen(_dec)!r} != current {_cur_gen}"))
+    # REV010-002: contradictory evidence -- any failed/incomplete item
+    # alongside PASS items blocks GO (failed+successful never qualifies).
+    if GO:
+        for _e in evidence:
+            _why2 = _exec_failed(_e)
+            if _why2 or str(_e.get("result") or "").strip().upper() in _FAIL_STATES:
+                v.append(("REV010-002", f"contradictory/incomplete evidence {_e.get('id')} cannot coexist with GO: {_why2 or _e.get('result')}"))
     # IV-012: mock/synthetic can never satisfy real levels L4-L8 (both gates)
     _REAL_LV = ("REAL", "L4", "L5", "L6", "L7", "L8")
     for _e in evidence:

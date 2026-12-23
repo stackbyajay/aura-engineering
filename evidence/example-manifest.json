@@ -1,5 +1,36 @@
-{"commit":"REPLACE_WITH_HEAD","verdict":"CONDITIONAL GO","implementer":"muse","review_required":true,
- "review":{"status":"REVIEW_PENDING"},"approvals":{"approver":"ajay"},
- "claims":[{"id":"EXAMPLE","status":"NOT_TESTED","evidence_ids":[]}],
- "evidence":[],"findings":[],"metrics":{"executed":0,"success_rate_percent":"N/A","builds_executed":0,"build_success_rate_percent":"N/A"},
- "execution":{"state":"BLOCKED"},"acceptance_criteria":{"weakened_during_implementation":false}}
+{
+  "commit": "REPLACE_WITH_HEAD",
+  "verdict": "CONDITIONAL GO",
+  "implementer": "muse",
+  "review_required": true,
+  "review": {
+    "status": "REVIEW_PENDING",
+    "evidence_generation": 1
+  },
+  "approvals": {
+    "approver": "ajay",
+    "evidence_generation": 1
+  },
+  "claims": [
+    {
+      "id": "EXAMPLE",
+      "status": "NOT_TESTED",
+      "evidence_ids": []
+    }
+  ],
+  "evidence": [],
+  "findings": [],
+  "metrics": {
+    "executed": 0,
+    "success_rate_percent": "N/A",
+    "builds_executed": 0,
+    "build_success_rate_percent": "N/A"
+  },
+  "execution": {
+    "state": "BLOCKED"
+  },
+  "acceptance_criteria": {
+    "weakened_during_implementation": false
+  },
+  "evidence_generation": 1
+}

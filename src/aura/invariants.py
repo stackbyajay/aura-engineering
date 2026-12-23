@@ -45,7 +45,10 @@ REVIEWER_ROLES = {"verifier", "reviewer", "approver", "human"}
 HUMAN_ROLES = {"human", "approver"}
 FAILURE_STATES = {"FAIL", "FAILED", "ERROR", "BLOCKED", "TIMED_OUT",
                   "TIMEOUT", "CANCELLED", "REJECTED", "NOT_TESTED",
-                  "UNVERIFIED", "SKIPPED", "NOT_RUN"}
+                  "UNVERIFIED", "SKIPPED", "NOT_RUN",
+                  # REV010-002: incomplete execution never qualifies
+                  "PENDING", "RUNNING", "QUEUED", "IN_PROGRESS",
+                  "WAITING", "UNKNOWN", "INCOMPLETE"}
 NON_QUALIFYING_PROVIDERS = {"fault-injection", "unknown", "error", "failed"}
 # Evidence fields stamped server-side at complete/add_evidence; the core
 # identity of an evidence item excludes them (stale-evidence detection).
@@ -200,14 +203,21 @@ def execution_failure(record):
         return f"record carries error {record.get('error')!r}"
     if "success" in record and record["success"] is not True:
         return f"success={record['success']!r} is not boolean true"
-    if "exit_code" in record and record["exit_code"] is not None:
+    if "exit_code" in record:
         ec = record["exit_code"]
+        if ec is None:
+            return "exit_code is null (incomplete execution, REV010-002)"
         if not _is_int(ec) or ec != 0:
             return f"exit_code={ec!r} is not integer 0"
     for key in ("status", "result", "state", "execution_status", "verdict"):
         val = record.get(key)
         if isinstance(val, str) and val.strip().upper() in FAILURE_STATES:
             return f"{key}={val!r} is a failure/not-tested state"
+    nested = record.get("execution")
+    if isinstance(nested, dict):
+        nf = execution_failure(nested)
+        if nf:
+            return f"nested execution: {nf}"
     provider = record.get("provider")
     if isinstance(provider, str) and provider.strip().lower() in \
             NON_QUALIFYING_PROVIDERS:
@@ -365,6 +375,7 @@ def accept_task(state, task_id, verifier_id, approve, reason="",
                 expected_output_hash=None, expected_attempt=None,
                 expected_lease_generation=None,
                 expected_criteria_hash=None, expected_criteria_version=None,
+                expected_evidence_generation=None,
                 human_approver=None, human_approved=None,
                 human_approval_required=None,
                 evidence_chain=None, evidence_anchor=None,
@@ -497,6 +508,15 @@ def accept_task(state, task_id, verifier_id, approve, reason="",
         elif human is not None and human_approved is not True:
             raise InvariantError("I01", "human approver named without "
                                          "human_approved=true")
+        # REV009-005/REV010-004: decision bound to evidence generation;
+        # a human/review decision predating fresh evidence is obsolete.
+        if expected_evidence_generation is not None and (
+                not _is_int(expected_evidence_generation)
+                or expected_evidence_generation
+                != task.get("evidence_generation", 0)):
+            raise InvariantError(
+                "I09", "obsolete decision: evidence generation changed "
+                       "since review/human approval")
         # --- qualifying execution (005) ---
         failure = output_failure(task.get("output"))
         if failure:
@@ -514,6 +534,11 @@ def accept_task(state, task_id, verifier_id, approve, reason="",
                     raise InvariantError("I02", "evidence items must be objects")
                 if e.get("result") != "PASS":
                     raise InvariantError("I02", "evidence result is not PASS")
+                _ef = execution_failure(e)
+                if _ef:
+                    raise InvariantError(
+                        "I02", "contradictory/incomplete evidence cannot "
+                               f"qualify (REV010-002): {_ef}")
                 if e.get("output_hash") not in (None, task.get("output_hash")):
                     raise InvariantError("I02", "evidence bound to another output")
             qualifying = _qualifying_evidence(state, task)
@@ -548,6 +573,11 @@ def accept_task(state, task_id, verifier_id, approve, reason="",
             if task.get("requires_real"):
                 pool = qualifying or [e for e in evidence
                                       if not execution_failure(e)]
+                # REV010-002 explicit positive qualification: a bare
+                # PASS label with no command/exit/success never qualifies
+                pool = [e for e in pool
+                        if e.get("exit_code") == 0
+                        or e.get("success") is True]
                 if not any(e.get("dependency_mode") == "real" for e in pool):
                     raise InvariantError(
                         "I10", "mock evidence cannot satisfy real requirement")
@@ -802,6 +832,14 @@ class InvariantMachine:
         t["evidence"] = stamped
         t["evidence_generation"] = t.get("evidence_generation", 0) + 1
         t["compatibility_review"] = None
+        if t.get("criteria_hash") != self.state.get("criteria_hash") \
+                or t.get("criteria_version") != \
+                self.state.get("criteria_version", 1):
+            # REV010-001/REV009-005: produced under superseded criteria
+            t["stale_criteria"] = True
+            t["stale_evidence_hashes"] = [
+                _evidence_core_hash(e) for e in stamped]
+            t["verdict"] = None
         t["status"] = "done"
         t["lease_expires"] = None
         return copy.deepcopy(t)
@@ -927,6 +965,10 @@ class InvariantMachine:
         # core hashes so the same stale evidence cannot restore verified;
         # compatibility reviews are voided.
         for t in self.state["tasks"].values():
+            if t["status"] == "running":
+                t["stale_criteria"] = True
+                t["compatibility_review"] = None
+                t["verdict"] = None
             if t["status"] in ("verified", "done"):
                 t["status"] = "done"; t["verdict"] = None
                 t["stale_criteria"] = True

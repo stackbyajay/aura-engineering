@@ -1,469 +1,525 @@
 {
-  "registry_version": 1,
-  "findings": [
-    {
-      "id": "DEF001",
-      "definition": "verdict-only/empty GO; all-N/A GO, unjustified mandatory N/A",
-      "severity": "P0",
-      "status": "FIXED_PENDING_VERIFICATION",
-      "regression": "test_def001*",
-      "source": "GOV-REV-003..007"
-    },
-    {
-      "id": "DEF002",
-      "definition": "evidence commit/exit_code stripped",
-      "severity": "P0",
-      "status": "FIXED_PENDING_VERIFICATION",
-      "regression": "test_def002*",
-      "source": "GOV-REV-003..007"
-    },
-    {
-      "id": "DEF003",
-      "definition": "wrong project/task/contract/criteria-version evidence",
-      "severity": "P0",
-      "status": "FIXED_PENDING_VERIFICATION",
-      "regression": "test_def003*",
-      "source": "GOV-REV-003..007"
-    },
-    {
-      "id": "DEF004",
-      "definition": "mandatory-default drift KRI/AURA",
-      "severity": "P0",
-      "status": "FIXED_PENDING_VERIFICATION",
-      "regression": "test_def004*",
-      "source": "GOV-REV-003..007"
-    },
-    {
-      "id": "DEF005",
-      "definition": "AURA I09 stale verified + maker criteria reviewer",
-      "severity": "P0",
-      "status": "FIXED_PENDING_VERIFICATION",
-      "regression": "test_def005*, TestDEF005I09 (AURA)",
-      "source": "GOV-REV-003..007"
-    },
-    {
-      "id": "NEW001",
-      "definition": "integration_level case regression: mock L4/L5/L7 accepted",
-      "severity": "P0",
-      "status": "FIXED_PENDING_VERIFICATION",
-      "regression": "test_new001_mock_l4_any_case",
-      "source": "GOV-REV-003..007"
-    },
-    {
-      "id": "NEW002",
-      "definition": "malformed nested evidence ids crash validator",
-      "severity": "P1",
-      "status": "FIXED_PENDING_VERIFICATION",
-      "regression": "test_new002_malformed_nested_ids_no_crash",
-      "source": "GOV-REV-003..007"
-    },
-    {
-      "id": "NEW003",
-      "definition": "whitespace-only reviewer accepted",
-      "severity": "P1",
-      "status": "FIXED_PENDING_VERIFICATION",
-      "regression": "test_new003_whitespace_reviewer",
-      "source": "GOV-REV-003..007"
-    },
-    {
-      "id": "NEW004",
-      "definition": "completed review NO-GO not blocking GO",
-      "severity": "P1",
-      "status": "FIXED_PENDING_VERIFICATION",
-      "regression": "test_new004_review_nogo_blocks_go",
-      "source": "GOV-REV-003..007"
-    },
-    {
-      "id": "ALT001",
-      "definition": "review not bound project/task/criteria (was mislabelled NEW001 in packet003)",
-      "severity": "P1",
-      "status": "FIXED_PENDING_VERIFICATION",
-      "regression": "test_new001_review_unbound",
-      "source": "GOV-REV-003..007"
-    },
-    {
-      "id": "ALT002",
-      "definition": "PASS evidence without command (was NEW002)",
-      "severity": "P1",
-      "status": "FIXED_PENDING_VERIFICATION",
-      "regression": "test_new002_pass_no_command",
-      "source": "GOV-REV-003..007"
-    },
-    {
-      "id": "ALT003",
-      "definition": "criteria change self-review (was NEW003)",
-      "severity": "P1",
-      "status": "FIXED_PENDING_VERIFICATION",
-      "regression": "test_new003_criteria_self_review",
-      "source": "GOV-REV-003..007"
-    },
-    {
-      "id": "ALT004",
-      "definition": "VERIFIED_CLOSED without bound PASS evidence (was NEW004)",
-      "severity": "P1",
-      "status": "FIXED_PENDING_VERIFICATION",
-      "regression": "test_new004_closed_without_evidence",
-      "source": "GOV-REV-003..007"
-    },
-    {
-      "id": "NEW005",
-      "definition": "null/non-bool mandatory/real_required/review_required silently optional; non-string N/A justification",
-      "severity": "P0",
-      "status": "FIXED_PENDING_VERIFICATION",
-      "regression": "test_new005_mandatory_non_bool",
-      "source": "GOV-REV-003..007"
-    },
-    {
-      "id": "NEW006",
-      "definition": "missing/CONDITIONAL/unknown/rejecting-variant review decision supports GO; decision masks verdict",
-      "severity": "P0",
-      "status": "FIXED_PENDING_VERIFICATION",
-      "regression": "test_new006_review_decision_variants",
-      "source": "GOV-REV-003..007"
-    },
-    {
-      "id": "NEW007",
-      "definition": "list/blank identity (approvals/implementer/aliases/change_reviewed_by/closed_by/accepted_by) evades self-approval",
-      "severity": "P1",
-      "status": "FIXED_PENDING_VERIFICATION",
-      "regression": "test_new007_identity_type_confusion",
-      "source": "GOV-REV-003..007"
-    },
-    {
-      "id": "NEW008",
-      "definition": "mock/synthetic level L4+ (no integration_level) satisfies real/deployment levels; L4+ PASS without dependency_mode=real; invalid integration_level",
-      "severity": "P0",
-      "status": "FIXED_PENDING_VERIFICATION",
-      "regression": "test_new008_mock_levels",
-      "source": "GOV-REV-003..007"
-    },
-    {
-      "id": "NEW009",
-      "definition": "stripped contract/criteria binding on evidence/review; blank/non-string project/task/commit/criteria/contract identity",
-      "severity": "P0",
-      "status": "FIXED_PENDING_VERIFICATION",
-      "regression": "test_new009_contract_criteria_binding",
-      "source": "GOV-REV-003..007"
-    },
-    {
-      "id": "NEW010",
-      "definition": "malformed typed fields crash validator or bypass (severity/kind/level list, string numerics/timestamps/artifact)",
-      "severity": "P1",
-      "status": "FIXED_PENDING_VERIFICATION",
-      "regression": "test_new010_malformed_types_no_crash",
-      "source": "GOV-REV-003..007"
-    },
-    {
-      "id": "NEW011",
-      "definition": "GO with all mandatory N/A (justified) + only optional PASS; no mandatory PASS",
-      "severity": "P1",
-      "status": "FIXED_PENDING_VERIFICATION",
-      "regression": "test_new011_no_mandatory_pass",
-      "source": "GOV-REV-003..007"
-    },
-    {
-      "id": "REV007-001",
-      "definition": "unregistered AURA reviewer approves work",
-      "severity": "P0",
-      "status": "FIXED_PENDING_VERIFICATION",
-      "regression": "test_rev007 test_001",
-      "source": "GOV-REV-003..007"
-    },
-    {
-      "id": "REV007-002",
-      "definition": "approve=\"false\" string approves via truthiness",
-      "severity": "P0",
-      "status": "FIXED_PENDING_VERIFICATION",
-      "regression": "test_002",
-      "source": "GOV-REV-003..007"
-    },
-    {
-      "id": "REV007-003",
-      "definition": "obsolete review of output V1 approves V2",
-      "severity": "P0",
-      "status": "FIXED_PENDING_VERIFICATION",
-      "regression": "test_003 expected_output_hash/attempt",
-      "source": "GOV-REV-003..007"
-    },
-    {
-      "id": "REV007-004",
-      "definition": "workflow runner RESULT PASS despite failed evidence chain",
-      "severity": "P0",
-      "status": "FIXED_PENDING_VERIFICATION",
-      "regression": "scripts/workflow_runner.py --tamper exit1",
-      "source": "GOV-REV-003..007"
-    },
-    {
-      "id": "REV007-005",
-      "definition": "provider reporting misidentifies mock as Ollama",
-      "severity": "P1",
-      "status": "FIXED_PENDING_VERIFICATION",
-      "regression": "test_005 provider forced",
-      "source": "GOV-REV-003..007"
-    },
-    {
-      "id": "REV008-001",
-      "definition": "alias collision defeats maker independence (same principal under alias verifies own work)",
-      "severity": "P0",
-      "status": "FIXED_PENDING_VERIFICATION",
-      "regression": "test_rev008 test_001_*",
-      "source": "GOV-REV-008"
-    },
-    {
-      "id": "REV008-002",
-      "definition": "old approval survives identical-output retry when attempt binding omitted",
-      "severity": "P0",
-      "status": "FIXED_PENDING_VERIFICATION",
-      "regression": "test_rev008 test_002_*",
-      "source": "GOV-REV-008"
-    },
-    {
-      "id": "REV008-003",
-      "definition": "emptied/truncated evidence chain qualifies",
-      "severity": "P0",
-      "status": "FIXED_PENDING_VERIFICATION",
-      "regression": "test_rev008 test_003_*",
-      "source": "GOV-REV-008"
-    },
-    {
-      "id": "REV008-004",
-      "definition": "expired worker completes reassigned attempt under same identity (no lease generation)",
-      "severity": "P0",
-      "status": "FIXED_PENDING_VERIFICATION",
-      "regression": "test_rev008 test_004_*",
-      "source": "GOV-REV-008"
-    },
-    {
-      "id": "REV008-005",
-      "definition": "provider-failure output becomes verified",
-      "severity": "P0",
-      "status": "FIXED_PENDING_VERIFICATION",
-      "regression": "test_rev008 test_005_*",
-      "source": "GOV-REV-008"
-    },
-    {
-      "id": "REV008-006",
-      "definition": "contradictory human-approval flags (validator + acceptance coordinate format)",
-      "severity": "P0",
-      "status": "FIXED_PENDING_VERIFICATION",
-      "regression": "test_rev008 test_006_*",
-      "source": "GOV-REV-008"
-    },
-    {
-      "id": "REV008-007",
-      "definition": "mock/Ollama subclass reports provider ollama",
-      "severity": "P1",
-      "status": "FIXED_PENDING_VERIFICATION",
-      "regression": "test_rev008 test_mock_subclass_*",
-      "source": "GOV-REV-008"
-    },
-    {
-      "id": "REV008-008",
-      "definition": "tampered criteria-version not audit-visible",
-      "severity": "P1",
-      "status": "FIXED_PENDING_VERIFICATION",
-      "regression": "test_rev008 test_tampered_criteria_version_audited",
-      "source": "GOV-REV-008"
-    },
-    {
-      "id": "REV008-009",
-      "definition": "mutation classification conflates KILLED/SURVIVED/ERROR/INVALID/TIMEOUT/NOT_RUN",
-      "severity": "P1",
-      "status": "FIXED_PENDING_VERIFICATION",
-      "regression": "test_rev008 test_mutation_classification_*",
-      "source": "GOV-REV-008"
-    },
-    {
-      "id": "REV009-001",
-      "definition": "review binding reused across different tasks/contracts",
-      "severity": "P0",
-      "status": "FIXED_PENDING_VERIFICATION",
-      "regression": "test_rev009 test_001_* (AURA+KRI validator)",
-      "source": "GOV-REV-009"
-    },
-    {
-      "id": "REV009-002",
-      "definition": "failed subprocess/NOT_TESTED/success=False execution can satisfy a real-required task",
-      "severity": "P0",
-      "status": "FIXED_PENDING_VERIFICATION",
-      "regression": "test_rev009 test_002_* (AURA+KRI validator)",
-      "source": "GOV-REV-009"
-    },
-    {
-      "id": "REV009-003",
-      "definition": "runner accepts deletion of the final evidence event",
-      "severity": "P0",
-      "status": "FIXED_PENDING_VERIFICATION",
-      "regression": "test_rev009 test_003_*",
-      "source": "GOV-REV-009"
-    },
-    {
-      "id": "REV009-004",
-      "definition": "evidence append and state persistence are not atomic, leaving persistent inconsistency after a save failure",
-      "severity": "P0",
-      "status": "FIXED_PENDING_VERIFICATION",
-      "regression": "test_rev009 test_004_*",
-      "source": "GOV-REV-009"
-    },
-    {
-      "id": "REV009-005",
-      "definition": "obsolete criteria decision survives after fresh evidence is added",
-      "severity": "P0",
-      "status": "FIXED_PENDING_VERIFICATION",
-      "regression": "test_rev009 test_005_* (AURA+KRI validator)",
-      "source": "GOV-REV-009"
-    },
-    {
-      "id": "REV009-006",
-      "definition": "mutation classifier credits a RuntimeError containing AssertionError text as a killed mutant",
-      "severity": "P1",
-      "status": "FIXED_PENDING_VERIFICATION",
-      "regression": "test_rev009 test_006_* (AURA+KRI)",
-      "source": "GOV-REV-009"
-    },
-    {
-      "id": "REV009-007",
-      "definition": "existing principal roles can still be reassigned through ordinary registration",
-      "severity": "P0",
-      "status": "FIXED_PENDING_VERIFICATION",
-      "regression": "test_rev009 test_007_*",
-      "source": "GOV-REV-009"
-    },
-    {
-      "id": "REV009-008",
-      "definition": "idempotency key reuse with different workflow requirements silently returns the original workflow",
-      "severity": "P1",
-      "status": "FIXED_PENDING_VERIFICATION",
-      "regression": "test_rev009 test_008_*",
-      "source": "GOV-REV-009"
-    },
-    {
-      "id": "IV-001",
-      "definition": "unicode identity collision (fullwidth/zero-width maker as verifier)",
-      "severity": "P0",
-      "status": "FIXED_PENDING_VERIFICATION",
-      "regression": "test_iv test_iv001_* (AURA+KRI gate)",
-      "source": "GOV-REV-009 IV"
-    },
-    {
-      "id": "IV-002",
-      "definition": "Engine bypasses I06 (reject->claim->complete identical output verifies)",
-      "severity": "P0",
-      "status": "FIXED_PENDING_VERIFICATION",
-      "regression": "test_iv test_iv002_*",
-      "source": "GOV-REV-009 IV"
-    },
-    {
-      "id": "IV-003",
-      "definition": "Engine task-id colon collision overwrites",
-      "severity": "P1",
-      "status": "FIXED_PENDING_VERIFICATION",
-      "regression": "test_iv test_iv003_*",
-      "source": "GOV-REV-009 IV"
-    },
-    {
-      "id": "IV-004",
-      "definition": "budget NaN/bool/string spend validation",
-      "severity": "P1",
-      "status": "FIXED_PENDING_VERIFICATION",
-      "regression": "test_iv test_iv004_*",
-      "source": "GOV-REV-009 IV"
-    },
-    {
-      "id": "IV-005",
-      "definition": "NaN lease + unregistered maker claim",
-      "severity": "P0",
-      "status": "FIXED_PENDING_VERIFICATION",
-      "regression": "test_iv test_iv005_*",
-      "source": "GOV-REV-009 IV"
-    },
-    {
-      "id": "IV-006",
-      "definition": "complete() partial mutation on failure",
-      "severity": "P1",
-      "status": "FIXED_PENDING_VERIFICATION",
-      "regression": "test_iv test_iv006_*",
-      "source": "GOV-REV-009 IV"
-    },
-    {
-      "id": "IV-007",
-      "definition": "criteria change reviewed by future maker",
-      "severity": "P1",
-      "status": "FIXED_PENDING_VERIFICATION",
-      "regression": "test_iv test_iv007_*",
-      "source": "GOV-REV-009 IV"
-    },
-    {
-      "id": "IV-008",
-      "definition": "role type confusion crash instead of InvariantError",
-      "severity": "P1",
-      "status": "FIXED_PENDING_VERIFICATION",
-      "regression": "test_iv test_iv008_*",
-      "source": "GOV-REV-009 IV"
-    },
-    {
-      "id": "IV-009",
-      "definition": "persistence tamper on reload (anchor None re-blesses truncation; criteria binding deletion recomputed)",
-      "severity": "P0",
-      "status": "FIXED_PENDING_VERIFICATION",
-      "regression": "test_iv test_iv009_*",
-      "source": "GOV-REV-009 IV"
-    },
-    {
-      "id": "IV-010",
-      "definition": "design-level finding (definition held in verifier packet; not redefined here)",
-      "severity": "P1",
-      "status": "OPEN_DESIGN",
-      "regression": "none - design decision required",
-      "source": "GOV-REV-009 IV"
-    },
-    {
-      "id": "IV-011",
-      "definition": "chain rejection event ignored in _validate_chain",
-      "severity": "P1",
-      "status": "FIXED_PENDING_VERIFICATION",
-      "regression": "test_iv test_iv011_*",
-      "source": "GOV-REV-009 IV"
-    },
-    {
-      "id": "IV-012",
-      "definition": "AURA gate mock L6/L8 satisfies real (real levels L4-L8 both gates)",
-      "severity": "P0",
-      "status": "FIXED_PENDING_VERIFICATION",
-      "regression": "test_iv012_* (AURA+KRI gate)",
-      "source": "GOV-REV-009 IV"
-    },
-    {
-      "id": "IV-013",
-      "definition": "KRI gate contradictory criteria hash/human approver declarations",
-      "severity": "P1",
-      "status": "FIXED_PENDING_VERIFICATION",
-      "regression": "test_iv013_* (AURA+KRI gate)",
-      "source": "GOV-REV-009 IV"
-    },
-    {
-      "id": "IV-014",
-      "definition": "gate type-confusion crashes instead of violations",
-      "severity": "P1",
-      "status": "FIXED_PENDING_VERIFICATION",
-      "regression": "test_iv014_* (AURA+KRI gate)",
-      "source": "GOV-REV-009 IV"
-    },
-    {
-      "id": "IV-015",
-      "definition": "design-level finding (definition held in verifier packet; not redefined here)",
-      "severity": "P1",
-      "status": "OPEN_DESIGN",
-      "regression": "none - design decision required",
-      "source": "GOV-REV-009 IV"
-    },
-    {
-      "id": "IV-016",
-      "definition": "metrics passed>executed, progress percent mismatch, duplicate finding ids",
-      "severity": "P1",
-      "status": "FIXED_PENDING_VERIFICATION",
-      "regression": "test_iv016_* (AURA+KRI gate)",
-      "source": "GOV-REV-009 IV"
-    }
-  ]
+ "registry_version": 1,
+ "findings": [
+  {
+   "id": "DEF001",
+   "definition": "verdict-only/empty GO; all-N/A GO, unjustified mandatory N/A",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_def001*",
+   "source": "GOV-REV-003..007"
+  },
+  {
+   "id": "DEF002",
+   "definition": "evidence commit/exit_code stripped",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_def002*",
+   "source": "GOV-REV-003..007"
+  },
+  {
+   "id": "DEF003",
+   "definition": "wrong project/task/contract/criteria-version evidence",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_def003*",
+   "source": "GOV-REV-003..007"
+  },
+  {
+   "id": "DEF004",
+   "definition": "mandatory-default drift KRI/AURA",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_def004*",
+   "source": "GOV-REV-003..007"
+  },
+  {
+   "id": "DEF005",
+   "definition": "AURA I09 stale verified + maker criteria reviewer",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_def005*, TestDEF005I09 (AURA)",
+   "source": "GOV-REV-003..007"
+  },
+  {
+   "id": "NEW001",
+   "definition": "integration_level case regression: mock L4/L5/L7 accepted",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_new001_mock_l4_any_case",
+   "source": "GOV-REV-003..007"
+  },
+  {
+   "id": "NEW002",
+   "definition": "malformed nested evidence ids crash validator",
+   "severity": "P1",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_new002_malformed_nested_ids_no_crash",
+   "source": "GOV-REV-003..007"
+  },
+  {
+   "id": "NEW003",
+   "definition": "whitespace-only reviewer accepted",
+   "severity": "P1",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_new003_whitespace_reviewer",
+   "source": "GOV-REV-003..007"
+  },
+  {
+   "id": "NEW004",
+   "definition": "completed review NO-GO not blocking GO",
+   "severity": "P1",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_new004_review_nogo_blocks_go",
+   "source": "GOV-REV-003..007"
+  },
+  {
+   "id": "ALT001",
+   "definition": "review not bound project/task/criteria (was mislabelled NEW001 in packet003)",
+   "severity": "P1",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_new001_review_unbound",
+   "source": "GOV-REV-003..007"
+  },
+  {
+   "id": "ALT002",
+   "definition": "PASS evidence without command (was NEW002)",
+   "severity": "P1",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_new002_pass_no_command",
+   "source": "GOV-REV-003..007"
+  },
+  {
+   "id": "ALT003",
+   "definition": "criteria change self-review (was NEW003)",
+   "severity": "P1",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_new003_criteria_self_review",
+   "source": "GOV-REV-003..007"
+  },
+  {
+   "id": "ALT004",
+   "definition": "VERIFIED_CLOSED without bound PASS evidence (was NEW004)",
+   "severity": "P1",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_new004_closed_without_evidence",
+   "source": "GOV-REV-003..007"
+  },
+  {
+   "id": "NEW005",
+   "definition": "null/non-bool mandatory/real_required/review_required silently optional; non-string N/A justification",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_new005_mandatory_non_bool",
+   "source": "GOV-REV-003..007"
+  },
+  {
+   "id": "NEW006",
+   "definition": "missing/CONDITIONAL/unknown/rejecting-variant review decision supports GO; decision masks verdict",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_new006_review_decision_variants",
+   "source": "GOV-REV-003..007"
+  },
+  {
+   "id": "NEW007",
+   "definition": "list/blank identity (approvals/implementer/aliases/change_reviewed_by/closed_by/accepted_by) evades self-approval",
+   "severity": "P1",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_new007_identity_type_confusion",
+   "source": "GOV-REV-003..007"
+  },
+  {
+   "id": "NEW008",
+   "definition": "mock/synthetic level L4+ (no integration_level) satisfies real/deployment levels; L4+ PASS without dependency_mode=real; invalid integration_level",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_new008_mock_levels",
+   "source": "GOV-REV-003..007"
+  },
+  {
+   "id": "NEW009",
+   "definition": "stripped contract/criteria binding on evidence/review; blank/non-string project/task/commit/criteria/contract identity",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_new009_contract_criteria_binding",
+   "source": "GOV-REV-003..007"
+  },
+  {
+   "id": "NEW010",
+   "definition": "malformed typed fields crash validator or bypass (severity/kind/level list, string numerics/timestamps/artifact)",
+   "severity": "P1",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_new010_malformed_types_no_crash",
+   "source": "GOV-REV-003..007"
+  },
+  {
+   "id": "NEW011",
+   "definition": "GO with all mandatory N/A (justified) + only optional PASS; no mandatory PASS",
+   "severity": "P1",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_new011_no_mandatory_pass",
+   "source": "GOV-REV-003..007"
+  },
+  {
+   "id": "REV007-001",
+   "definition": "unregistered AURA reviewer approves work",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_rev007 test_001",
+   "source": "GOV-REV-003..007"
+  },
+  {
+   "id": "REV007-002",
+   "definition": "approve=\"false\" string approves via truthiness",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_002",
+   "source": "GOV-REV-003..007"
+  },
+  {
+   "id": "REV007-003",
+   "definition": "obsolete review of output V1 approves V2",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_003 expected_output_hash/attempt",
+   "source": "GOV-REV-003..007"
+  },
+  {
+   "id": "REV007-004",
+   "definition": "workflow runner RESULT PASS despite failed evidence chain",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "scripts/workflow_runner.py --tamper exit1",
+   "source": "GOV-REV-003..007"
+  },
+  {
+   "id": "REV007-005",
+   "definition": "provider reporting misidentifies mock as Ollama",
+   "severity": "P1",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_005 provider forced",
+   "source": "GOV-REV-003..007"
+  },
+  {
+   "id": "REV008-001",
+   "definition": "alias collision defeats maker independence (same principal under alias verifies own work)",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_rev008 test_001_*",
+   "source": "GOV-REV-008"
+  },
+  {
+   "id": "REV008-002",
+   "definition": "old approval survives identical-output retry when attempt binding omitted",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_rev008 test_002_*",
+   "source": "GOV-REV-008"
+  },
+  {
+   "id": "REV008-003",
+   "definition": "emptied/truncated evidence chain qualifies",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_rev008 test_003_*",
+   "source": "GOV-REV-008"
+  },
+  {
+   "id": "REV008-004",
+   "definition": "expired worker completes reassigned attempt under same identity (no lease generation)",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_rev008 test_004_*",
+   "source": "GOV-REV-008"
+  },
+  {
+   "id": "REV008-005",
+   "definition": "provider-failure output becomes verified",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_rev008 test_005_*",
+   "source": "GOV-REV-008"
+  },
+  {
+   "id": "REV008-006",
+   "definition": "contradictory human-approval flags (validator + acceptance coordinate format)",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_rev008 test_006_*",
+   "source": "GOV-REV-008"
+  },
+  {
+   "id": "REV008-007",
+   "definition": "mock/Ollama subclass reports provider ollama",
+   "severity": "P1",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_rev008 test_mock_subclass_*",
+   "source": "GOV-REV-008"
+  },
+  {
+   "id": "REV008-008",
+   "definition": "tampered criteria-version not audit-visible",
+   "severity": "P1",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_rev008 test_tampered_criteria_version_audited",
+   "source": "GOV-REV-008"
+  },
+  {
+   "id": "REV008-009",
+   "definition": "mutation classification conflates KILLED/SURVIVED/ERROR/INVALID/TIMEOUT/NOT_RUN",
+   "severity": "P1",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_rev008 test_mutation_classification_*",
+   "source": "GOV-REV-008"
+  },
+  {
+   "id": "REV009-001",
+   "definition": "review binding reused across different tasks/contracts",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_rev009 test_001_* (AURA+KRI validator)",
+   "source": "GOV-REV-009"
+  },
+  {
+   "id": "REV009-002",
+   "definition": "failed subprocess/NOT_TESTED/success=False execution can satisfy a real-required task",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_rev009 test_002_* (AURA+KRI validator)",
+   "source": "GOV-REV-009"
+  },
+  {
+   "id": "REV009-003",
+   "definition": "runner accepts deletion of the final evidence event",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_rev009 test_003_*",
+   "source": "GOV-REV-009"
+  },
+  {
+   "id": "REV009-004",
+   "definition": "evidence append and state persistence are not atomic, leaving persistent inconsistency after a save failure",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_rev009 test_004_*",
+   "source": "GOV-REV-009"
+  },
+  {
+   "id": "REV009-005",
+   "definition": "obsolete criteria decision survives after fresh evidence is added",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_rev009 test_005_* (AURA+KRI validator)",
+   "source": "GOV-REV-009"
+  },
+  {
+   "id": "REV009-006",
+   "definition": "mutation classifier credits a RuntimeError containing AssertionError text as a killed mutant",
+   "severity": "P1",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_rev009 test_006_* (AURA+KRI)",
+   "source": "GOV-REV-009"
+  },
+  {
+   "id": "REV009-007",
+   "definition": "existing principal roles can still be reassigned through ordinary registration",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_rev009 test_007_*",
+   "source": "GOV-REV-009"
+  },
+  {
+   "id": "REV009-008",
+   "definition": "idempotency key reuse with different workflow requirements silently returns the original workflow",
+   "severity": "P1",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_rev009 test_008_*",
+   "source": "GOV-REV-009"
+  },
+  {
+   "id": "IV-001",
+   "definition": "unicode identity collision (fullwidth/zero-width maker as verifier)",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_iv test_iv001_* (AURA+KRI gate)",
+   "source": "GOV-REV-009 IV"
+  },
+  {
+   "id": "IV-002",
+   "definition": "Engine bypasses I06 (reject->claim->complete identical output verifies)",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_iv test_iv002_*",
+   "source": "GOV-REV-009 IV"
+  },
+  {
+   "id": "IV-003",
+   "definition": "Engine task-id colon collision overwrites",
+   "severity": "P1",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_iv test_iv003_*",
+   "source": "GOV-REV-009 IV"
+  },
+  {
+   "id": "IV-004",
+   "definition": "budget NaN/bool/string spend validation",
+   "severity": "P1",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_iv test_iv004_*",
+   "source": "GOV-REV-009 IV"
+  },
+  {
+   "id": "IV-005",
+   "definition": "NaN lease + unregistered maker claim",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_iv test_iv005_*",
+   "source": "GOV-REV-009 IV"
+  },
+  {
+   "id": "IV-006",
+   "definition": "complete() partial mutation on failure",
+   "severity": "P1",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_iv test_iv006_*",
+   "source": "GOV-REV-009 IV"
+  },
+  {
+   "id": "IV-007",
+   "definition": "criteria change reviewed by future maker",
+   "severity": "P1",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_iv test_iv007_*",
+   "source": "GOV-REV-009 IV"
+  },
+  {
+   "id": "IV-008",
+   "definition": "role type confusion crash instead of InvariantError",
+   "severity": "P1",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_iv test_iv008_*",
+   "source": "GOV-REV-009 IV"
+  },
+  {
+   "id": "IV-009",
+   "definition": "persistence tamper on reload (anchor None re-blesses truncation; criteria binding deletion recomputed)",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_iv test_iv009_*",
+   "source": "GOV-REV-009 IV"
+  },
+  {
+   "id": "IV-010",
+   "definition": "design-level finding (definition held in verifier packet; not redefined here)",
+   "severity": "P1",
+   "status": "OPEN_DESIGN",
+   "regression": "none - design decision required",
+   "source": "GOV-REV-009 IV"
+  },
+  {
+   "id": "IV-011",
+   "definition": "chain rejection event ignored in _validate_chain",
+   "severity": "P1",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_iv test_iv011_*",
+   "source": "GOV-REV-009 IV"
+  },
+  {
+   "id": "IV-012",
+   "definition": "AURA gate mock L6/L8 satisfies real (real levels L4-L8 both gates)",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_iv012_* (AURA+KRI gate)",
+   "source": "GOV-REV-009 IV"
+  },
+  {
+   "id": "IV-013",
+   "definition": "KRI gate contradictory criteria hash/human approver declarations",
+   "severity": "P1",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_iv013_* (AURA+KRI gate)",
+   "source": "GOV-REV-009 IV"
+  },
+  {
+   "id": "IV-014",
+   "definition": "gate type-confusion crashes instead of violations",
+   "severity": "P1",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_iv014_* (AURA+KRI gate)",
+   "source": "GOV-REV-009 IV"
+  },
+  {
+   "id": "IV-015",
+   "definition": "design-level finding (definition held in verifier packet; not redefined here)",
+   "severity": "P1",
+   "status": "OPEN_DESIGN",
+   "regression": "none - design decision required",
+   "source": "GOV-REV-009 IV"
+  },
+  {
+   "id": "IV-016",
+   "definition": "metrics passed>executed, progress percent mismatch, duplicate finding ids",
+   "severity": "P1",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_iv016_* (AURA+KRI gate)",
+   "source": "GOV-REV-009 IV"
+  },
+  {
+   "id": "REV010-001",
+   "definition": "previous review approves after criteria revision",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_rev010 test_001_* (AURA+KRI validator)",
+   "source": "GOV-REV-010"
+  },
+  {
+   "id": "REV010-002",
+   "definition": "contradictory or incomplete execution evidence can qualify a real-required task, including null exit code, pending status and failed-plus-successful evidence together",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_rev010 test_002_* (AURA+KRI validator)",
+   "source": "GOV-REV-010"
+  },
+  {
+   "id": "REV010-003",
+   "definition": "persistence failure after state replacement can leave the Engine unable to restart, including directory-synchronisation failure",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_rev010 test_003_*",
+   "source": "GOV-REV-010"
+  },
+  {
+   "id": "REV010-004",
+   "definition": "outdated human approval generation supports GO",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_rev010 test_004_* (AURA+KRI validator)",
+   "source": "GOV-REV-010"
+  },
+  {
+   "id": "REV010-005",
+   "definition": "unrelated assertion inside a mutant is credited as KILLED",
+   "severity": "P1",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_rev010 test_005_* (AURA+KRI)",
+   "source": "GOV-REV-010"
+  },
+  {
+   "id": "REV010-006",
+   "definition": "independent-verifier artefacts have drifted and no longer exercise intended behaviour",
+   "severity": "P1",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_rev010 test_006_* + reviews/independent/probe_rev010.py",
+   "source": "GOV-REV-010"
+  },
+  {
+   "id": "REV010-007",
+   "definition": "historical registry definitions have been rewritten",
+   "severity": "P1",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_rev010 test_007_* + registry_baseline.json",
+   "source": "GOV-REV-010"
+  }
+ ]
 }

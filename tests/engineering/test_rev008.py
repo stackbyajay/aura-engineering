@@ -16,7 +16,7 @@ from quality_gate import validate
 import mutation_check
 from test_quality_gate import good
 
-PASS_EV = [{"result": "PASS", "dependency_mode": "real"}]
+PASS_EV = [{"result": "PASS", "dependency_mode": "real", "command": "make test", "exit_code": 0, "success": True}]
 
 def bind_task(t):
     return dict(expected_task_id=t["id"], expected_contract_id=t["contract_id"],
@@ -294,7 +294,7 @@ class Rev008(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             root = pathlib.Path(d); (root / "mod.py").write_text(
                 "def f():\n    return True\n")
-            def mut(mid, old, new, probe="from mod import f\nassert f()\n", file="mod.py"):
+            def mut(mid, old, new, probe='from mod import f\nassert f(), "PROBE_ASSERT:f must hold"\n', file="mod.py"):
                 return {"id": mid, "file": file, "old": old, "new": new, "probe": probe}
             cases = [
                 mut("killed", "return True", "return False"),

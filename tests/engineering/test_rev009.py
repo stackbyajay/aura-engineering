@@ -19,7 +19,7 @@ from quality_gate import validate
 import mutation_check
 from test_quality_gate import good
 
-PASS_EV = [{"result": "PASS", "dependency_mode": "real"}]
+PASS_EV = [{"result": "PASS", "dependency_mode": "real", "command": "make test", "exit_code": 0, "success": True}]
 
 def bind_task(t):
     return dict(expected_task_id=t["id"], expected_contract_id=t["contract_id"],
@@ -129,11 +129,13 @@ class Rev009(unittest.TestCase):
                        "success": True, "exit_code": 0, "status": "PASS"}],
             output={"success": True, "exit_code": 0, "provider": "ollama"})
         m.verify("t", "ver", True, **bind_task(t))
+        # REV010-002: failed + successful together never qualifies
         m = imachine(); t = idone(m, requires_real=True, evidence=[
             {"result": "PASS", "dependency_mode": "real", "success": False},
             {"result": "PASS", "dependency_mode": "real", "success": True,
              "exit_code": 0}])
-        m.verify("t", "ver", True, **bind_task(t))
+        with self.assertRaises(InvariantError):
+            m.verify("t", "ver", True, **bind_task(t))
         with tempfile.TemporaryDirectory() as d:  # engine + restart
             e = engine(d, specs=[{"id": "a", "title": "A", "role": "dev",
                                   "requires_real": True}])
@@ -270,15 +272,17 @@ class Rev009(unittest.TestCase):
 
     def test_005_validator_decision_generation(self):
         m = good()
-        for e in m["evidence"]: e["generation"] = 2
+        for e in m["evidence"]: e["generation"] = 2; e["evidence_generation"] = 2
         m["evidence_generation"] = 2
         m["review"]["generation"] = 1  # decision predates fresh evidence
         self.assertTrue(validate(copy.deepcopy(m)))
         m = good()
-        for e in m["evidence"]: e["generation"] = 2
+        for e in m["evidence"]: e["generation"] = 2; e["evidence_generation"] = 2
         m["evidence_generation"] = 2  # review unbound to generation
         self.assertTrue(validate(copy.deepcopy(m)))
         m["review"]["generation"] = 2
+        m["review"]["evidence_generation"] = 2
+        m["approvals"]["evidence_generation"] = 2
         self.assertEqual(validate(copy.deepcopy(m)), [])  # positive
         # human decision generation likewise
         m["human_approval_required"] = True
@@ -286,6 +290,7 @@ class Rev009(unittest.TestCase):
                               generation=1)
         self.assertTrue(validate(copy.deepcopy(m)))
         m["approvals"]["generation"] = 2
+        m["approvals"]["evidence_generation"] = 2
         self.assertEqual(validate(copy.deepcopy(m)), [])
 
     # 006 -----------------------------------------------------------------
@@ -293,7 +298,7 @@ class Rev009(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             root = pathlib.Path(d); (root / "mod.py").write_text(
                 "def f():\n    return True\n")
-            def mut(mid, new, probe="from mod import f\nassert f()\n"):
+            def mut(mid, new, probe='from mod import f\nassert f(), "PROBE_ASSERT:f must hold"\n'):
                 return {"id": mid, "file": "mod.py", "old": "return True",
                         "new": new, "probe": probe}
             cases = [

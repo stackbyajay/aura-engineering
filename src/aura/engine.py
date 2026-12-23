@@ -23,7 +23,10 @@ def acceptance_binding(task):
             "expected_contract_id":task["contract_id"],
             "expected_output_hash":task["output_hash"],
             "expected_attempt":task["attempts"],
-            "expected_lease_generation":task["completed_lease_generation"]}
+            "expected_lease_generation":task["completed_lease_generation"],
+            "expected_criteria_hash":task.get("criteria_hash"),
+            "expected_criteria_version":task.get("criteria_version"),
+            "expected_evidence_generation":task.get("evidence_generation",0)}
 
 class EvidenceLog:
     def __init__(self,path): self.path=pathlib.Path(path); self.path.parent.mkdir(parents=True,exist_ok=True)
@@ -150,26 +153,46 @@ class Engine:
             self._reconcile_chain()
             snapshot=copy.deepcopy(self.state)
             ev_snapshot=self.log.path.read_bytes() if self.log.path.exists() else None
+            state_snapshot=self.state_path.read_bytes() \
+                if self.state_path.exists() else None
             try:
                 r=fn()
                 self._save()
             except InvariantError as e:
-                self._rollback(snapshot,ev_snapshot)
+                self._rollback(snapshot,ev_snapshot,state_snapshot)
                 raise EngineError(str(e)) from e
             except BaseException:
-                self._rollback(snapshot,ev_snapshot)
+                self._rollback(snapshot,ev_snapshot,state_snapshot)
                 raise
             return r
-    def _rollback(self,snapshot,ev_snapshot):
-        """REV009-004: evidence append + state save are one transaction;
-        any failure (incl. injected save failure) restores both files."""
+    def _rollback(self,snapshot,ev_snapshot,state_snapshot=None):
+        """REV009-004/REV010-003: evidence append + state save are one
+        transaction; any failure -- including directory-sync failure
+        AFTER os.replace replaced the state file -- restores BOTH files,
+        so the anchor never ends up ahead of the chain and the Engine
+        can always restart."""
         self.state=snapshot
+        try:
+            if state_snapshot is None:
+                self.state_path.unlink(missing_ok=True)
+            else:
+                fd,tmp=tempfile.mkstemp(dir=self.state_path.parent,
+                                        suffix=".tmp")
+                with os.fdopen(fd,"wb") as f:
+                    f.write(state_snapshot); f.flush()
+                    try: os.fsync(f.fileno())
+                    except OSError: pass  # replace must still happen
+                os.replace(tmp,self.state_path)
+        except OSError:
+            pass
         try:
             if ev_snapshot is None:
                 self.log.path.unlink(missing_ok=True)
             else:
                 with open(self.log.path,"wb") as f:
-                    f.write(ev_snapshot); f.flush(); os.fsync(f.fileno())
+                    f.write(ev_snapshot); f.flush()
+                    try: os.fsync(f.fileno())
+                    except OSError: pass
         except OSError:
             pass  # recovery on next load reconciles tail beyond anchor
     def _append(self,event,agent_id,task_id,detail=None):

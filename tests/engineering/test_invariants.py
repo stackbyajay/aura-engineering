@@ -9,7 +9,7 @@ sys.path.insert(0, str(ROOT / "src"))
 from aura.invariants import (InvariantError, InvariantMachine, check_state,
                              new_state)
 
-PASS_EV = [{"result": "PASS", "dependency_mode": "real"}]
+PASS_EV = [{"result": "PASS", "dependency_mode": "real", "command": "make test", "exit_code": 0, "success": True}]
 MOCK_EV = [{"result": "PASS", "dependency_mode": "mock"}]
 
 

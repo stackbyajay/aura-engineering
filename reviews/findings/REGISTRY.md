@@ -60,3 +60,16 @@ Source: GOV-REV-003/004. Status FIXED_PENDING_VERIFICATION until independent re-
 | IV-014 | gate type-confusion crashes instead of violations | P1 | FIXED_PENDING_VERIFICATION | test_iv014_* (AURA+KRI gate) |
 | IV-015 | design-level finding (definition held in verifier packet; not redefined here) | P1 | OPEN_DESIGN | none - design decision required |
 | IV-016 | metrics passed>executed, progress percent mismatch, duplicate finding ids | P1 | FIXED_PENDING_VERIFICATION | test_iv016_* (AURA+KRI gate) |
+| REV010-001 | previous review approves after criteria revision | P0 | FIXED_PENDING_VERIFICATION | test_rev010 test_001_* (AURA+KRI validator) |
+| REV010-002 | contradictory or incomplete execution evidence can qualify a real-required task, including null exit code, pending status and failed-plus-successful evidence together | P0 | FIXED_PENDING_VERIFICATION | test_rev010 test_002_* (AURA+KRI validator) |
+| REV010-003 | persistence failure after state replacement can leave the Engine unable to restart, including directory-synchronisation failure | P0 | FIXED_PENDING_VERIFICATION | test_rev010 test_003_* |
+| REV010-004 | outdated human approval generation supports GO | P0 | FIXED_PENDING_VERIFICATION | test_rev010 test_004_* (AURA+KRI validator) |
+| REV010-005 | unrelated assertion inside a mutant is credited as KILLED | P1 | FIXED_PENDING_VERIFICATION | test_rev010 test_005_* (AURA+KRI) |
+| REV010-006 | independent-verifier artefacts have drifted and no longer exercise intended behaviour | P1 | FIXED_PENDING_VERIFICATION | test_rev010 test_006_* + reviews/independent/probe_rev010.py |
+| REV010-007 | historical registry definitions have been rewritten | P1 | FIXED_PENDING_VERIFICATION | test_rev010 test_007_* + registry_baseline.json |
+
+## Registry history (REV010-007: restored, append-only from here)
+- NEW001 original definition (packet003, af38278/9f3ad2c): "review not bound project/task/criteria" (P1); NEW002 original: "PASS evidence without command"; NEW003 original: "criteria change self-review"; NEW004 original: "VERIFIED_CLOSED without bound PASS evidence". These were rewritten in c432af6/86e2d5f to the canonical GOV-REV-004 definitions now in the table, and the originals demoted to ALT001-ALT004. That rewrite is recorded here permanently; definitions must never be rewritten again -- corrections append a new ID and a history entry.
+- DEF001/DEF003 definitions were expanded and DEF005 reworded in the same commit.
+- IV-010/IV-015: DEFINITION_PENDING -- original definitions were held only in a verifier packet and are not recoverable from this repo; they are not redefined here. Status remains OPEN_DESIGN until the original text is retrieved from the reviewer.
+- registry_baseline.json pins sha256(definition) per ID; test_007 fails on any rewrite. New findings append rows + baseline entries only.
