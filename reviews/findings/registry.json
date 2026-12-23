@@ -507,21 +507,30 @@
    "id": "REV010-003",
    "definition": "persistence: combined directory-sync + rollback-replacement failure leaves Engine restart failing",
    "severity": "P0",
-   "status": "OPEN",
-   "regression": "none yet - AURA Engine persistence fix pending (sibling)",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_gov_evidence_011 journal recovery (AURA)",
    "source": "GOV-REV-011/012 canonical",
-   "fixture_refs": []
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_011.py"
+    }
+   ]
   },
   {
    "id": "REV010-004",
    "definition": "human approval: stale generation rejected in manifest but no independently persisted unique human-decision record mandatory operationally",
    "severity": "P0",
-   "status": "OPEN",
-   "regression": "test_gov011_004_* validator decision_id part; operational persisted record pending AURA (sibling)",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_gov011_004_* (KRI) + AURA human-decision record tests",
    "source": "GOV-REV-011/012 canonical",
    "fixture_refs": [
     {
      "repo": "KRI",
+     "path": "tests/engineering/test_gov_evidence_011.py"
+    },
+    {
+     "repo": "AURA",
      "path": "tests/engineering/test_gov_evidence_011.py"
     }
    ]
@@ -530,10 +539,15 @@
    "id": "REV010-005",
    "definition": "privileged principal: new privileged verifier registered via ordinary interface approves work; no separate administrative authority/revocation",
    "severity": "P0",
-   "status": "OPEN",
-   "regression": "none yet - AURA administrative authority/revocation pending (sibling)",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "AURA admin authority/revocation tests test_gov_evidence_011.py",
    "source": "GOV-REV-011/012 canonical",
-   "fixture_refs": []
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_011.py"
+    }
+   ]
   },
   {
    "id": "REV010-006",
@@ -553,10 +567,14 @@
    "id": "REV010-007",
    "definition": "independent verifier: reports successful qualification when fixture preparation fails before protected operation",
    "severity": "P1",
-   "status": "OPEN",
-   "regression": "none yet - independent verifier fixture-preparation failure pending (sibling)",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "AURA probe_rev010 fixture-fail self-test",
    "source": "GOV-REV-011/012 canonical",
    "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_011.py"
+    },
     {
      "repo": "AURA",
      "path": "reviews/independent/probe_rev010.py"
@@ -567,11 +585,15 @@
    "id": "REV012-001",
    "definition": "corrupted analysis artifact still final verification+PASS; no schema/content/linkage/dependent invalidation",
    "severity": "P0",
-   "status": "OPEN",
-   "regression": "test_gov011_rev012_001_* validator part; AURA Engine invalidation pending (sibling)",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_gov011_rev012_001_* (KRI) + AURA artifact identity tests",
    "fixture_refs": [
     {
      "repo": "KRI",
+     "path": "tests/engineering/test_gov_evidence_011.py"
+    },
+    {
+     "repo": "AURA",
      "path": "tests/engineering/test_gov_evidence_011.py"
     }
    ],
@@ -581,11 +603,15 @@
    "id": "REV012-002",
    "definition": "summary declares analysis digest as own artifact_sha256; Engine accepts inconsistent output/evidence/actual artifact identities",
    "severity": "P0",
-   "status": "OPEN",
-   "regression": "test_gov011_rev012_002_* validator part; AURA Engine identity pending (sibling)",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_gov011_rev012_002_* (KRI) + AURA artifact identity tests",
    "fixture_refs": [
     {
      "repo": "KRI",
+     "path": "tests/engineering/test_gov_evidence_011.py"
+    },
+    {
+     "repo": "AURA",
      "path": "tests/engineering/test_gov_evidence_011.py"
     }
    ],
@@ -695,6 +721,7 @@
  ],
  "history_notes": [
   "REV012-003: canonical REV010-001..007 restored and REV012-001..003 appended in GOV-EVIDENCE-011; erroneous submitted mapping preserved under superseded_history.",
-  "IV-010/IV-015 remain OPEN_DESIGN: canonical definitions unavailable in-repo and not invented."
+  "IV-010/IV-015 remain OPEN_DESIGN: canonical definitions unavailable in-repo and not invented.",
+  "GOV-EVIDENCE-011 AURA Engine fixes landed (7071491); REV010-003/004/005/007 and REV012-001/002 moved OPEN -> FIXED_PENDING_VERIFICATION."
  ]
 }
