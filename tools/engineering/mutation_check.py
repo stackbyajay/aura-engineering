@@ -202,8 +202,10 @@ assert "F18" in codes, "PROBE_ASSERT:M8-F18-gate-mock-real"
 """},
     {"id": "M9-REV016-004-intake-coverage",
      "file": "tools/engineering/review_intake_check.py",
-     "old": "            if rid not in covered:",
-     "new": "            if False and rid not in covered:",
+     "old": "            if rid not in covered and rid not in \\\n"
+            "                    LABEL_REGISTERED_PENDING_INTAKE:",
+     "new": "            if False and rid not in covered and rid not in \\\n"
+            "                    LABEL_REGISTERED_PENDING_INTAKE:",
      "probe": """
 import hashlib, json, pathlib
 from review_intake_check import check
@@ -770,6 +772,58 @@ try:
 except InvariantError as e:
     assert e.reason == "task_contract_conflict", \
         "PROBE_ASSERT:M29-REV022-004-authority-alias-builder"
+"""},
+    {"id": "M30-REV026-001-stale-criteria-load",
+     "file": "src/aura/invariants.py",
+     "old": "                and not (status in (\"done\", \"running\")\n"
+            "                         and t.get(\"stale_criteria\")):",
+     "new": "                and not (False and status in (\"done\", \"running\")\n"
+            "                         and t.get(\"stale_criteria\")):",
+     "probe": """
+from invariants import InvariantMachine, check_state, new_state
+m = InvariantMachine(new_state(criteria=["c1"]))
+m.register_agent("maker", role="eng")
+m.register_agent("ver", role="verifier", authority="admin")
+m.register_agent("critrev", role="reviewer", authority="admin")
+m.submit("a", "eng"); m.submit("b", "eng", deps=["a"])
+for tid in ("a", "b"):
+    c = m.claim(tid, "maker", "eng")
+    t = m.complete(tid, "maker", {"v": 1},
+                   evidence=[{"result": "PASS",
+                              "dependency_mode": "real",
+                              "command": "run", "exit_code": 0,
+                              "success": True}],
+                   lease_generation=c["lease_generation"])
+    m.verify(tid, "ver", True, expected_task_id=tid,
+             expected_contract_id=t["contract_id"],
+             expected_output_hash=t["output_hash"],
+             expected_attempt=t["attempts"],
+             expected_lease_generation=
+             t["completed_lease_generation"],
+             expected_criteria_hash=m.state["criteria_hash"],
+             expected_criteria_version=1,
+             expected_evidence_generation=t["evidence_generation"],
+             decision_id="mut-" + tid)
+m.change_criteria(["c2"], reviewed_by="critrev")
+assert "I03" not in {c for c, _ in check_state(m.state)}, \\
+    "PROBE_ASSERT:M30-REV026-001-stale-criteria-load"
+"""},
+    {"id": "M31-REV024-001-history-pin",
+     "file": "tools/engineering/review_intake_check.py",
+     "old": "    if _note_digests[:len(CANONICAL_HISTORY_NOTE_PINS)] != \\",
+     "new": "    if False and _note_digests[:len(CANONICAL_HISTORY_NOTE_PINS)] != \\",
+     "probe": """
+import hashlib, json, pathlib
+from review_intake_check import check
+root = pathlib.Path(".")
+(root / "reviews/findings").mkdir(parents=True)
+(root / "reviews/intake").mkdir(parents=True)
+""" + CANON_REGISTRY_PROBE + """
+write_registry([("REV016-001", "P0")])
+failures = check(root)
+assert any("REV024-001" in f and "history_notes" in f
+           for f in failures), \\
+    "PROBE_ASSERT:M31-REV024-001-history-pin"
 """},
 
 ]

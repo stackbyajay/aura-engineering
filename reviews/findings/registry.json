@@ -1658,24 +1658,74 @@
    "disposition_reason": "OPEN: exact REV023 definitions must be supplied/retrieved via reviews/intake before closure can be claimed"
   },
   {
-   "id": "REV024",
-   "definition": "DEFINITION_PENDING: no GOV-REV-024 report/definitions found in workspace, repos, intake (only up to GOV-REV-022) or runtime DB at packet024 build; not invented",
-   "severity": "P0",
-   "status": "OPEN",
-   "regression": "none - definition pending",
-   "fixture_refs": [],
-   "source": "GOV-REV-024 (definition pending)",
-   "disposition_reason": "OPEN: exact REV024 definitions must be supplied/retrieved via reviews/intake before closure can be claimed"
+   "id": "REV024-001",
+   "definition": "history pin (label only; exact reviewer definition unavailable, not invented): registry history_notes had no per-note digest pin in checker code and baseline __record_hashes__/__history_record_hashes__ were shape-checked only, never verified, so a coordinator pin update could rewrite/delete/reorder history notes or superseded records indistinguishably from append-only sync; reproduced at 78c53eb, fixed pending independent verification/intake.",
+   "severity": "P1",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_gov_evidence_026.py (AURA), REV024",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_026.py"
+    }
+   ],
+   "source": "REV024 label only (pending intake)"
   },
   {
-   "id": "REV025",
-   "definition": "DEFINITION_PENDING: no GOV-REV-025 report/definitions found in workspace, repos, intake (only up to GOV-REV-022) or runtime DB at packet024 build; not invented",
+   "id": "REV024-002",
+   "definition": "malformed IDs (label only; exact reviewer definition unavailable, not invented): quality gate accepted whitespace-padded, fullwidth and zero-width variant claim/evidence/task ids, case/whitespace/zero-width duplicate ids, duplicate evidence_id references, and whitespace-padded decision_id/intake review_id; intake checker accepted duplicate superseded_history ids; reproduced at 78c53eb, fixed pending independent verification/intake.",
+   "severity": "P1",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_gov_evidence_026.py (AURA), REV024",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_026.py"
+    }
+   ],
+   "source": "REV024 label only (pending intake)"
+  },
+  {
+   "id": "REV025-001",
+   "definition": "evidence pseudo-contract (label only; exact reviewer definition unavailable, not invented): contract declarations (task_contract/contract aliases, required_outputs/output_contract, acceptance_criteria, measurement spec) inside evidence records were silently accepted by the quality gate on a GO manifest instead of failing closed; evidence must never declare the contract it is judged against and a pseudo-contract satisfies no contract requirement; reproduced at 78c53eb, fixed pending independent verification/intake.",
+   "severity": "P1",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_gov_evidence_026.py (AURA), REV025",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_026.py"
+    }
+   ],
+   "source": "REV025 label only (pending intake)"
+  },
+  {
+   "id": "REV026-001",
+   "definition": "criteria persistence (label only; exact reviewer definition unavailable, not invented): after change_criteria invalidated a verified dependency chain, a fresh Engine could not load persisted state (I03; check_state exempted stale_artifact but not stale_criteria) and there was no cancel/supersede wrapper, so the workflow bricked on restart; reproduced at 78c53eb, fixed pending independent verification/intake.",
    "severity": "P0",
-   "status": "OPEN",
-   "regression": "none - definition pending",
-   "fixture_refs": [],
-   "source": "GOV-REV-025 (definition pending)",
-   "disposition_reason": "OPEN: exact REV025 definitions must be supplied/retrieved via reviews/intake before closure can be claimed"
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_gov_evidence_026.py (AURA), REV026",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_026.py"
+    }
+   ],
+   "source": "REV026 label only (pending intake)"
+  },
+  {
+   "id": "REV026-003",
+   "definition": "registry sync (label only; exact reviewer definition unavailable, not invented): REV024-001/002, REV025-001 and REV026-001/003 were not registered individually (only aggregate REV024/REV025 DEFINITION_PENDING placeholders); AURA-side sync registers them individually FIXED_PENDING_VERIFICATION with pinned label definitions pending reviewer intake and coordinator cross-repo sync; reproduced at 78c53eb.",
+   "severity": "P1",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_gov_evidence_026.py (AURA), REV026",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_026.py"
+    }
+   ],
+   "source": "REV026 label only (pending intake)"
   }
  ],
  "superseded_history": [
@@ -1851,6 +1901,30 @@
    "disposition_reason": "OPEN: exact REV022 definitions must be supplied/retrieved via reviews/intake before closure can be claimed",
    "superseded_reason": "aggregate DEFINITION_PENDING placeholder replaced by exact REV022-001..006 in GOV-EVIDENCE-022 (definitions retrieved from GOV-REV-022, score 83/100; durable intake stored reviews/intake/GOV-REV-022 both repos)",
    "superseded_by": "REV022-001..006"
+  },
+  {
+   "id": "REV024",
+   "definition": "DEFINITION_PENDING: no GOV-REV-024 report/definitions found in workspace, repos, intake (only up to GOV-REV-022) or runtime DB at packet024 build; not invented",
+   "severity": "P0",
+   "status": "OPEN",
+   "regression": "none - definition pending",
+   "fixture_refs": [],
+   "source": "GOV-REV-024 (definition pending)",
+   "disposition_reason": "OPEN: exact REV024 definitions must be supplied/retrieved via reviews/intake before closure can be claimed",
+   "superseded_reason": "aggregate DEFINITION_PENDING placeholder replaced by individually registered label findings in GOV-EVIDENCE-026 (AURA side); preserved verbatim",
+   "superseded_by": "REV024-001..002 (label only)"
+  },
+  {
+   "id": "REV025",
+   "definition": "DEFINITION_PENDING: no GOV-REV-025 report/definitions found in workspace, repos, intake (only up to GOV-REV-022) or runtime DB at packet024 build; not invented",
+   "severity": "P0",
+   "status": "OPEN",
+   "regression": "none - definition pending",
+   "fixture_refs": [],
+   "source": "GOV-REV-025 (definition pending)",
+   "disposition_reason": "OPEN: exact REV025 definitions must be supplied/retrieved via reviews/intake before closure can be claimed",
+   "superseded_reason": "aggregate DEFINITION_PENDING placeholder replaced by individually registered label findings in GOV-EVIDENCE-026 (AURA side); preserved verbatim",
+   "superseded_by": "REV025-001 (label only)"
   }
  ],
  "history_notes": [
@@ -1867,6 +1941,7 @@
   "GOV-EVIDENCE-019: exact REV019-001..003 registered individually (aggregate REV019 placeholder preserved in superseded_history; durable intake reviews/intake/GOV-REV-019 both repos, pins in checker code); REV020 recorded DEFINITION_PENDING/OPEN (no definitions exist yet, not invented).",
   "GOV-EVIDENCE-020: exact REV020-001..004 + REV021-001..004 registered individually (aggregate REV020 placeholder preserved in superseded_history; durable intake reviews/intake/GOV-REV-020 + GOV-REV-021 both repos, pins in checker code); REV022 recorded DEFINITION_PENDING/OPEN (no definitions exist yet, not invented). Benchmark expanded BENCHMARK-002 (8 real + 3 injected).",
   "GOV-EVIDENCE-022: exact REV022-001..006 registered individually (aggregate REV022 placeholder preserved in superseded_history; durable intake reviews/intake/GOV-REV-022 both repos, pins in checker code); REV023 recorded DEFINITION_PENDING/OPEN (no definitions exist yet, not invented). Raw evidence included in packet022.",
-  "GOV-EVIDENCE-024: REV024 + REV025 recorded DEFINITION_PENDING/OPEN (exact definitions not found in workspace/repos/intake/runtime DB, not invented; REV023 remains DEFINITION_PENDING). Practical: KRI ground-truth labelling 0/8 definitive + Phase2 UI test-isolation defect found; AURA mid-task requirement-change + baseline, criteria-change restart defect found."
+  "GOV-EVIDENCE-024: REV024 + REV025 recorded DEFINITION_PENDING/OPEN (exact definitions not found in workspace/repos/intake/runtime DB, not invented; REV023 remains DEFINITION_PENDING). Practical: KRI ground-truth labelling 0/8 definitive + Phase2 UI test-isolation defect found; AURA mid-task requirement-change + baseline, criteria-change restart defect found.",
+  "GOV-EVIDENCE-026 (AURA side): REV024-001/002 + REV025-001 + REV026-001/003 registered individually FIXED_PENDING_VERIFICATION from labels only (exact reviewer definitions unavailable, not invented; label definitions pinned in review_intake_check LABEL_REGISTERED_PENDING_INTAKE pending reviewer intake; aggregate REV024/REV025 placeholders preserved in superseded_history; REV023 remains DEFINITION_PENDING/OPEN). History notes digest-pinned append-only and baseline record hashes verified (REV024-001). Coordinator cross-repo (KRI) sync pending."
  ]
 }

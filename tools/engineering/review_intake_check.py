@@ -72,6 +72,32 @@ Registry files are read-only here (coordinator-owned); a lone
 aggregate REV<nnn> placeholder is accepted only while exact-id
 sync is pending -- a partial exact sync fails. Exit 0 = PASS,
 1 = FAIL, 2 = ERROR (malformed input).
+
+REV024-001 history pin: every history_note is digest-pinned, in
+order, in CANONICAL_HISTORY_NOTE_PINS in this checker code;
+registry history_notes must carry that exact prefix (append-only
+-- rewriting, deleting, reordering or duplicating a pinned note
+fails even when the coordinator anchor/MD pins are updated in the
+same sync). Baseline __record_hashes__/__history_record_hashes__
+are verified against the full canonical record, never merely
+shape-checked, so superseded-history fields beyond the definition
+are bound too.
+
+REV024-002 malformed IDs: duplicate superseded_history ids fail
+explicitly (they previously collapsed in set comparison);
+registry/intake canonical-id rules above are unchanged.
+
+REV026-003 registry sync: exact findings registered from a label
+only (exact reviewer definition unavailable, not invented) are
+pinned individually in LABEL_REGISTERED_PENDING_INTAKE with their
+definition sha256. Only those exact ids, with exactly the pinned
+definition and FIXED_PENDING_VERIFICATION status, are exempt
+from the reviewer-intake coverage gate; no intake receipt is
+fabricated for them, and any other exact REV>=016 finding without
+intake still fails. When the real review is intaken, the
+coordinator replaces the label registration with the exact
+definition + CANONICAL_INTAKE_PINS entry and removes the label
+pin in the same separately reviewed change.
 """
 import argparse
 import hashlib
@@ -194,10 +220,55 @@ CANONICAL_INTAKE_PINS = {
 # baseline + anchor) cannot update these.
 CANONICAL_REGISTRY_PINS = {
     "registry_anchor.json":
-        "a5b999a22076b8453f4c7f05bee47c307d17db710563346c25928ea099a563fb",
+        "3c2eb7347330b44be54312576a9dc1e6751944e1ee65a7e353654f51d8c1e137",
     "REGISTRY.md":
-        "28a0f1c257c7b4c0df211e7084939e7f5d044d60acc67e9e14d8b9fb48ab4a3a",
+        "3978d82b6cd52e682a1c306768107b142204232613b8b52ef034b6b4e789024e",
 }
+
+# REV024-001 canonical history-note pins: ordered sha256 of each
+# registry history_note. Append-only: a sync may append a note
+# and its digest here; it may never rewrite/delete/reorder a
+# pinned note. Updated only deliberately in a coordinator sync.
+CANONICAL_HISTORY_NOTE_PINS = (
+    "062f4baea53da3a352f267819cc91d75119508fb8c778c38f105bd3781453573",
+    "0c8bbfb207f866d27b267a30d6337188a7a506f851807e6c7d1fb3468a617f6b",
+    "3b0d9ced5de76b3978c6ab87e35988cb0b308307a34d42e892c5e62055084577",
+    "dd7babb4a322a9c0032720f8176a1c66a3ca5a9b23414fa5846e9a1b19bfc2c3",
+    "c035b745a7152f9fee76a60e680a3ab650ff86fcdc623abb9aadf490e996395d",
+    "6add87ac8aa086110463c9797317acf6aa5a63fc0d6c4471590d7ac2248f7228",
+    "c6471f8ebc5469bd14fc0aa1b4040b1f485ec3156d2adce4c50dac14db099577",
+    "0a3277cce722e12613063d1f2306d56c49878e58d2efff4a44b58db861873100",
+    "df41336e2397c8cd9c560ac1ccfbee558d6a5410d204a3df972320547b6f8255",
+    "6d5523012e0fe196658ce0476e4f8a61fd45eb861b819d349031c80777ee92e8",
+    "a2be58c8f06571867b8e84d20efcf7355fe5ed1f2ca75f344daa6362d35a5e4e",
+    "bd737c0d86952fa01a4ffbe1df2ddc670b6f28ba5aa4a0610609ad0863a27e5c",
+    "2b398803f70b76b4b627c334d59ce288c1ef8d44468aa6ac5f39a1b71b1bca53",
+    "4ca5a45191e070dcf93f4c4a6b6d92a3d6f4043063fa9999339283c8620fca23",
+    "fcdf56e556b716f81f08eb328512cfc4836b848870a91bf5ff7924409676bed2",
+)
+
+# REV026-003 label-registered findings pending reviewer intake:
+# finding id -> sha256 of the registered label+reproduced-
+# behaviour definition. Exact reviewer definitions were
+# unavailable for these labels and are not invented; no intake
+# receipt exists for them. Only these ids/definitions are exempt
+# from intake coverage (see module docstring).
+LABEL_REGISTERED_PENDING_INTAKE = {
+    "REV024-001": "1cc60cd82301e4ea41d659155b149a5e56fe0daade2020144d141a66ec6fb18e",
+    "REV024-002": "783c865fde1b11bda5a5cc83b72f006ebb1a61327ad8c8e5de3b52ef351c2980",
+    "REV025-001": "c275c75b51565205889073b0d00ff58c2e04bfa09d9aaff212011f13eb519d38",
+    "REV026-001": "565f7d6fbfd6243138d91f1903287afdf2540f9bc4079dcdaf220d52062443f1",
+    "REV026-003": "1cf74809a9e22c153bb26a7c32d5625fd7458edfdf772f8a8f40c24154005873",
+}
+
+
+def record_digest(record):
+    """REV024-001 canonical full-record digest bound in the
+    baseline __record_hashes__/__history_record_hashes__ maps."""
+    return hashlib.sha256(json.dumps(
+        record, sort_keys=True, ensure_ascii=False,
+        separators=(",", ":")).encode("utf-8")).hexdigest()
+
 
 _INTAKE_KEYS = {"review_id", "score", "report", "report_sha256",
                 "findings", "mandatory_independent_review_requirements"}
@@ -498,6 +569,19 @@ def _check(root):
                 "history_notes, a non-empty findings list and "
                 "string history notes (REV020-004 malformed "
                 "record)"]
+    # REV024-001 history pin: pinned notes are an exact ordered
+    # prefix (append-only); duplicates never qualify.
+    _note_digests = [hashlib.sha256(n.encode()).hexdigest()
+                     for n in registry["history_notes"]]
+    if _note_digests[:len(CANONICAL_HISTORY_NOTE_PINS)] != \
+            list(CANONICAL_HISTORY_NOTE_PINS) \
+            or len(set(_note_digests)) != len(_note_digests):
+        failures.append(
+            "registry history_notes do not carry the canonical "
+            "pinned history prefix in order; rewriting, deleting, "
+            "reordering or duplicating a pinned history note is "
+            "rejected even with regenerated baseline/anchor and "
+            "updated registry pins (REV024-001 history pin)")
     # anchor binds the exact registry + baseline bytes
     if not isinstance(anchor, dict) or set(anchor) != {
             "anchor_version", "baseline_sha256", "note",
@@ -608,6 +692,51 @@ def _check(root):
     registry_set = set(registry_ids)
     if len(registry_set) != len(registry_ids):
         failures.append("registry contains duplicate finding ids")
+    # REV024-002: duplicate superseded ids fail explicitly; they
+    # must not collapse in the baseline set comparison.
+    if len(set(superseded_ids)) != len(superseded_ids):
+        failures.append(
+            "registry superseded_history contains duplicate "
+            "finding ids (REV024-002 malformed IDs)")
+    # REV024-001: baseline record hashes bind the FULL canonical
+    # record (every field), for findings and superseded history
+    # alike; missing/garbage/partial maps fail closed.
+    for _meta, _records, _label in (
+            ("__record_hashes__", registry["findings"], "finding"),
+            ("__history_record_hashes__",
+             registry["superseded_history"], "superseded")):
+        _bound = baseline.get(_meta) \
+            if isinstance(baseline, dict) else None
+        _want = {x["id"]: record_digest(x) for x in _records
+                 if isinstance(x, dict)
+                 and isinstance(x.get("id"), str)}
+        if not isinstance(_bound, dict) or _bound != _want:
+            failures.append(
+                f"registry baseline {_meta} does not bind every "
+                f"{_label} record by its full canonical record "
+                "digest; unverified/garbage/deleted record hashes "
+                "are rejected (REV024-001 history pin)")
+    # REV026-003: label-registered definitions are pinned; a
+    # substituted definition/status for a label id fails even
+    # with regenerated baseline/anchor/pins.
+    for _entry in registry["findings"]:
+        if not isinstance(_entry, dict):
+            continue
+        _pin = LABEL_REGISTERED_PENDING_INTAKE.get(
+            _entry.get("id"))
+        if _pin is not None and (
+                not _nonempty_str(_entry.get("definition"))
+                or hashlib.sha256(
+                    _entry["definition"].encode()).hexdigest()
+                != _pin
+                or _entry.get("status")
+                != "FIXED_PENDING_VERIFICATION"):
+            failures.append(
+                f"{_entry.get('id')}: label-registered finding "
+                "definition/status does not match its pinned "
+                "label+reproduced-behaviour definition; "
+                "substitution is rejected and closure requires "
+                "reviewer intake (REV026-003)")
 
     # ---- intake tree containment (REV018-003) ----
     intake_root = root / "reviews/intake"
@@ -872,7 +1001,12 @@ def _check(root):
         exact = _FINDING_RE.match(rid)
         aggregate = _AGGREGATE_RE.match(rid)
         if exact and int(exact.group(1)) >= INTAKE_REQUIRED_FROM:
-            if rid not in covered:
+            if rid not in covered and rid not in \
+                    LABEL_REGISTERED_PENDING_INTAKE:
+                # REV026-003: only pinned label-registered ids
+                # (definition-bound above) are exempt pending
+                # reviewer intake; every other exact finding
+                # without intake fails closed.
                 failures.append(
                     f"registry finding {rid} lacks a review intake "
                     "record (REV016-004)")

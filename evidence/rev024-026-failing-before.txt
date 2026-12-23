@@ -1,0 +1,57 @@
+REV024-001/002, REV025-001, REV026-001/003 failing-before
+Labels supplied by parent; exact reviewer definitions unavailable,
+not invented. Reproduced at HEAD 78c53eb (branch
+engineering-framework-v1.1), 2026-12-23.
+
+REV026-001 criteria persistence (known defect, reproduced):
+  Engine workflow w:a -> w:b, both verified; change_criteria(["c2"],
+  reviewed_by="critrev") -> both done+stale_criteria in-process.
+  Fresh Engine(state, evidence) on persisted files:
+    EngineError: persisted state violates invariants on load:
+    [('I03', 'w:b active but dep w:a not verified')]
+  check_state exempts done+stale_artifact from I03 but not
+  done/running+stale_criteria. Engine has no cancel/supersede
+  wrapper (hasattr(Engine,"cancel") == False). Workflow bricks on
+  restart; no operator recovery path.
+
+REV024-001 history pin:
+  history_notes rewrite/delete/reorder/duplicate + regenerated
+  baseline+anchor: intake check FAILs only via the checker-code
+  anchor pin (1 failure). No per-note digest pin exists, so the
+  legitimate coordinator pin update during registry sync cannot
+  distinguish append-only history from rewritten history.
+  Baseline __record_hashes__ (127) / __history_record_hashes__ (15)
+  are shape-checked only, never verified, and match no canonical
+  record serialisation (all-zero/garbage/deleted values are caught
+  only by the same anchor pin, never by record binding).
+
+REV024-002 malformed IDs (quality_gate.validate(good()) == []):
+  PASS: evidence id " E1 " referenced exactly; duplicate evidence
+  ids "E1"/"e1", "E1"/"E1 ", "E1"/"E<ZWSP>1"; duplicate claim ids
+  "C1"/"c1"; duplicate task ids "t1"/"T1"; duplicate evidence_ids
+  reference ["E1","E1","E2"]; decision_id " decision-1 " vs
+  approvals "decision-1"; fullwidth evidence id.
+  Intake checker: duplicate superseded_history ids collapse in the
+  baseline set comparison (no explicit duplicate check).
+  Already fail-closed (controls): wrong-type ids (int/None/list/
+  dict/bool), registry/intake canonical-id regex, MIR id
+  whitespace/case/duplicate, intake review_id whitespace.
+
+REV025-001 evidence pseudo-contract (validate(good()) == []):
+  PASS: evidence[0].task_contract={"bogus_field":1}; empty
+  task_contract {}; acceptance_criteria=["trivial"] in evidence;
+  required_outputs in evidence; claim contract + evidence
+  task_contract={"requires_real":false}. Contract declarations
+  inside evidence are silently accepted/ignored. Controls: an
+  evidence pseudo-contract does NOT satisfy summary/task_type/
+  criteria/measurement contract requirements (those still FAIL);
+  the defect is silent acceptance of a non-pre-declared contract
+  inside the evidence it would judge, not credited satisfaction.
+
+REV026-003 registry sync (AURA side):
+  Registry holds only aggregate REV024/REV025 DEFINITION_PENDING
+  placeholders; REV024-001/002, REV025-001, REV026-001/003 are not
+  registered individually. Exact REV>=016 findings without a
+  reviewer intake record fail the intake gate, so label-registered
+  findings need a pinned, definition-bound pending-intake
+  mechanism (no fabricated intake receipt).

@@ -4771,10 +4771,22 @@ def check_state(state, now=None, artifact_base=None):
                                  f"{e}"))
         # I03
         if status in ("running", "done", "verified") and not (
-                status == "done" and t.get("stale_artifact")):
+                status == "done" and t.get("stale_artifact")) \
+                and not (status in ("done", "running")
+                         and t.get("stale_criteria")):
             # REV015-004: an invalidated done task awaiting fresh
             # review legitimately has an invalidated dependency;
             # verify order (dependency first) is enforced at accept.
+            # REV026-001: likewise a criteria-invalidated done/
+            # running task legitimately has a criteria-invalidated
+            # (not yet re-verified) dependency after change_criteria
+            # invalidates a verified chain. That persisted state
+            # must load safely on restart, never brick the workflow;
+            # execution stays fail-closed because claim/complete/
+            # verify each re-check dependency-verified (I03) and
+            # stale evidence cannot re-verify (I09). A verified
+            # task is never exempt: verified+stale_criteria still
+            # audits as I09 tamper below.
             for d in t.get("deps", []):
                 dep = tasks.get(d)
                 if dep is None or dep.get("status") != "verified":

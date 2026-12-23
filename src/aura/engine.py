@@ -905,6 +905,31 @@ class Engine:
                           "evidence_generation":t.get("evidence_generation",0)})
             return copy.deepcopy(t)
         return self._locked(fn)
+    def cancel(self,task_id,agent_id):
+        """REV026-001 operator recovery: persistent cancel wrapper
+        (previously only the in-memory InvariantMachine could
+        cancel, so a criteria-invalidated workflow had no operator
+        exit). Admin-authority only, fail-closed: the bootstrapped
+        admin principal must authorise; maker/verifier/unknown
+        identities cannot cancel. Terminal tasks cannot be
+        cancelled (I05). The cancellation is chain-appended in the
+        same transaction; superseding a task is cancel + submit a
+        new workflow, never an in-place rewrite."""
+        def fn():
+            if not _identity_ok(agent_id) or \
+                    _canon(self.state,agent_id)!=self.state.get("admin_id"):
+                raise EngineError(
+                    "cancel requires the bootstrapped admin "
+                    "authority (REV026-001)",code="I01",
+                    operation="cancel",task_id=task_id)
+            _prev=(self.state["tasks"].get(task_id) or {}).get("status")
+            t=InvariantMachine(self.state,artifact_base=self.artifact_base).cancel(task_id,agent_id=self.state["admin_id"])
+            self._append("cancelled",self.state["admin_id"],task_id,
+                         {"attempt":t.get("attempts"),
+                          "previous_status":_prev,
+                          "reason":"cancelled by admin authority"})
+            return copy.deepcopy(t)
+        return self._locked(fn)
     def status(self):
         """Read path revalidates NOW (REV014-001/IV-AURA-9): persisted
         state is reloaded under the lock (an external criteria change

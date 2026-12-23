@@ -239,6 +239,176 @@ def validate(m, base_dir=None):
                     v.append(("DEF002", f"{key}[{i}] must be an object"))
     if v: return v
 
+    # ---- REV024-002 malformed IDs + REV025-001 evidence
+    # pseudo-contract. IDs are canonical or they fail closed:
+    # a string equal to its stripped, NFKC-normalised,
+    # zero-width-free form (whitespace-padded, fullwidth and
+    # zero-width variant ids are malformed, never silently
+    # normalised into a different identity). Duplicate ids under
+    # canonical equivalence (case/whitespace/zero-width/fullwidth
+    # variants of one id) are ambiguous binding and fail, as do
+    # duplicate evidence_id references. Wrong-type ids are
+    # already DEF002/NEW002 below; they are flagged here too
+    # wherever an id is present.
+    def _canon_id(x):
+        if not isinstance(x, str):
+            return None
+        return unicodedata.normalize("NFKC", x).translate(
+            _ZW_KEYS).strip().casefold()
+    def _id_canonical(x):
+        return isinstance(x, str) and bool(x.strip()) \
+            and x == x.strip() \
+            and unicodedata.normalize("NFKC", x) == x \
+            and not any(ord(c) in _ZW_KEYS for c in x)
+    def _check_ids(label, items):
+        seen = {}
+        for it in items:
+            if not isinstance(it, dict) or "id" not in it:
+                continue
+            iid = it.get("id")
+            if not _id_canonical(iid):
+                v.append(("REV024-002",
+                          f"{label} id {iid!r} is not canonical "
+                          "(non-string, empty, whitespace-padded, "
+                          "fullwidth or zero-width variant ids "
+                          "fail closed, REV024-002)"))
+                continue
+            key = _canon_id(iid)
+            if key in seen:
+                v.append(("REV024-002",
+                          f"duplicate {label} id {iid!r} "
+                          f"(canonical duplicate of "
+                          f"{seen[key]!r}); case/whitespace/"
+                          "zero-width/fullwidth duplicate ids "
+                          "are ambiguous binding (REV024-002)"))
+            seen.setdefault(key, iid)
+    _check_ids("claim", claims)
+    _check_ids("evidence", evidence)
+    _check_ids("finding", findings)
+    _check_ids("task", [t for t in (m.get("tasks") or [])
+                        if isinstance(t, dict)])
+    for c in claims:
+        refs = c.get("evidence_ids")
+        if isinstance(refs, list):
+            seen_refs = {}
+            for ref in refs:
+                if not _id_canonical(ref):
+                    v.append(("REV024-002",
+                              f"claim {c.get('id')} evidence_id "
+                              f"reference {ref!r} is not "
+                              "canonical (REV024-002)"))
+                    continue
+                key = _canon_id(ref)
+                if key in seen_refs:
+                    v.append(("REV024-002",
+                              f"claim {c.get('id')} duplicate "
+                              f"evidence_id reference {ref!r} "
+                              "(REV024-002)"))
+                seen_refs.setdefault(key, ref)
+    for t in (m.get("tasks") or []):
+        if isinstance(t, dict) and isinstance(t.get("deps"), list):
+            seen_deps = {}
+            for dep in t["deps"]:
+                if not _id_canonical(dep):
+                    v.append(("REV024-002",
+                              f"task {t.get('id')} dependency id "
+                              f"{dep!r} is not canonical "
+                              "(REV024-002)"))
+                    continue
+                key = _canon_id(dep)
+                if key in seen_deps:
+                    v.append(("REV024-002",
+                              f"task {t.get('id')} duplicate "
+                              f"dependency id {dep!r} "
+                              "(REV024-002)"))
+                seen_deps.setdefault(key, dep)
+    for sect_name, sect in (("review", review),
+                            ("approvals", approvals)):
+        if isinstance(sect, dict):
+            for key in ("id", "decision_id", "human_decision_id"):
+                if key in sect and sect[key] is not None \
+                        and not _id_canonical(sect[key]):
+                    v.append(("REV024-002",
+                              f"{sect_name} {key} {sect[key]!r} "
+                              "is not a canonical id "
+                              "(REV024-002)"))
+    # REV025-001: evidence must never declare the contract it is
+    # judged against. A contract declaration (task_contract /
+    # contract aliases, required_outputs/output_contract,
+    # acceptance_criteria, or a measurement spec) inside any
+    # evidence record -- top-level, or nested under an "evidence"
+    # key in a claim/task/manifest, at any depth -- is a
+    # pseudo-contract: not pre-declared, never satisfying any
+    # contract requirement, and no longer silently accepted.
+    # Contract requirements are satisfiable only by the
+    # pre-declared manifest/claim/task contract (REV019-002/
+    # REV021-003 blocks below).
+    _contract_decl_keys = {
+        "task_contract", "pre_execution_contract",
+        "execution_contract", "outcome_contract",
+        "deliverable_contract", "contract",
+        "required_outputs", "output_contract",
+        "acceptance_criteria"}
+    def _scan_evidence_contract(node, where):
+        stack = [(node, where)]; seen_nodes = set()
+        while stack:
+            cur, path = stack.pop()
+            if isinstance(cur, (dict, list)):
+                if id(cur) in seen_nodes:
+                    continue
+                seen_nodes.add(id(cur))
+            if isinstance(cur, dict):
+                for k, val in cur.items():
+                    ck = _canon_key(k)
+                    if ck in _contract_decl_keys:
+                        v.append(("REV025-001",
+                                  f"{path}.{k} declares a "
+                                  "contract inside evidence; an "
+                                  "evidence pseudo-contract is "
+                                  "not pre-declared, satisfies no "
+                                  "contract requirement and fails "
+                                  "closed (REV025-001)"))
+                    elif ck == "measurement" and isinstance(
+                            val, dict) and (
+                            {_canon_key(x) for x in val} & {
+                                "metric", "source_path",
+                                "source_task", "dependency_task",
+                                "source_sha256"}):
+                        v.append(("REV025-001",
+                                  f"{path}.{k} declares a "
+                                  "measurement spec inside "
+                                  "evidence; an evidence "
+                                  "pseudo-contract satisfies no "
+                                  "contract requirement and fails "
+                                  "closed (REV025-001)"))
+                    stack.append((val, f"{path}.{k}"))
+            elif isinstance(cur, list):
+                for i, item in enumerate(cur):
+                    stack.append((item, f"{path}[{i}]"))
+    for i, e in enumerate(evidence):
+        _scan_evidence_contract(e, f"evidence[{i}]")
+    # nested "evidence" subtrees anywhere else in the manifest
+    _stack = [(m, "manifest")]; _seen_nodes = set()
+    while _stack:
+        _node, _path = _stack.pop()
+        if isinstance(_node, (dict, list)):
+            if id(_node) in _seen_nodes:
+                continue
+            _seen_nodes.add(id(_node))
+        if isinstance(_node, dict):
+            for _k, _val in _node.items():
+                if _path == "manifest" and _canon_key(_k) == \
+                        "evidence":
+                    continue  # top-level list scanned above
+                if _canon_key(_k) == "evidence":
+                    _scan_evidence_contract(
+                        _val, f"{_path}.{_k}")
+                else:
+                    _stack.append((_val, f"{_path}.{_k}"))
+        elif isinstance(_node, list):
+            for _i, _item in enumerate(_node):
+                _stack.append((_item, f"{_path}[{_i}]"))
+
     # ---- REV018-002 / REV020-003 mandatory independent review
     # cannot be neutralised, including adjacent bypasses:
     # explicitly disabling it (review_required=false or any
@@ -603,13 +773,21 @@ def validate(m, base_dir=None):
                              "location") or _decl_str
         _review_id = _dget("review_id", "id", "review",
                            "intake_review_id")
-        if not (isinstance(_review_id, str) and re.fullmatch(
-                r"GOV-REV-\d{3}", _review_id.strip())):
+        if isinstance(_review_id, str) and _review_id.strip() \
+                and not re.fullmatch(r"GOV-REV-\d{3}", _review_id):
+            # REV024-002: a declared review id must be canonical
+            # exactly; whitespace/case variants are malformed,
+            # never strip-normalised into a pinned review.
+            v.append(("REV024-002",
+                      f"{_where} intake review_id "
+                      f"{_review_id!r} is not a canonical "
+                      "GOV-REV-<nnn> id (REV024-002)"))
+            _review_id = None
+        elif not (isinstance(_review_id, str) and re.fullmatch(
+                r"GOV-REV-\d{3}", _review_id)):
             _m_id = re.search(r"GOV-REV-\d{3}",
                               str(_report_decl or ""))
             _review_id = _m_id.group(0) if _m_id else None
-        else:
-            _review_id = _review_id.strip()
         if _review_id is None:
             _intake_fail(_where,
                          "does not identify a GOV-REV-<nnn> review")
@@ -778,9 +956,31 @@ def validate(m, base_dir=None):
             else:
                 for _f in _declared_findings:
                     if isinstance(_f, str):
+                        # REV024-002: declared finding ids must
+                        # be canonical and unique; whitespace/
+                        # case/duplicate variants fail closed.
+                        if not re.fullmatch(
+                                r"REV\d{3}-\d{3}", _f) \
+                                or _f in _want_ids:
+                            _malformed = True
+                            v.append(("REV024-002",
+                                      f"{_where} declared "
+                                      f"finding id {_f!r} is "
+                                      "malformed or duplicate "
+                                      "(REV024-002)"))
                         _want_ids.add(_f)
                     elif isinstance(_f, dict) and isinstance(
                             _f.get("id"), str):
+                        if not re.fullmatch(
+                                r"REV\d{3}-\d{3}", _f["id"]) \
+                                or _f["id"] in _want_ids:
+                            _malformed = True
+                            v.append(("REV024-002",
+                                      f"{_where} declared "
+                                      f"finding id "
+                                      f"{_f['id']!r} is malformed "
+                                      "or duplicate "
+                                      "(REV024-002)"))
                         _want_ids.add(_f["id"])
                         _pf = _pin["findings"].get(_f["id"])
                         if _pf is None or (

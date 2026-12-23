@@ -38,6 +38,7 @@ sys.path.insert(0, str(ROOT / "tests/engineering"))
 from aura.invariants import InvariantMachine, InvariantError, new_state
 from aura.engine import Engine, EngineError, acceptance_binding
 from quality_gate import validate
+import review_intake_check
 from review_intake_check import check as intake_check
 from test_quality_gate import good
 
@@ -453,11 +454,23 @@ class Rev016004ReviewIntake(unittest.TestCase):
                     "severity": "P0", "status": "OPEN",
                     "regression": "none - definition pending",
                     "source": f"GOV-{rid} (definition pending)"})
+        # REV024-001: synthetic registry carries the real pinned
+        # history notes and verified record hashes, so the only
+        # failures are the canonical registry pin (REV022-001)
+        # and the intake behaviour under test.
+        real_reg = json.loads(
+            (ROOT / "reviews/findings/registry.json").read_text())
         registry = {"registry_version": 2, "findings": findings,
-                    "superseded_history": [], "history_notes": []}
+                    "superseded_history": [],
+                    "history_notes": real_reg["history_notes"]}
         baseline = {f["id"]: hashlib.sha256(
             f["definition"].encode()).hexdigest()
             for f in findings}
+        baseline["__superseded_history__"] = {}
+        baseline["__record_hashes__"] = {
+            f["id"]: review_intake_check.record_digest(f)
+            for f in findings}
+        baseline["__history_record_hashes__"] = {}
         reg_bytes = (json.dumps(registry, indent=2,
                                 sort_keys=True) + "\n").encode()
         base_bytes = (json.dumps(baseline, indent=2,
