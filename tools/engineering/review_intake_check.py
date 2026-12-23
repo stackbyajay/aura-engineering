@@ -37,6 +37,9 @@ def check(root=ROOT):
     try:
         registry = json.loads(registry_path.read_text())
         registry_ids = [f["id"] for f in registry["findings"]]
+        pending_aggregates = {f["id"] for f in registry["findings"]
+            if str(f.get("definition","")).startswith(
+                "DEFINITION_PENDING") and f.get("status")=="OPEN"}
     except Exception as e:
         return [f"cannot read registry {registry_path}: {e}"]
     registry_set = set(registry_ids)
@@ -172,7 +175,9 @@ def check(root=ROOT):
                     "record (REV016-004)")
         elif aggregate and int(aggregate.group(1)) \
                 >= INTAKE_REQUIRED_FROM:
-            if int(aggregate.group(1)) not in intake_by_review:
+            if rid in pending_aggregates:
+                pass  # OPEN, no definitions exist to intake yet
+            elif int(aggregate.group(1)) not in intake_by_review:
                 failures.append(
                     f"registry finding {rid} lacks a review intake "
                     "record (REV016-004)")
