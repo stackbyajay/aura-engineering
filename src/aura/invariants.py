@@ -4422,6 +4422,13 @@ class InvariantMachine:
                 or any(not _identity_ok(d) for d in deps):
             raise InvariantError(
                 "I03", "deps must be a list of task ids (IV-023)")
+        if len(deps) != len(set(deps)) or task_id in deps:
+            raise InvariantError(
+                "I03", "deps must not contain duplicates or the "
+                       "task itself; self/duplicate dependency "
+                       "never qualifies",
+                reason="dependency_malformed", operation="submit",
+                task_id=task_id, to_status="pending")
         if contract_id is not None and not _identity_ok(contract_id):
             raise InvariantError("I02", "contract_id must be a non-empty identity")
         contract_id = contract_id or task_id

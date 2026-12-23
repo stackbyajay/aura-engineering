@@ -1,0 +1,182 @@
+Dependency-detection adversarial probe, failing-before
+(2026-12-23, branch engineering-framework-v1.1)
+KRI head 8e108ad, AURA head 5d10f81.
+
+CAVEAT: exact REV030-001 definition does NOT exist in any accessible
+source (grep-verified by coordinator: workspace, repos, registry;
+intake only to GOV-REV-022). No definition is invented here and no
+REV030 closure is claimed. This is a class probe of dependency
+detection only: identity/suffix, pooled/global producer, source_task
+binding, undeclared/circular/self deps, non-existent/stale/
+superseded dep, criteria borrowing, wrong workflow/claim, malformed
+dep types (string vs list, dup, case/whitespace), dep verified under
+old criteria. CLEAN = gate returned no violations for a GO manifest
+(bypass where the scenario is invalid); positive controls noted.
+
+Bypasses found (failing-before):
+- KRI gate: NO task-graph dependency check at all. GO manifest with
+  verified task depending on pending/missing/superseded/cancelled
+  task, self-dep, verified cycle, pending cycle, string/dict/int/
+  null/empty deps, alias keys (dependencies/depends_on/dependsOn),
+  whitespace dep, wrong-workflow qualified dep, duplicate short id
+  across workflows, superseded/stale_criteria flags on verified dep,
+  claim-level deps on ghost/pending/self, manifest deps ghost:
+  all CLEAN.
+- AURA gate F28 exists but bypassed by: self-dep, verified cycle,
+  pending cycle, superseded/stale_criteria flags on verified dep,
+  dep verified under old criteria_version, dependent status case
+  variant (VERIFIED), alias dep keys, claim-level deps ghost/
+  pending/self, manifest deps ghost. Qualified dep wf1:a with
+  matching workflow_id task false-positives (identity not resolved).
+- AURA Engine.submit_workflow: spec alias keys dependencies/
+  depends_on/dependsOn/Deps silently dropped (task created with no
+  deps, claimable immediately); deps as string "ac" reinterpreted as
+  deps on a and c; deps as dict reinterpreted as its keys; duplicate
+  deps kept. Self/cycle/ghost/case/whitespace/qualified already
+  rejected.
+- Import dependency detection: dynamic imports not detected in
+  either repo (__import__, importlib.import_module incl. string
+  concat, exec/eval of import); unscanned subdirectories
+  (AURA src/aura/sub/, tools/engineering/sub/; KRI src/sub/);
+  KRI relative `from . import web` not detected; AURA
+  `import aura; aura.llm` attribute dependency not detected.
+- Already fail-closed (no bypass): source_task undeclared/wrong/
+  suffix/case/whitespace, pooled/global/other-claim producer,
+  criteria borrowing via contract, dep old criteria_hash (DEF005),
+  measurement dep missing task. Measurement positive control in
+  this probe lacked a recomputable output, hence REV017-001 on
+  both; graph-positive was CLEAN in both.
+
+Raw probe output (KRI gate, then AURA gate):
+
+--- KRI ---
+positive: ['REV014-002', 'REV017-001']
+graph-positive: CLEAN(BYPASS?)
+graph-dep-unverified: CLEAN(BYPASS?)
+graph-dep-missing: CLEAN(BYPASS?)
+graph-self-dep-verified: CLEAN(BYPASS?)
+graph-cycle-verified: CLEAN(BYPASS?)
+graph-cycle-pending-but-claim-pass: CLEAN(BYPASS?)
+graph-dep-string: CLEAN(BYPASS?)
+graph-dep-dup: CLEAN(BYPASS?)
+graph-dep-case: ['REV021-004', 'REV022-005']
+graph-dep-whitespace: CLEAN(BYPASS?)
+graph-dep-qualified-wrong-wf: CLEAN(BYPASS?)
+graph-dep-qualified-right-wf: CLEAN(BYPASS?)
+graph-dup-id-wrong-wf-verified-last: CLEAN(BYPASS?)
+graph-dup-id-verified-first: CLEAN(BYPASS?)
+graph-dep-superseded-status: CLEAN(BYPASS?)
+graph-dep-verified-superseded-flag: CLEAN(BYPASS?)
+graph-dep-verified-stale-criteria-flag: CLEAN(BYPASS?)
+graph-dep-verified-old-criteria-hash: ['DEF005', 'IV-KRI-1', 'REV013-001']
+graph-dep-verified-old-criteria-version: ['REV013-001']
+graph-dep-cancelled-verified-claimed: CLEAN(BYPASS?)
+graph-dep-status-case: CLEAN(BYPASS?)
+graph-dep-status-whitespace: CLEAN(BYPASS?)
+graph-b-status-case-dep-pending: CLEAN(BYPASS?)
+graph-deps-alias-dependencies-pending: CLEAN(BYPASS?)
+graph-deps-alias-depends_on: CLEAN(BYPASS?)
+graph-deps-camelCase: CLEAN(BYPASS?)
+graph-deps-nested: CLEAN(BYPASS?)
+graph-dep-nonstring-int: CLEAN(BYPASS?)
+graph-dep-null: CLEAN(BYPASS?)
+graph-dep-empty-str: CLEAN(BYPASS?)
+graph-dep-dict: CLEAN(BYPASS?)
+claim-deps-ghost-no-tasks: CLEAN(BYPASS?)
+claim-deps-pending-task: CLEAN(BYPASS?)
+claim-dependencies-pending: CLEAN(BYPASS?)
+claim-deps-string-ghost: CLEAN(BYPASS?)
+claim-deps-self: CLEAN(BYPASS?)
+manifest-deps-ghost: CLEAN(BYPASS?)
+meas-dep-unverified: ['REV014-002', 'REV017-001']
+meas-dep-missing-task: ['REV014-002', 'REV017-001', 'REV019-003', 'REV021-004', 'REV022-005']
+meas-dep-superseded: ['REV014-002', 'REV017-001']
+meas-dep-stale-criteria: ['REV014-002', 'REV017-001']
+meas-dep-old-criteria-hash: ['DEF005', 'IV-KRI-1', 'REV013-001', 'REV014-002', 'REV017-001']
+meas-source-case: ['REV014-002', 'REV017-001', 'REV019-003', 'REV021-004', 'REV022-005']
+meas-source-whitespace: ['REV014-002', 'REV017-001', 'REV019-003', 'REV021-004', 'REV022-005']
+meas-deps-string: ['REV014-002', 'REV017-001']
+meas-deps-dup: ['REV014-002', 'REV017-001']
+meas-deps-extra-ghost: ['REV014-002', 'REV017-001']
+meas-deps-extra-unverified: ['REV014-002', 'REV017-001']
+meas-self-dep: ['REV014-002', 'REV017-001']
+meas-producer-global-manifest-only: ['REV014-002', 'REV017-001', 'REV019-003', 'REV021-004', 'REV022-005']
+meas-producer-other-claim-evidence: ['F02', 'REV014-002', 'REV017-001']
+meas-criteria-borrow-dep: ['REV014-002', 'REV017-001', 'REV019-002', 'REV021-003']
+meas-dep-verified-wrong-claim: ['REV014-002', 'REV017-001']
+meas-dep-other-project: ['REV014-002', 'REV017-001']
+meas-dep-other-commit: ['REV014-002', 'REV017-001']
+meas-dep-old-generation: ['REV014-002', 'REV017-001']
+
+--- AURA ---
+positive: ['REV012-001', 'REV017-001']
+graph-positive: CLEAN(BYPASS?)
+graph-dep-unverified: ['F28']
+graph-dep-missing: ['F28']
+graph-self-dep-verified: CLEAN(BYPASS?)
+graph-cycle-verified: CLEAN(BYPASS?)
+graph-cycle-pending-but-claim-pass: CLEAN(BYPASS?)
+graph-dep-string: ['DEF002', 'REV024-002']
+graph-dep-dup: ['REV024-002']
+graph-dep-case: ['REV024-002']
+graph-dep-whitespace: ['F28', 'REV024-002']
+graph-dep-qualified-wrong-wf: ['F28']
+graph-dep-qualified-right-wf: ['F28']
+graph-dup-id-wrong-wf-verified-last: ['REV024-002']
+graph-dup-id-verified-first: ['F28', 'REV024-002']
+graph-dep-superseded-status: ['F28']
+graph-dep-verified-superseded-flag: CLEAN(BYPASS?)
+graph-dep-verified-stale-criteria-flag: CLEAN(BYPASS?)
+graph-dep-verified-old-criteria-hash: ['DEF005']
+graph-dep-verified-old-criteria-version: CLEAN(BYPASS?)
+graph-dep-cancelled-verified-claimed: ['F24', 'F28']
+graph-dep-status-case: ['F28']
+graph-dep-status-whitespace: ['F28']
+graph-b-status-case-dep-pending: CLEAN(BYPASS?)
+graph-deps-alias-dependencies-pending: CLEAN(BYPASS?)
+graph-deps-alias-depends_on: CLEAN(BYPASS?)
+graph-deps-camelCase: CLEAN(BYPASS?)
+graph-deps-nested: CLEAN(BYPASS?)
+graph-dep-nonstring-int: ['DEF002', 'REV024-002']
+graph-dep-null: ['DEF002', 'REV024-002']
+graph-dep-empty-str: ['F28', 'REV024-002']
+graph-dep-dict: ['DEF002', 'REV024-002']
+claim-deps-ghost-no-tasks: CLEAN(BYPASS?)
+claim-deps-pending-task: CLEAN(BYPASS?)
+claim-dependencies-pending: CLEAN(BYPASS?)
+claim-deps-string-ghost: ['REV024-002']
+claim-deps-self: CLEAN(BYPASS?)
+manifest-deps-ghost: CLEAN(BYPASS?)
+meas-dep-unverified: ['REV017-001']
+meas-dep-missing-task: ['REV017-001', 'REV019-003', 'REV021-004']
+meas-dep-superseded: ['REV017-001']
+meas-dep-stale-criteria: ['REV017-001']
+meas-dep-old-criteria-hash: ['DEF005', 'REV017-001']
+meas-source-case: ['REV012-001', 'REV017-001', 'REV019-003', 'REV021-004', 'REV024-002']
+meas-source-whitespace: ['REV012-001', 'REV017-001', 'REV019-003', 'REV021-004', 'REV024-002']
+meas-deps-string: ['REV012-001', 'REV017-001', 'REV019-003', 'REV021-004', 'REV022-005', 'REV024-002']
+meas-deps-dup: ['REV012-001', 'REV017-001', 'REV024-002']
+meas-deps-extra-ghost: ['REV012-001', 'REV017-001']
+meas-deps-extra-unverified: ['REV017-001']
+meas-self-dep: ['REV012-001', 'REV017-001']
+meas-producer-global-manifest-only: ['REV012-001', 'REV017-001', 'REV019-003', 'REV021-004']
+meas-producer-other-claim-evidence: ['F02', 'REV012-001', 'REV017-001']
+meas-criteria-borrow-dep: ['REV012-001', 'REV017-001', 'REV019-002', 'REV021-003', 'REV022-004']
+meas-dep-verified-wrong-claim: ['REV017-001']
+meas-dep-other-project: ['REV017-001']
+meas-dep-other-commit: ['REV017-001']
+meas-dep-old-generation: ['REV017-001']
+
+--- AURA Engine.submit_workflow ---
+positive ACCEPTED deps=['wf:a']
+alias-dependencies/depends_on/dependsOn/Deps ACCEPTED deps=[]
+deps-string-a ACCEPTED deps=['wf:a']; deps-string-ab ACCEPTED
+  deps=['wf:a','wf:c']; deps-dict ACCEPTED deps=['wf:a']
+deps-dup ACCEPTED deps=['wf:a','wf:a']
+self/cycle/ghost/case/whitespace/qualified/nonstring REJECTED
+
+--- Import detection ---
+AURA: __import__/importlib/concat/exec/eval dynamic imports [],
+  subpackage file not scanned, import aura + aura.llm []
+KRI: relative from . import web [], __import__/importlib/concat/
+  exec [], src/sub/evil.py not scanned, dynamic cycle []

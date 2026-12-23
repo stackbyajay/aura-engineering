@@ -207,11 +207,212 @@ CANONICAL_INTAKE_PINS = {'GOV-REV-016': {'findings': {'REV016-001': ('P0',
                  'report_sha256': 'c4bda9c03b462601ab178c9963c1d1efb69c3a13839762b27672a48ebe6d0c1c',
                  'score': 83}}
 
+# ---- Dependency-detection hardening (class probe; exact
+# REV030-001 definition unavailable, not invented, no closure
+# claimed): a dependency declaration must be DETECTED wherever it
+# is declared (task/claim/manifest, alias keys, nested execution/
+# contract containers) and must resolve to exactly one task whose
+# verification is current. Previously (KRI) no task-graph check
+# existed at all and (AURA) F28 saw only exact `deps` on tasks with
+# exact lowercase active statuses, last-duplicate-wins resolution:
+# self/circular deps, alias-key deps, claim/manifest deps,
+# superseded/stale-flagged or old-criteria verified deps, and
+# status-case variants all passed a GO manifest undetected.
+_DEP_ALIAS_KEYS = {"deps", "dependencies", "depends_on",
+                   "dependency", "prerequisites", "prerequisite"}
+
+
+def _dep_canon_key(k):
+    if not isinstance(k, str):
+        return ""
+    import unicodedata as _ud
+    _zw = dict.fromkeys(
+        map(ord, "​‌‍⁠﻿­"), None)
+    s = _ud.normalize("NFKC", k).translate(_zw)
+    s = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", s)
+    return re.sub(r"[^a-z0-9]+", "_", s.lower()).strip("_")
+
+
+def _dependency_graph_violations(m, code):
+    """Detect malformed/unresolved/unverified dependency
+    declarations in tasks, PASS claims and the manifest itself."""
+    out = []
+
+    def flag(msg):
+        out.append((code, msg))
+
+    tasks_raw = m.get("tasks")
+    if tasks_raw is not None and not isinstance(tasks_raw, list):
+        flag("tasks must be a list; dependency graph cannot be "
+             "established")
+        tasks_raw = []
+    tasks = [t for t in (tasks_raw or []) if isinstance(t, dict)]
+    claims = [c for c in (m.get("claims") or [])
+              if isinstance(c, dict)] \
+        if isinstance(m.get("claims"), list) else []
+    claim_ids = {c.get("id") for c in claims
+                 if isinstance(c.get("id"), str)}
+
+    def declarations(rec, nested=False):
+        """[(key, value)] dep declarations on a record; alias keys
+        are the same declaration, never silently dropped. Nested
+        execution/contract containers count for tasks."""
+        found = []
+        for k, val in rec.items():
+            if _dep_canon_key(k) in _DEP_ALIAS_KEYS:
+                found.append((k, val))
+            elif nested and _dep_canon_key(k) in (
+                    "execution", "contract", "task_contract") \
+                    and isinstance(val, dict):
+                for k2, val2 in val.items():
+                    if _dep_canon_key(k2) in _DEP_ALIAS_KEYS:
+                        found.append((f"{k}.{k2}", val2))
+        return found
+
+    def resolve(dep):
+        """Exactly-one task for dep, else (None, reason). Exact id,
+        or qualified workflow:id matching workflow + short id.
+        Suffix-only matches never resolve; duplicate short ids
+        across workflows are ambiguous, never last-wins."""
+        cands = [t for t in tasks if t.get("id") == dep]
+        if not cands and ":" in dep:
+            wf, _, short = dep.partition(":")
+            cands = [t for t in tasks if t.get("id") == short and
+                     (t.get("workflow_id") or t.get("workflow"))
+                     == wf]
+        if len(cands) == 1:
+            return cands[0], None
+        if not cands:
+            return None, "does not resolve to any manifest task"
+        return None, (f"is ambiguous: {len(cands)} manifest tasks "
+                      "share that identity")
+
+    def dep_qualified(dep_task):
+        """Verified means exact status and current: superseded /
+        stale-flagged / old-criteria verification never qualifies
+        new work, nor does verification borrowed from another
+        project/commit/claim."""
+        if dep_task.get("status") != "verified":
+            return f"status {dep_task.get('status')!r} is not verified"
+        for f in ("superseded", "stale_criteria", "stale_artifact",
+                  "invalidated"):
+            if dep_task.get(f):
+                return f"verified but {f} is set"
+        if isinstance(dep_task.get("criteria_version"), int) and \
+                isinstance(m.get("criteria_version"), int) and \
+                dep_task["criteria_version"] != \
+                m["criteria_version"]:
+            return ("verified under criteria_version "
+                    f"{dep_task['criteria_version']} != manifest "
+                    f"{m['criteria_version']}")
+        for f in ("project", "commit"):
+            if dep_task.get(f) is not None and \
+                    m.get(f) is not None and \
+                    dep_task[f] != m[f]:
+                return (f"verified for {f} {dep_task[f]!r} != "
+                        f"manifest {m[f]!r}")
+        if dep_task.get("claim_id") is not None and \
+                dep_task["claim_id"] not in claim_ids:
+            return (f"verified for claim "
+                    f"{dep_task['claim_id']!r}, not a manifest claim")
+        return None
+
+    def check(owner_label, owner_id, rec, active, nested=False):
+        """Validate one owner's dep declarations; return resolved
+        dep tasks (for cycle detection)."""
+        resolved = []
+        seen_lists = []
+        for key, val in declarations(rec, nested=nested):
+            if not isinstance(val, list) or any(
+                    not isinstance(d, str) or not d or
+                    d != d.strip() for d in val):
+                flag(f"{owner_label} {key} must be a list of exact "
+                     f"task-id strings, got {val!r}; malformed "
+                     "dependency declarations fail closed")
+                continue
+            if len(val) != len(set(val)):
+                flag(f"{owner_label} {key} contains duplicate "
+                     f"dependencies {val!r}")
+            seen_lists.append(set(val))
+            for dep in val:
+                if owner_id is not None and dep == owner_id:
+                    flag(f"{owner_label} depends on itself "
+                         f"({dep!r}); self-dependency never "
+                         "qualifies")
+                    continue
+                dep_task, err = resolve(dep)
+                if err:
+                    if active:
+                        flag(f"{owner_label} dependency {dep!r} "
+                             f"{err}; an undeclared/non-existent "
+                             "dependency never qualifies")
+                    continue
+                resolved.append(dep_task)
+                if active:
+                    why = dep_qualified(dep_task)
+                    if why:
+                        flag(f"{owner_label} dependency {dep!r} "
+                             f"not qualified: {why}")
+        if len(seen_lists) > 1 and \
+                any(s != seen_lists[0] for s in seen_lists[1:]):
+            flag(f"{owner_label} dependency aliases disagree "
+                 f"{[sorted(s) for s in seen_lists]}; ambiguous "
+                 "dependency identity fails closed")
+        return resolved
+
+    # Task graph: active = running/done/verified in any case or
+    # padding (a case variant must not hide an active dependent),
+    # while qualification above requires exact "verified".
+    graph = {}
+    for t in tasks:
+        status = t.get("status")
+        active = isinstance(status, str) and \
+            status.strip().lower() in ("running", "done",
+                                       "verified", "complete",
+                                       "completed", "pass")
+        tid = t.get("id") if isinstance(t.get("id"), str) else None
+        graph[id(t)] = check(f"task {tid!r}", tid, t, active,
+                             nested=True)
+    # Circular dependencies can never complete, whatever the
+    # declared statuses (a verified cycle is forged order).
+    state, stack = {}, []
+
+    def visit(t):
+        state[id(t)] = 1
+        stack.append(t)
+        for dep_task in graph.get(id(t), []):
+            if state.get(id(dep_task)) == 1:
+                cyc = stack[stack.index(dep_task):] + [dep_task]
+                flag("circular dependency: " + " -> ".join(
+                    str(x.get("id")) for x in cyc))
+            elif state.get(id(dep_task), 0) == 0:
+                visit(dep_task)
+        stack.pop()
+        state[id(t)] = 2
+
+    for t in tasks:
+        if state.get(id(t), 0) == 0:
+            visit(t)
+    # PASS claims and a GO manifest qualify only on verified deps.
+    for c in claims:
+        status = c.get("status")
+        active = isinstance(status, str) and \
+            status.strip().upper() == "PASS"
+        check(f"claim {c.get('id')!r}", c.get("id"), c, active)
+    verdict = m.get("verdict")
+    check("manifest", m.get("task_id"), m,
+          isinstance(verdict, str) and
+          verdict.strip().upper() in ("GO", "PASS", "COMPLETE",
+                                      "CONDITIONAL GO"))
+    return out
+
+
 def validate(m, base_dir=None):
     """Return list of (code, message) violations."""
     v = []
     if not isinstance(m, dict):
         return [("ERROR","manifest must be a JSON object")]
+    _dep_v = _dependency_graph_violations(m, "F28")
     commit = m.get("commit"); claims = m.get("claims") or []
     evidence = m.get("evidence") or []; findings = m.get("findings") or []
     review = m.get("review") or {}; approvals = m.get("approvals") or {}
@@ -238,6 +439,7 @@ def validate(m, base_dir=None):
                 if not isinstance(it, dict):
                     v.append(("DEF002", f"{key}[{i}] must be an object"))
     if v: return v
+    v.extend(_dep_v)
 
     # ---- REV024-002 malformed IDs + REV025-001 evidence
     # pseudo-contract. IDs are canonical or they fail closed:
@@ -1640,15 +1842,7 @@ def validate(m, base_dir=None):
                 and t.get("lease_expires") is not None \
                 and t["lease_expires"] < generated:
             v.append(("F27", f"task {t.get('id')} running with expired lease"))
-    # F28 active task whose dependency is not verified (I03)
-    tasks_by_id = {t.get("id"): t for t in (m.get("tasks") or [])}
-    for t in m.get("tasks") or []:
-        if t.get("status") in ("running", "done", "verified"):
-            for d in t.get("deps") or []:
-                dep = tasks_by_id.get(d)
-                if dep is None or dep.get("status") != "verified":
-                    v.append(("F28", f"task {t.get('id')} {t.get('status')} "
-                                     f"but dep {d} not verified"))
+    # F28 dependency graph: see _dependency_graph_violations
     # F29 secret material embedded in manifest (must be redacted)
     def _scan_secret(obj, path="", _depth=0):
         if _depth>50: return

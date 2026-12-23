@@ -583,6 +583,49 @@ class Engine:
             return canon
         return self._locked(fn)
     @staticmethod
+    def _canonical_spec_deps(sp):
+        """Dependency declarations must be detected under any alias
+        key (dependencies/depends_on/dependsOn/Deps/prerequisites),
+        never silently dropped, and malformed forms fail closed:
+        a string/dict is not a dep list (previously deps="ac" was
+        reinterpreted as deps on a and c, alias-only specs were
+        created with no deps and claimable immediately). Aliases
+        that disagree with deps are ambiguous identity."""
+        aliases = {"deps", "dependencies", "dependency",
+                   "dependson", "prerequisites", "prerequisite"}
+        found = []
+        for k, val in sp.items():
+            canon = "".join(c for c in str(k).lower()
+                            if c.isalnum())
+            if canon in aliases:
+                found.append((k, val))
+        if not found:
+            return []
+        lists = []
+        for k, val in found:
+            if isinstance(val, str) or \
+                    not isinstance(val, (list, tuple)) or \
+                    any(not _identity_ok(d) for d in val):
+                raise EngineError(
+                    f"spec {k} must be a list of task ids; "
+                    "malformed dependency declaration fails closed",
+                    code="I03", reason="dependency_malformed",
+                    operation="submit_workflow")
+            if len(val) != len(set(val)):
+                raise EngineError(
+                    f"spec {k} contains duplicate dependencies "
+                    f"{list(val)!r}", code="I03",
+                    reason="dependency_malformed",
+                    operation="submit_workflow")
+            lists.append(list(val))
+        if any(set(x) != set(lists[0]) for x in lists[1:]):
+            raise EngineError(
+                "spec dependency aliases disagree: "
+                f"{lists!r}; ambiguous dependency identity",
+                code="I03", reason="dependency_malformed",
+                operation="submit_workflow")
+        return lists[0]
+    @staticmethod
     def _validate_specs(specs):
         ids=[s["id"] for s in specs]
         if len(ids)!=len(set(ids)): raise EngineError("duplicate task id")
@@ -679,10 +722,12 @@ class Engine:
             raise EngineError("workflow_key must be a non-empty string without ':' (IV-003/IV-018)")
         if isinstance(specs,str) or not isinstance(specs,(list,tuple)) or any(not isinstance(sp,dict) for sp in specs):
             raise EngineError("specs must be a list of objects (IV-023)")
+        specs = [dict(sp) for sp in specs]
         for sp in specs:
             if not _identity_ok(sp.get("id")) or ":" in sp["id"] \
                     or not _identity_ok(sp.get("title")) or not _identity_ok(sp.get("role")):
                 raise EngineError("task id/title/role must be non-empty identities without ':' in id (IV-003/IV-018)")
+            sp["deps"] = self._canonical_spec_deps(sp)
         self._validate_specs(specs)
         payload_hash=_hash(self._spec_payload(workflow_key,specs))
         def fn():
