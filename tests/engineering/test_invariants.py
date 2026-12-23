@@ -106,7 +106,7 @@ class TestInvariants(unittest.TestCase):
             m.complete("a", "eng1", {"x": 1}, evidence=PASS_EV)  # same output
         self.assertEqual(cm.exception.code, "I06")
         m.complete("a", "eng1", {"x": 2}, evidence=PASS_EV)
-        m.verify("a", "ver1", True)
+        m.verify("a", "ver1", True, expected_output_hash=m.state["tasks"]["a"]["output_hash"])
 
     def test_i07_budget_monotonic_survives_restart(self):
         m, _ = machine(budget=10)
@@ -228,7 +228,7 @@ class TestDEF005I09(unittest.TestCase):
         m.register_agent("maker"); m.register_agent("checker",role="verifier")
         m.submit("t1","dev"); m.claim("t1","maker","dev")
         m.complete("t1","maker",{"x":1},evidence=[{"result":"PASS","dependency_mode":"real"}])
-        m.verify("t1","checker",True)
+        m.verify("t1","checker",True,expected_output_hash=m.state["tasks"]["t1"]["output_hash"])
         self.assertEqual(m.state["tasks"]["t1"]["status"],"verified")
         with self.assertRaises(InvariantError): m.change_criteria(["b"],reviewed_by="maker")
         m.change_criteria(["b"],reviewed_by="checker")
@@ -248,7 +248,7 @@ class TestI09StaleEvidenceLifecycle(unittest.TestCase):
         m.verify("t1","checker",False,"bad output")
         m.claim("t1","maker","dev",reassessment="root cause fixed")
         m.complete("t1","maker",{"x":2},evidence=[{"result":"PASS","dependency_mode":"real","id":"ev-old"}])
-        m.verify("t1","checker",True)
+        m.verify("t1","checker",True,expected_output_hash=m.state["tasks"]["t1"]["output_hash"])
         self.assertEqual(m.state["tasks"]["t1"]["status"],"verified")
         return m
     def test_full_lifecycle_stale_reapprove_fails_new_evidence_passes(self):
@@ -260,18 +260,18 @@ class TestI09StaleEvidenceLifecycle(unittest.TestCase):
         t=m.state["tasks"]["t1"]
         self.assertEqual(t["status"],"done"); self.assertTrue(t["stale_criteria"])
         with self.assertRaises(InvariantError) as cm:
-            m.verify("t1","checker",True)
+            m.verify("t1","checker",True,expected_output_hash=m.state["tasks"]["t1"]["output_hash"])
         self.assertEqual(cm.exception.code,"I09")
         m.add_evidence("t1","maker",[{"result":"PASS","dependency_mode":"real","id":"ev-old"}])
         with self.assertRaises(InvariantError):
-            m.verify("t1","checker",True)
+            m.verify("t1","checker",True,expected_output_hash=m.state["tasks"]["t1"]["output_hash"])
         m=InvariantMachine.from_dict(_json.loads(_json.dumps(m.to_dict())))
         self.assertTrue(m.state["tasks"]["t1"]["stale_criteria"])
         with self.assertRaises(InvariantError):
-            m.verify("t1","checker",True)
+            m.verify("t1","checker",True,expected_output_hash=m.state["tasks"]["t1"]["output_hash"])
         m.add_evidence("t1","maker",[{"result":"PASS","dependency_mode":"real","id":"ev-new",
                                        "criteria_hash":m.state["criteria_hash"]}])
-        m.verify("t1","checker",True)
+        m.verify("t1","checker",True,expected_output_hash=m.state["tasks"]["t1"]["output_hash"])
         self.assertEqual(m.state["tasks"]["t1"]["status"],"verified")
         self.assertFalse(m.state["tasks"]["t1"]["stale_criteria"])
         self.assertEqual(m.check(),[])
@@ -283,16 +283,16 @@ class TestI09StaleEvidenceLifecycle(unittest.TestCase):
         with self.assertRaises(InvariantError):
             m.compatibility_review("t1","checker","  ")
         m.compatibility_review("t1","checker","docs criterion met by existing output")
-        m.verify("t1","checker",True)
+        m.verify("t1","checker",True,expected_output_hash=m.state["tasks"]["t1"]["output_hash"])
         self.assertEqual(m.state["tasks"]["t1"]["status"],"verified")
         m.change_criteria(["tests pass","docs","perf"],reviewed_by="checker")
         with self.assertRaises(InvariantError):
-            m.verify("t1","checker",True)
+            m.verify("t1","checker",True,expected_output_hash=m.state["tasks"]["t1"]["output_hash"])
     def test_done_task_evidence_stale_after_change(self):
         m,_=machine(); m.register_agent("maker"); m.register_agent("checker",role="verifier")
         m.submit("t1","dev"); m.claim("t1","maker","dev")
         m.complete("t1","maker",{"x":1},evidence=[{"result":"PASS","dependency_mode":"real"}])
         m.change_criteria(["other"],reviewed_by="checker")
         with self.assertRaises(InvariantError) as cm:
-            m.verify("t1","checker",True)
+            m.verify("t1","checker",True,expected_output_hash=m.state["tasks"]["t1"]["output_hash"])
         self.assertEqual(cm.exception.code,"I09")

@@ -23,7 +23,7 @@ def run_demo(base):
     good=dict(bad); good["artifacts"]=[{"name":"fw.bin","size":10,"sha256":hashlib.sha256(b"fw").hexdigest()}]
     eng.claim("manifest-v1:build","agent-engineer","engineering")
     eng.complete("manifest-v1:build","agent-engineer",{"errors":validate_manifest(good),"manifest":good})
-    eng.verify("manifest-v1:build","agent-verifier",True,"manifest valid")
+    eng.verify("manifest-v1:build","agent-verifier",True,"manifest valid",expected_output_hash=eng.status()["tasks"]["manifest-v1:build"]["output_hash"])
     eng.claim("manifest-v1:release","agent-engineer2","engineering")
     eng.complete("manifest-v1:release","agent-engineer2",{"release":"ready"})
     eng.verify("manifest-v1:release","agent-verifier",True,"ok")

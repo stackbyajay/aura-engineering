@@ -16,7 +16,7 @@ class EngineTests(unittest.TestCase):
   with self.assertRaises(EngineError): self.e.verify("w:a","eng1",True)
   self.e.verify("w:a","ver1",False,"bad")
   self.e.claim("w:a","eng1","engineering"); self.e.complete("w:a","eng1",{"x":2})
-  self.e.verify("w:a","ver1",True); assert self.e.status()["tasks"]["w:a"]["attempts"]==2
+  self.e.verify("w:a","ver1",True,expected_output_hash=self.e.status()["tasks"]["w:a"]["output_hash"]); assert self.e.status()["tasks"]["w:a"]["attempts"]==2
  def test_idempotent_submit(self):
   assert self.e.submit_workflow("w",SPECS)==["w:a","w:b"]
   assert len(self.e.status()["tasks"])==2

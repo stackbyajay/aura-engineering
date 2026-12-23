@@ -525,6 +525,31 @@ def validate(m):
                 v.append(("NEW004","required human approval missing"))
             if approvals.get("human_approved") is not True and review.get("human_approved") is not True:
                 v.append(("NEW004","human_approved must be boolean true"))
+
+    # REV007 residual (independent verification)
+    if _cv is not None:
+        for e in evidence:
+            if e.get("result")=="PASS" and "criteria_version" not in e:
+                v.append(("DEF003", f"PASS evidence {e.get('id')} not bound to criteria_version"))
+        if review.get("status")=="COMPLETED" and "criteria_version" not in review:
+            v.append(("DEF003","completed review not bound to criteria_version"))
+    for _src in (m,review,approvals):
+        if "human_approval_required" in _src and _src["human_approval_required"] is not False:
+            if _src["human_approval_required"] is not True:
+                v.append(("NEW004","human_approval_required must be boolean"))
+            _ha2=approvals.get("human") or approvals.get("approver") or review.get("human_approver")
+            if not (isinstance(_ha2,str) and _ha2.strip()):
+                v.append(("NEW004","required human approval missing"))
+            elif _ha2.strip().lower() in alias_set:
+                v.append(("NEW004","human approval by implementer"))
+            if approvals.get("human_approved") is not True and review.get("human_approved") is not True:
+                v.append(("NEW004","human_approved must be boolean true"))
+            break
+    if GO and "decision" in review and "verdict" in review:
+        for _k in ("decision","verdict"):
+            _d=" ".join(str(review[_k]).upper().replace("_"," ").replace("-"," ").split()) if isinstance(review[_k],str) else ""
+            if _d not in ("GO","APPROVED","APPROVE","PASS","ACCEPTED","COMPLETE"):
+                v.append(("NEW004",f"review {_k} {review[_k]!r} does not approve GO"))
     return v
 
 def main(argv=None):

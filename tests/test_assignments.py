@@ -29,7 +29,7 @@ class HardeningTests(unittest.TestCase):
   with self.assertRaises(EngineError): self.e.complete("w:a","eng1",{"x":1})
   self.e.claim("w:a","eng2","engineering")  # reclaim expired lease
   self.e.heartbeat("w:a","eng2"); self.e.complete("w:a","eng2",{"x":2})
-  self.e.verify("w:a","verifier",True)
+  self.e.verify("w:a","verifier",True,expected_output_hash=self.e.status()["tasks"]["w:a"]["output_hash"])
 class LLMTests(unittest.TestCase):
  def test_mock_worker_and_independent_verify(self):
   with tempfile.TemporaryDirectory() as d:

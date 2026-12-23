@@ -23,7 +23,7 @@ def team_trial(base):
     eng.verify("w:build","verifier",False,"seeded defect: missing sha256")
     eng.claim("w:build","engineer","engineering")
     eng.complete("w:build","engineer",{"errors":validate_manifest(GOOD),"manifest":GOOD})
-    eng.verify("w:build","verifier",True,"valid")
+    eng.verify("w:build","verifier",True,"valid",expected_output_hash=eng.status()["tasks"]["w:build"]["output_hash"])
     return {"mode":"team","success":True,"defect_caught_before_release":caught,
             "attempts":eng.status()["tasks"]["w:build"]["attempts"],
             "seconds":round(time.time()-t0,4),"agents":3}

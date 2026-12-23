@@ -34,7 +34,7 @@ class T(unittest.TestCase):
    def generate(self,p,model=None):return json.dumps({"result":"x","provider":"ollama"})
   with tempfile.TemporaryDirectory() as d:
    e=Engine(f"{d}/s.json",f"{d}/e.jsonl");e.submit_workflow("w",[{"id":"a","title":"A","role":"dev"}])
-   out=LLMWorker(e,"w1","dev",llm=Fake()).run_task("w:a","hi");self.assertEqual(out["output"]["provider"],"mock")
+   out=LLMWorker(e,"w1","dev",llm=Fake()).run_task("w:a","hi");self.assertEqual(out["output"]["provider"],"unknown")  # unrecognised provider object not trusted
  def test_validator_remaining(self):
   import copy
   sys.path.insert(0,str(ROOT/"tests/engineering"))

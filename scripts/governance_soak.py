@@ -12,7 +12,7 @@ def main(n=50):
             if i%5==0:
                 e.verify(ids[0],"verifier1",False,"seeded defect"); rejected+=1
                 e.claim(ids[0],"maker1","eng"); e.complete(ids[0],"maker1",{"i":i,"v":2})
-            e.verify(ids[0],"verifier1",True)
+            e.verify(ids[0],"verifier1",True,expected_output_hash=e.status()["tasks"][ids[0]]["output_hash"])
             e.claim(ids[1],"maker2","rel"); e.complete(ids[1],"maker2",{"ship":i}); e.verify(ids[1],"verifier1",True)
         ok=e.log.verify_chain(); st=e.status()
         verified=sum(1 for t in st["tasks"].values() if t["status"]=="verified")

@@ -176,7 +176,8 @@ class Engine:
             if _info is None: raise EngineError(f"unregistered reviewer: {verifier_id}")
             if _info.get("role") not in ("verifier","reviewer","approver","human"): raise EngineError("reviewer role not authorised")
             if expected_output_hash is not None and expected_output_hash!=t.get("output_hash"): raise EngineError("obsolete review: output changed")
-            if expected_attempt is not None and expected_attempt!=t.get("attempts"): raise EngineError("obsolete review: attempt changed")
+            if expected_attempt is not None and (not isinstance(expected_attempt,int) or isinstance(expected_attempt,bool) or expected_attempt!=t.get("attempts")): raise EngineError("obsolete review: attempt changed")
+            if t.get("attempts",1)>1 and expected_output_hash is None: raise EngineError("binding required: reworked output needs expected_output_hash")
             if verifier_id==t["assignee"]: raise EngineError("self-approval forbidden: maker != verifier (alias-resolved)")
             if _hash(t["output"])!=t["output_hash"]: raise EngineError("output hash tampered")
             t["status"]="verified" if approve else "rejected"; t["verdict"]={"by":verifier_id,"approve":approve,"reason":reason}

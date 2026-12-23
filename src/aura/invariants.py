@@ -189,7 +189,8 @@ class InvariantMachine:
         if not isinstance(approve,bool): raise InvariantError('I01','approve must be boolean, not '+repr(approve))
         t = self._task(task_id)
         if expected_output_hash is not None and expected_output_hash != t.get('output_hash'): raise InvariantError('I02','obsolete review: output changed since review')
-        if expected_attempt is not None and expected_attempt != t.get('attempts'): raise InvariantError('I02','obsolete review: attempt changed')
+        if expected_attempt is not None and (not isinstance(expected_attempt,int) or isinstance(expected_attempt,bool) or expected_attempt != t.get('attempts')): raise InvariantError('I02','obsolete review: attempt changed')
+        if t.get('attempts',1)>1 and expected_output_hash is None: raise InvariantError('I02','binding required: reworked output needs expected_output_hash')
         self._check_not_cancelled(t)
         if t["status"] != "done":
             raise InvariantError("I02", f"task not awaiting verification: {t['status']}")
