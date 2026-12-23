@@ -1,6 +1,6 @@
 {
  "anchor_version": 1,
- "baseline_sha256": "a7514cd997cd37e89a43ea0d091daac3591da7cd52b11faa5f32364ac94cf815",
+ "baseline_sha256": "b74d59efc1997b719985022a360b559b22c72aa2897f959fe56869d74397474a",
  "note": "Pins registry+baseline; KRI test pins sha256 of this anchor file as a separate constant, so coordinated substitution must also edit that test.",
- "registry_sha256": "8d12ba89a5c12af79a85ae34ddaed64f44b9969e598dcef99d48505a99eb16a2"
+ "registry_sha256": "b3c0876c3a124830ac335473ba9e90c81dedede313b4cf685b77765f23daf724"
 }

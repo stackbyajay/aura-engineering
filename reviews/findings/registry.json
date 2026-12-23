@@ -2237,10 +2237,10 @@
   },
   {
    "id": "REV034-001",
-   "definition": "missing patch id + missing patch_id None==None gives PASS; reject missing/null/ambiguous/duplicate (exact GOV-REV-034 definition supplied by parent; durable intake receipt pending) - in KRI Sashiko adapter: a patches[] entry with no id matched a reviews[] entry with no patch_id (None == None) and a clean review rendered PASS for an unidentified patch (false PASS); failing-before reproduced at KRI workbench 719f3df: patches[0] id deleted + reviews[0] patch_id deleted gave PASS, both null gave PASS, normalize_findings single-part missing message_id gave ([], 0); fixed GOV-EVIDENCE-033 KRI workbench faa9eb0 on 719f3df (branch fix/gemini-quota-isolation): src/sashiko_adapter.py _validate_patchset_identity + _select_review hardening rejects missing/null/invalid/duplicate patch id, review patch_id and review id, duplicate Message-ID/part_index, orphan reviews and ambiguous duplicate reviews, failing-before cases now ERROR; tests tests/test_sashiko_adapter.py PatchIdentityTest (KRI, 14 tests; parent-reported workbench full suite 557 OK, adapter+prereq 56 OK); closure NOT claimed pending independent re-score; live Sashiko qualification NOT TESTED, not merged/deployed",
+   "definition": "missing patch id + missing patch_id None==None gives PASS; reject missing/null/ambiguous/duplicate (exact GOV-REV-034 definition supplied by parent; durable intake receipt pending) - in KRI Sashiko adapter: a patches[] entry with no id matched a reviews[] entry with no patch_id (None == None) and a clean review rendered PASS for an unidentified patch (false PASS); failing-before reproduced at KRI workbench 719f3df: patches[0] id deleted + reviews[0] patch_id deleted gave PASS, both null gave PASS, normalize_findings single-part missing message_id gave ([], 0); fixed GOV-EVIDENCE-033 KRI workbench faa9eb0 on 719f3df (branch fix/gemini-quota-isolation): src/sashiko_adapter.py _validate_patchset_identity + _select_review hardening rejects missing/null/invalid/duplicate patch id, review patch_id and review id, duplicate Message-ID/part_index, orphan reviews and ambiguous duplicate reviews, failing-before cases now ERROR; tests tests/test_sashiko_adapter.py PatchIdentityTest (KRI, 14 tests; parent-reported workbench full suite 557 OK, adapter+prereq 56 OK); closure NOT claimed pending independent re-score; live Sashiko qualification NOT TESTED, not merged/deployed; GOV-EVIDENCE-034 residuals (KRI workbench d542ccd on faa9eb0, branch fix/gemini-quota-isolation, suite 572 OK, +15 tests/test_rev034_residuals.py): quoted withdrawal \"This is no longer true\" now suppresses, two series in one paragraph positions bind own URLs, Sashiko historical renders NOT TESTED (was NEEDS REVIEW), HTTP 429 renders BLOCKED deferred/retryable (was generic ERROR), payload preserved verbatim, circular dependency detection in ordered_prerequisite_plan; B4 resolution/ordered application NOT implemented, live Sashiko NOT TESTED, closure NOT claimed",
    "severity": "P1",
    "status": "FIXED_PENDING_VERIFICATION",
-   "regression": "test_sashiko_adapter.py (KRI), REV034-001",
+   "regression": "test_sashiko_adapter.py (KRI), test_rev034_residuals.py (KRI workbench), REV034-001",
    "fixture_refs": [
     {
      "repo": "KRI",
@@ -2248,6 +2248,20 @@
     }
    ],
    "source": "GOV-REV-034 exact definition supplied by parent (durable intake receipt pending)"
+  },
+  {
+   "id": "REV035-001",
+   "definition": "broken framework (label only; exact GOV-REV-035 definition NOT supplied and not invented, severity provisional P1 pending exact definition) - KRI framework branch engineering-framework-v1.1 was broken: packet033 (3863268) carried tests/test_sashiko_adapter.py for the REV034-001 registry fixture_ref without src/sashiko_adapter.py or tests/fixtures/sashiko/, so unittest discover failed (780 tests, FAILED errors=1, ModuleNotFoundError sashiko_adapter); fixed GOV-EVIDENCE-034 KRI framework f5c732f on 3863268: carried src/sashiko_adapter.py + tests/fixtures/sashiko/* byte-identical from KRI workbench faa9eb0, after: unittest discover 821 OK skipped=3, make engineering-check exit 0 (301 engineering tests, architecture PASS 33 modules, mutation 8/8); regression tests/test_rev035_broken_framework.py (KRI); closure NOT claimed pending exact definition, durable intake and independent re-score; not merged/deployed",
+   "severity": "P1",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_rev035_broken_framework.py (KRI), REV035-001",
+   "fixture_refs": [
+    {
+     "repo": "KRI",
+     "path": "tests/test_rev035_broken_framework.py"
+    }
+   ],
+   "source": "GOV-REV-035 parent label (exact definition pending, not supplied); REV035 label only (pending intake)"
   }
  ],
  "superseded_history": [
@@ -2473,6 +2487,7 @@
   "GOV-EVIDENCE-030 coordinator registry sync: REV030-001 exact GOV-REV-030 prerequisite-prose definition replaces packet029 label-only mis-scope and REV031-001 label-only contract freeze registered individually FIXED_PENDING_VERIFICATION (REV030 durable intake receipt pending; REV031 exact definition unavailable, not invented, closure NOT claimed), canonical registry 137 findings byte-identical KRI/AURA, pins updated deliberately in both checkers; REVIEW PENDING, practical NOT QUALIFIED, not merged/deployed",
   "GOV-EVIDENCE-031 coordinator registry sync: REV031-001 exact GOV-REV-031 external-contract-continuity definition replaces packet030 label-only contract freeze and REV030-001 adjacent-prose residuals recorded, canonical registry 137 findings byte-identical KRI/AURA, pins updated deliberately in both checkers (durable intake pending, simulated approver only, human authentication NOT established, closure not claimed); REVIEW PENDING, practical NOT QUALIFIED, not merged/deployed",
   "GOV-EVIDENCE-032 coordinator registry sync: REV033-001 label-only approval binding registered individually FIXED_PENDING_VERIFICATION (exact GOV-REV-033 definition NOT supplied in brief, not invented, closure NOT claimed) and REV030-001 structured-dependency/Sashiko integration recorded (KRI workbench 719f3df), canonical registry 138 findings byte-identical KRI/AURA, pins updated deliberately in both checkers (simulated approver only, human authentication NOT established); REVIEW PENDING, practical NOT QUALIFIED, not merged/deployed",
-  "GOV-EVIDENCE-033 coordinator registry sync: REV034-001 exact GOV-REV-034 Sashiko patch-identity definition registered individually FIXED_PENDING_VERIFICATION (missing patch id + missing patch_id None==None gave PASS; reject missing/null/ambiguous/duplicate; fix KRI workbench faa9eb0 on 719f3df, durable intake receipt pending, closure NOT claimed), canonical registry 139 findings byte-identical KRI/AURA, pins updated deliberately in both checkers; REVIEW PENDING, practical NOT QUALIFIED, not merged/deployed"
+  "GOV-EVIDENCE-033 coordinator registry sync: REV034-001 exact GOV-REV-034 Sashiko patch-identity definition registered individually FIXED_PENDING_VERIFICATION (missing patch id + missing patch_id None==None gave PASS; reject missing/null/ambiguous/duplicate; fix KRI workbench faa9eb0 on 719f3df, durable intake receipt pending, closure NOT claimed), canonical registry 139 findings byte-identical KRI/AURA, pins updated deliberately in both checkers; REVIEW PENDING, practical NOT QUALIFIED, not merged/deployed",
+  "GOV-EVIDENCE-034 coordinator registry sync: REV035-001 label-only broken framework registered individually FIXED_PENDING_VERIFICATION (exact GOV-REV-035 definition NOT supplied, not invented, severity provisional P1; KRI framework f5c732f carried src/sashiko_adapter.py + tests/fixtures/sashiko byte-identical from workbench faa9eb0, unittest discover 780 FAILED errors=1 ModuleNotFoundError sashiko_adapter before, 821 OK skipped=3 after) and REV034-001 residuals recorded (KRI workbench d542ccd on faa9eb0, suite 572 OK; B4 resolution/ordered application NOT implemented, live Sashiko NOT TESTED) and kernel-build note (KERNEL-BUILD-001 PASS 1/16, Patchwork 15118994 soc-component on linux-next 742bc5bf, baseline object 72216B patched 72424B both exit 0 no warnings; blob filter ignored by server, sparse effectively full tree 2.2GB, flex/bison/bc/libelf installed; other 15 NOT TESTED), canonical registry 140 findings byte-identical KRI/AURA, pins updated deliberately in both checkers; REVIEW PENDING, practical NOT QUALIFIED, not merged/deployed"
  ]
 }
