@@ -14,14 +14,14 @@ GOOD=dict(BAD); GOOD["artifacts"]=[{"name":"fw.bin","size":10,
 
 def team_trial(base):
     t0=time.time(); eng=Engine(pathlib.Path(base)/"s.json",pathlib.Path(base)/"ev.jsonl")
-    eng.register_agent("verifier",role="verifier")
+    eng.register_agent("verifier",role="verifier"); eng.register_agent("engineer",role="engineering")
     eng.submit_workflow("w",[{"id":"build","title":"manifest","role":"engineering"}],
                         agent_id="orchestrator")
     c=eng.claim("w:build","engineer","engineering")
     done=eng.complete("w:build","engineer",{"errors":validate_manifest(BAD),"manifest":BAD},lease_generation=c["lease_generation"])
     caught=bool(validate_manifest(BAD))
     eng.verify("w:build","verifier",False,"seeded defect: missing sha256",**acceptance_binding(done))
-    c=eng.claim("w:build","engineer","engineering")
+    c=eng.claim("w:build","engineer","engineering",reassessment="add sha256")
     done=eng.complete("w:build","engineer",{"errors":validate_manifest(GOOD),"manifest":GOOD},lease_generation=c["lease_generation"])
     eng.verify("w:build","verifier",True,"valid",**acceptance_binding(done))
     return {"mode":"team","success":True,"defect_caught_before_release":caught,

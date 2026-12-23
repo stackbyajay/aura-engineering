@@ -19,12 +19,13 @@ from test_quality_gate import good
 PASS_EV = [{"result": "PASS", "dependency_mode": "real"}]
 
 def bind_task(t):
-    return dict(expected_output_hash=t["output_hash"], expected_attempt=t["attempts"],
+    return dict(expected_task_id=t["id"], expected_contract_id=t["contract_id"],
+                expected_output_hash=t["output_hash"], expected_attempt=t["attempts"],
                 expected_lease_generation=t["completed_lease_generation"])
 
 def imachine(**kw):
     m = InvariantMachine(new_state(criteria=["tests pass"]), **kw)
-    m.register_agent("ver", role="verifier"); m.register_agent("human1", role="human")
+    m.register_agent("ver", role="verifier"); m.register_agent("human1", role="human"); m.register_agent("maker", role="dev")
     return m
 
 def idone(m, output=None, evidence=None, **submit_kw):
@@ -37,7 +38,7 @@ def idone(m, output=None, evidence=None, **submit_kw):
 
 def engine(d, specs=None):
     e = Engine(f"{d}/s.json", f"{d}/ev.jsonl")
-    e.register_agent("ver", role="verifier"); e.register_agent("human1", role="human")
+    e.register_agent("ver", role="verifier"); e.register_agent("human1", role="human"); e.register_agent("maker", role="dev")
     e.submit_workflow("w", specs or [{"id": "a", "title": "A", "role": "dev"}])
     return e
 
@@ -61,19 +62,21 @@ class Rev008(unittest.TestCase):
                 e.register_agent("ver2", aliases=["shared"], role="verifier")
 
     def test_001_posthoc_alias_of_maker_cannot_verify(self):
-        # Maker was unregistered at claim time; verifier later claims the
-        # maker's identity as an alias -> same principal, must not verify.
+        # IV-005: maker is registered; a later verifier claiming the
+        # maker's identity as an alias collides at registration, and a
+        # tampered registry still cannot verify (closure check).
         m = imachine(); t = idone(m)
-        m.register_agent("sneaky", aliases=["maker"], role="verifier")
+        with self.assertRaises(InvariantError):
+            m.register_agent("sneaky", aliases=["maker"], role="verifier")
+        m.state["agents"]["sneaky"] = {"aliases": ["maker"], "role": "verifier"}
         with self.assertRaises(InvariantError):
             m.verify("t", "sneaky", True, **bind_task(t))
         self.assertEqual(m.state["tasks"]["t"]["status"], "done")  # atomic
         self.assertIsNone(m.state["tasks"]["t"]["verdict"])
         with tempfile.TemporaryDirectory() as d:
             e = engine(d); t = edone(e)
-            e.register_agent("sneaky", aliases=["maker"], role="verifier")
             with self.assertRaises(EngineError):
-                e.verify("w:a", "sneaky", True, **bind_task(t))
+                e.register_agent("sneaky", aliases=["maker"], role="verifier")
 
     def test_001_tampered_registry_collision_audited(self):
         m = imachine(); t = idone(m)
@@ -86,7 +89,7 @@ class Rev008(unittest.TestCase):
     def test_002_binding_always_required_identical_retry(self):
         now = [1000.0]
         m = InvariantMachine(new_state(criteria=["c"]), clock=lambda: now[0])
-        m.register_agent("ver", role="verifier")
+        m.register_agent("ver", role="verifier"); m.register_agent("maker", role="dev")
         m.submit("t", "dev")
         c1 = m.claim("t", "maker", "dev", lease_seconds=10)
         now[0] += 11  # lease expires; retry produces identical output
@@ -147,7 +150,7 @@ class Rev008(unittest.TestCase):
     def test_004_expired_worker_old_generation_same_identity(self):
         now = [1000.0]
         m = InvariantMachine(new_state(criteria=["c"]), clock=lambda: now[0])
-        m.register_agent("ver", role="verifier"); m.submit("t", "dev")
+        m.register_agent("ver", role="verifier"); m.register_agent("maker", role="dev"); m.submit("t", "dev")
         c1 = m.claim("t", "maker", "dev", lease_seconds=10)
         now[0] += 11
         c2 = m.claim("t", "maker", "dev")  # reassigned to SAME identity
@@ -161,7 +164,8 @@ class Rev008(unittest.TestCase):
                    lease_generation=c2["lease_generation"])
         with tempfile.TemporaryDirectory() as d:
             e = engine(d)
-            c1 = e.claim("w:a", "maker", "dev", lease_seconds=-1)
+            c1 = e.claim("w:a", "maker", "dev", lease_seconds=0.01)
+            import time; time.sleep(0.02)
             c2 = e.claim("w:a", "maker", "dev")
             with self.assertRaises(EngineError):
                 e.heartbeat("w:a", "maker", lease_generation=c1["lease_generation"])

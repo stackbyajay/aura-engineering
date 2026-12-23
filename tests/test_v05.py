@@ -31,6 +31,7 @@ class Adversarial(unittest.TestCase):
         for _ in range(10):
             e=self._engine(); w=e.submit_workflow("w",[{"id":"t","role":"eng","title":"x"}])
             tid=w[0]; wins=[]
+            [e.register_agent(f"a{i}",role="eng") for i in range(10)]
             def claim(a):
                 try: e.claim(tid,a,"eng"); wins.append(a)
                 except Exception: pass

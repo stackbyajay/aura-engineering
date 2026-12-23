@@ -7,7 +7,9 @@ SPECS=[{"id":"a","title":"A","role":"engineering"},{"id":"b","title":"B","role":
 class EngineTests(unittest.TestCase):
  def setUp(self):
   self.d=tempfile.TemporaryDirectory(); p=pathlib.Path(self.d.name)
-  self.e=Engine(p/"s.json",p/"ev.jsonl"); self.e.register_agent("ver1",role="verifier"); self.e.submit_workflow("w",SPECS)
+  self.e=Engine(p/"s.json",p/"ev.jsonl"); self.e.register_agent("ver1",role="verifier"); self.e.register_agent("eng1",role="engineering")
+  [self.e.register_agent(f"eng{i}",role="engineering") for i in range(8)]
+  self.e.submit_workflow("w",SPECS)
  def tearDown(self): self.d.cleanup()
  def test_dependency_gate(self):
   with self.assertRaises(EngineError): self.e.claim("w:b","eng1","engineering")
@@ -15,7 +17,7 @@ class EngineTests(unittest.TestCase):
   c=self.e.claim("w:a","eng1","engineering"); done=self.e.complete("w:a","eng1",{"x":1},lease_generation=c["lease_generation"])
   with self.assertRaises(EngineError): self.e.verify("w:a","eng1",True,**acceptance_binding(done))
   self.e.verify("w:a","ver1",False,"bad",**acceptance_binding(done))
-  c=self.e.claim("w:a","eng1","engineering"); done=self.e.complete("w:a","eng1",{"x":2},lease_generation=c["lease_generation"])
+  c=self.e.claim("w:a","eng1","engineering",reassessment="fix x"); done=self.e.complete("w:a","eng1",{"x":2},lease_generation=c["lease_generation"])
   self.e.verify("w:a","ver1",True,**acceptance_binding(done)); assert self.e.status()["tasks"]["w:a"]["attempts"]==2
  def test_idempotent_submit(self):
   assert self.e.submit_workflow("w",SPECS)==["w:a","w:b"]

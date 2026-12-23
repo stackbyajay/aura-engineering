@@ -36,3 +36,27 @@ Source: GOV-REV-003/004. Status FIXED_PENDING_VERIFICATION until independent re-
 | REV008-007 | mock/Ollama subclass reports provider ollama | P1 | FIXED_PENDING_VERIFICATION | test_rev008 test_mock_subclass_* |
 | REV008-008 | tampered criteria-version not audit-visible | P1 | FIXED_PENDING_VERIFICATION | test_rev008 test_tampered_criteria_version_audited |
 | REV008-009 | mutation classification conflates KILLED/SURVIVED/ERROR/INVALID/TIMEOUT/NOT_RUN | P1 | FIXED_PENDING_VERIFICATION | test_rev008 test_mutation_classification_* |
+| REV009-001 | review binding reused across different tasks/contracts | P0 | FIXED_PENDING_VERIFICATION | test_rev009 test_001_* (AURA+KRI validator) |
+| REV009-002 | failed subprocess/NOT_TESTED/success=False execution can satisfy a real-required task | P0 | FIXED_PENDING_VERIFICATION | test_rev009 test_002_* (AURA+KRI validator) |
+| REV009-003 | runner accepts deletion of the final evidence event | P0 | FIXED_PENDING_VERIFICATION | test_rev009 test_003_* |
+| REV009-004 | evidence append and state persistence are not atomic, leaving persistent inconsistency after a save failure | P0 | FIXED_PENDING_VERIFICATION | test_rev009 test_004_* |
+| REV009-005 | obsolete criteria decision survives after fresh evidence is added | P0 | FIXED_PENDING_VERIFICATION | test_rev009 test_005_* (AURA+KRI validator) |
+| REV009-006 | mutation classifier credits a RuntimeError containing AssertionError text as a killed mutant | P1 | FIXED_PENDING_VERIFICATION | test_rev009 test_006_* (AURA+KRI) |
+| REV009-007 | existing principal roles can still be reassigned through ordinary registration | P0 | FIXED_PENDING_VERIFICATION | test_rev009 test_007_* |
+| REV009-008 | idempotency key reuse with different workflow requirements silently returns the original workflow | P1 | FIXED_PENDING_VERIFICATION | test_rev009 test_008_* |
+| IV-001 | unicode identity collision (fullwidth/zero-width maker as verifier) | P0 | FIXED_PENDING_VERIFICATION | test_iv test_iv001_* (AURA+KRI gate) |
+| IV-002 | Engine bypasses I06 (reject->claim->complete identical output verifies) | P0 | FIXED_PENDING_VERIFICATION | test_iv test_iv002_* |
+| IV-003 | Engine task-id colon collision overwrites | P1 | FIXED_PENDING_VERIFICATION | test_iv test_iv003_* |
+| IV-004 | budget NaN/bool/string spend validation | P1 | FIXED_PENDING_VERIFICATION | test_iv test_iv004_* |
+| IV-005 | NaN lease + unregistered maker claim | P0 | FIXED_PENDING_VERIFICATION | test_iv test_iv005_* |
+| IV-006 | complete() partial mutation on failure | P1 | FIXED_PENDING_VERIFICATION | test_iv test_iv006_* |
+| IV-007 | criteria change reviewed by future maker | P1 | FIXED_PENDING_VERIFICATION | test_iv test_iv007_* |
+| IV-008 | role type confusion crash instead of InvariantError | P1 | FIXED_PENDING_VERIFICATION | test_iv test_iv008_* |
+| IV-009 | persistence tamper on reload (anchor None re-blesses truncation; criteria binding deletion recomputed) | P0 | FIXED_PENDING_VERIFICATION | test_iv test_iv009_* |
+| IV-010 | design-level finding (definition held in verifier packet; not redefined here) | P1 | OPEN_DESIGN | none - design decision required |
+| IV-011 | chain rejection event ignored in _validate_chain | P1 | FIXED_PENDING_VERIFICATION | test_iv test_iv011_* |
+| IV-012 | AURA gate mock L6/L8 satisfies real (real levels L4-L8 both gates) | P0 | FIXED_PENDING_VERIFICATION | test_iv012_* (AURA+KRI gate) |
+| IV-013 | KRI gate contradictory criteria hash/human approver declarations | P1 | FIXED_PENDING_VERIFICATION | test_iv013_* (AURA+KRI gate) |
+| IV-014 | gate type-confusion crashes instead of violations | P1 | FIXED_PENDING_VERIFICATION | test_iv014_* (AURA+KRI gate) |
+| IV-015 | design-level finding (definition held in verifier packet; not redefined here) | P1 | OPEN_DESIGN | none - design decision required |
+| IV-016 | metrics passed>executed, progress percent mismatch, duplicate finding ids | P1 | FIXED_PENDING_VERIFICATION | test_iv016_* (AURA+KRI gate) |

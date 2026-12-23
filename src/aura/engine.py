@@ -7,18 +7,21 @@ recorded in a hash-chained append-only evidence log anchored in state
 Engine.verify delegates to invariants.accept_task, the ONE authoritative
 atomic acceptance operation (REV008).
 """
-import copy, fcntl, hashlib, json, os, pathlib, tempfile, time, uuid
+import copy, fcntl, hashlib, json, math, os, pathlib, tempfile, time, uuid
 
-from .invariants import (InvariantError, accept_task, identity_closure,
-                         register_principal, _canon, _criteria_binding,
-                         _hash, _norm, _stamp_evidence)
+from .invariants import (InvariantError, accept_task, check_state,
+                         identity_closure, register_principal,
+                         _canon, _criteria_binding, _hash, _norm,
+                         _registered_role, _stamp_evidence)
 
 class EngineError(Exception): pass
 
 def acceptance_binding(task):
     """Binding kwargs for verify() from the completed-task snapshot the
     reviewer actually reviewed (REV008-002: always required)."""
-    return {"expected_output_hash":task["output_hash"],
+    return {"expected_task_id":task["id"],
+            "expected_contract_id":task["contract_id"],
+            "expected_output_hash":task["output_hash"],
             "expected_attempt":task["attempts"],
             "expected_lease_generation":task["completed_lease_generation"]}
 
@@ -65,7 +68,7 @@ class Engine:
         # Legacy migration only: an existing binding is never recomputed,
         # so a tampered criteria_version stays audit-visible.
         data.setdefault("criteria_binding",_criteria_binding(data["criteria"],data["criteria_version"]))
-        data.setdefault("evidence_anchor",None)
+        data.setdefault("evidence_anchor",None); data.setdefault("workflow_specs",{})
         for t in data.get("tasks",{}).values():
             t.setdefault("evidence",[]); t.setdefault("lease_generation",0)
             t.setdefault("completed_lease_generation",None)
@@ -76,7 +79,7 @@ class Engine:
             t.setdefault("human_approval_required",False)
             t.setdefault("requires_real",False)
             t.setdefault("stale_criteria",False); t.setdefault("stale_evidence_hashes",[])
-            t.setdefault("compatibility_review",None); t.setdefault("chain_evidence",True)
+            t.setdefault("compatibility_review",None); t.setdefault("chain_evidence",True); t.setdefault("evidence_generation",0)
         return data
     def _load(self):
         if not self.state_path.exists():
@@ -93,28 +96,90 @@ class Engine:
         try:
             with os.fdopen(fd,"w") as f: json.dump(self.state,f,indent=2,sort_keys=True); f.flush(); os.fsync(f.fileno())
             os.replace(tmp,self.state_path)
+            dfd=os.open(self.state_path.parent,os.O_RDONLY)
+            try: os.fsync(dfd)
+            finally: os.close(dfd)
         except BaseException: pathlib.Path(tmp).unlink(missing_ok=True); raise
+    def chain_valid(self):
+        """Anchored chain validity (REV009-003): deletion of the final
+        event, emptying or truncation never validates."""
+        anchor=self.state.get("evidence_anchor")
+        if anchor is None:
+            return not self.log.path.exists() or not self.log.path.read_text().strip()
+        return self.log.verify_chain(anchor)
+    def _reconcile_chain(self):
+        """REV009-004/IV-009: commit point is the persisted state+anchor.
+        A valid chain tail beyond the anchor is an uncommitted transaction
+        (crash after append, before save) and is rolled back. A chain
+        shorter than / divergent from the anchor is deletion/tamper and
+        fails closed; anchor=None with an existing log or non-empty state
+        is never re-anchored/blessed."""
+        anchor=self.state.get("evidence_anchor")
+        raw=self.log.path.read_bytes() if self.log.path.exists() else b""
+        if anchor is None:
+            if raw.strip():
+                raise EngineError("evidence log exists without anchor: refusing to re-anchor (tamper/state loss)")
+            if self.state.get("tasks") or self.state.get("workflows") or self.state.get("agents"):
+                raise EngineError("non-empty state without evidence anchor: refusing to bless emptied chain")
+            return
+        if not isinstance(anchor,dict) or not isinstance(anchor.get("count"),int) or isinstance(anchor.get("count"),bool) or not isinstance(anchor.get("head_hash"),str):
+            raise EngineError("evidence anchor malformed")
+        try: entries=self.log.entries()
+        except (json.JSONDecodeError,UnicodeDecodeError) as e:
+            raise EngineError(f"evidence chain unreadable: {e}") from e
+        if len(entries)<anchor["count"]:
+            raise EngineError("evidence chain truncated/emptied: anchor mismatch")
+        prev="0"*64
+        for i,e in enumerate(entries,start=1):
+            if not isinstance(e,dict): raise EngineError("evidence chain entry malformed")
+            body={k:v for k,v in e.items() if k!="hash"}
+            if e.get("seq")!=i or e.get("prev_hash")!=prev or _hash(body)!=e.get("hash"):
+                raise EngineError(f"evidence chain broken at seq {i}")
+            prev=e["hash"]
+            if i==anchor["count"] and prev!=anchor["head_hash"]:
+                raise EngineError("evidence chain diverges from anchor")
+        if len(entries)>anchor["count"]:
+            keep=raw.splitlines(keepends=True)[:anchor["count"]]
+            with open(self.log.path,"wb") as f:
+                f.writelines(keep); f.flush(); os.fsync(f.fileno())
     def _locked(self,fn):
         with open(self._lock_path,"w") as lf:
             fcntl.flock(lf,fcntl.LOCK_EX)
             # reload under lock so concurrent engines see each other's writes
             self.state=self._load() if self.state_path.exists() else self.state
+            self._reconcile_chain()
             snapshot=copy.deepcopy(self.state)
+            ev_snapshot=self.log.path.read_bytes() if self.log.path.exists() else None
             try:
                 r=fn()
+                self._save()
             except InvariantError as e:
-                self.state=snapshot  # atomic: failed op leaves state untouched
+                self._rollback(snapshot,ev_snapshot)
                 raise EngineError(str(e)) from e
             except BaseException:
-                self.state=snapshot
+                self._rollback(snapshot,ev_snapshot)
                 raise
-            self._save(); return r
+            return r
+    def _rollback(self,snapshot,ev_snapshot):
+        """REV009-004: evidence append + state save are one transaction;
+        any failure (incl. injected save failure) restores both files."""
+        self.state=snapshot
+        try:
+            if ev_snapshot is None:
+                self.log.path.unlink(missing_ok=True)
+            else:
+                with open(self.log.path,"wb") as f:
+                    f.write(ev_snapshot); f.flush(); os.fsync(f.fileno())
+        except OSError:
+            pass  # recovery on next load reconciles tail beyond anchor
     def _append(self,event,agent_id,task_id,detail=None):
         """Append only onto a chain that still matches the state anchor;
         appending onto an emptied/truncated chain would bless the tamper."""
         anchor=self.state.get("evidence_anchor")
         if anchor is not None and not self.log.verify_chain(anchor):
             raise EngineError("evidence chain incomplete/tampered: anchor mismatch")
+        if anchor is None and self.log.path.exists() and self.log.path.read_text().strip():
+            raise EngineError("evidence log exists without anchor: refusing to re-anchor")
         entry=self.log.append(event,agent_id,task_id,detail)
         self.state["evidence_anchor"]={"count":entry["seq"],"head_hash":entry["hash"]}
         return entry
@@ -125,6 +190,7 @@ class Engine:
         with open(self._lock_path,"w") as lf:
             fcntl.flock(lf,fcntl.LOCK_EX)
             if self.state_path.exists(): self.state=self._load()
+            self._reconcile_chain()
             changed=False
             for t in self.state["tasks"].values():
                 if t["status"]=="running" and t.get("lease_expires") is not None \
@@ -132,7 +198,16 @@ class Engine:
                     t["status"]="ready"; t["assignee"]=None; t["lease_expires"]=None
                     t["lease_generation"]=t.get("lease_generation",0)+1; changed=True
                     self._append("recovered","engine",t["id"],{"reason":"lease expired at load","lease_generation":t["lease_generation"]})
-            if changed: self._save()
+            if changed:
+                ev_snapshot=self.log.path.read_bytes() if self.log.path.exists() else None
+                # _append already advanced the log; persist or roll back tail
+                try: self._save()
+                except BaseException:
+                    self._reconcile_chain(); raise
+            violations=[(c,m) for c,m in check_state(self.state)
+                        if not (c=="I04" and "expired" in m)]
+            if violations:
+                raise EngineError(f"persisted state violates invariants on load: {violations}")
 
     def _canonical(self,agent_id):
         return _canon(self.state,agent_id)
@@ -161,52 +236,102 @@ class Engine:
             for d in graph[n]: visit(d,path+[n])
             state[n]=2
         for n in ids: visit(n,[])
+    @staticmethod
+    def _spec_payload(workflow_key,specs):
+        norm=[]
+        for sp in specs:
+            norm.append({"id":sp["id"],"title":sp["title"],"role":sp["role"],
+                "deps":sorted(sp.get("deps",[])),
+                "contract_id":sp.get("contract_id") or workflow_key,
+                "requires_real":sp.get("requires_real",False),
+                "human_approval_required":sp.get("human_approval_required",False)})
+        return sorted(norm,key=lambda x:x["id"])
     def submit_workflow(self,workflow_key,specs,agent_id="orchestrator"):
-        """Idempotent: same workflow_key returns existing, no duplicates."""
+        """Idempotent: same key+same requirements returns existing;
+        same key+different requirements is an error (REV009-008)."""
+        if not isinstance(workflow_key,str) or not workflow_key.strip() or ":" in workflow_key:
+            raise EngineError("workflow_key must be a non-empty string without ':' (IV-003)")
+        for sp in specs:
+            if not isinstance(sp.get("id"),str) or not sp["id"].strip() or ":" in sp["id"]:
+                raise EngineError("task id must be a non-empty string without ':' (IV-003)")
         self._validate_specs(specs)
+        payload_hash=_hash(self._spec_payload(workflow_key,specs))
         def fn():
             if workflow_key in self.state["workflows"]:
-                return self.state["workflows"][workflow_key]
+                seen=self.state.setdefault("workflow_specs",{}).get(workflow_key)
+                if seen is None:
+                    # legacy state: derive requirements from persisted tasks
+                    legacy=[]
+                    for tid in self.state["workflows"][workflow_key]:
+                        t=self.state["tasks"][tid]
+                        legacy.append({"id":tid.split(":",1)[1],"title":t["title"],
+                            "role":t["role"],"deps":sorted(d.split(":",1)[1] for d in t["deps"]),
+                            "contract_id":t.get("contract_id") or workflow_key,
+                            "requires_real":t.get("requires_real",False),
+                            "human_approval_required":t.get("human_approval_required",False)})
+                    seen=_hash(sorted(legacy,key=lambda x:x["id"]))
+                    self.state["workflow_specs"][workflow_key]=seen
+                if seen!=payload_hash:
+                    raise EngineError(f"idempotency key {workflow_key!r} reused with different workflow requirements")
+                return list(self.state["workflows"][workflow_key])
             ids=[]
-            for s in specs:
-                tid=f"{workflow_key}:{s['id']}"
-                self.state["tasks"][tid]={"id":tid,"title":s["title"],"role":s["role"],
-                    "deps":[f"{workflow_key}:{d}" for d in s.get("deps",[])],
+            for sp in specs:
+                tid=f"{workflow_key}:{sp['id']}"
+                if tid in self.state["tasks"]:
+                    raise EngineError(f"task id collision: {tid} already exists (IV-003)")
+                ids.append(tid)
+            for sp,tid in zip(specs,ids):
+                self.state["tasks"][tid]={"id":tid,"title":sp["title"],"role":sp["role"],
+                    "deps":[f"{workflow_key}:{d}" for d in sp.get("deps",[])],
                     "status":"pending","assignee":None,"output":None,"output_hash":None,
                     "attempts":0,"verdict":None,"lease_expires":None,
                     "lease_generation":0,"completed_lease_generation":None,
                     "maker_identities":[],"evidence":[],"chain_evidence":True,
-                    "contract_id":s.get("contract_id") or workflow_key,
+                    "evidence_generation":0,
+                    "contract_id":sp.get("contract_id") or workflow_key,
                     "criteria_hash":self.state.get("criteria_hash"),
                     "criteria_version":self.state.get("criteria_version",1),
-                    "human_approval_required":s.get("human_approval_required",False),
-                    "requires_real":s.get("requires_real",False),
+                    "human_approval_required":sp.get("human_approval_required",False),
+                    "requires_real":sp.get("requires_real",False),
                     "stale_criteria":False,"stale_evidence_hashes":[],
-                    "compatibility_review":None,"rejected_output_hash":None}
-                ids.append(tid)
+                    "compatibility_review":None,"rejected_output_hash":None,
+                    "reassessment":None}
             self.state["workflows"][workflow_key]=ids
+            self.state.setdefault("workflow_specs",{})[workflow_key]=payload_hash
             self._append("workflow_submitted",agent_id,workflow_key,{"tasks":ids})
-            return ids
+            return list(ids)
         return self._locked(fn)
-    def claim(self,task_id,agent_id,role,lease_seconds=300):
+    def claim(self,task_id,agent_id,role,lease_seconds=300,reassessment=None):
         def fn():
             t=self.state["tasks"].get(task_id)
             if not t: raise EngineError("unknown task")
+            if t["status"]=="cancelled": raise EngineError("task cancelled (terminal)")
             if t["role"]!=role: raise EngineError(f"role mismatch: need {t['role']}")
+            if isinstance(lease_seconds,bool) or not isinstance(lease_seconds,(int,float)) or not math.isfinite(lease_seconds) or lease_seconds<=0:
+                raise EngineError("lease_seconds must be finite positive (IV-005)")
+            try: canon=_registered_role(self.state,agent_id,{t["role"]},code="I04",what="maker")
+            except InvariantError as e: raise EngineError(str(e)) from e
+            reviewer=self.state.get("criteria_reviewed_by")
+            if reviewer and identity_closure(self.state,agent_id) & identity_closure(self.state,reviewer):
+                raise EngineError("I09: criteria-change reviewer cannot make work under reviewed criteria (IV-007)")
             for d in t["deps"]:
                 if self.state["tasks"][d]["status"]!="verified":
                     raise EngineError(f"dependency not verified: {d}")
-            if t["status"]=="running" and t.get("lease_expires") and t["lease_expires"]<time.time():
-                self._append("lease_expired",self._canonical(agent_id),task_id,{"previous":t["assignee"],"lease_generation":t.get("lease_generation",0)})
-                t["status"]="ready"; t["assignee"]=None
-                t["lease_generation"]=t.get("lease_generation",0)+1
-            if t["status"] not in ("pending","ready","rejected"):
+            status=t["status"]; expired=False
+            if status=="running" and t.get("lease_expires") is not None and isinstance(t["lease_expires"],(int,float)) and math.isfinite(t["lease_expires"]) and t["lease_expires"]<time.time():
+                status="ready"; expired=True
+            if status=="rejected" and (not reassessment or reassessment==t.get("reassessment")):
+                raise EngineError("I06: rejected task requires a new reassessment before re-claim (IV-002)")
+            if status not in ("pending","ready","rejected"):
                 raise EngineError(f"task not claimable: {t['status']}")
-            canon=self._canonical(agent_id)
+            if expired:
+                self._append("lease_expired",canon,task_id,{"previous":t["assignee"],"lease_generation":t.get("lease_generation",0)})
+                t["lease_generation"]=t.get("lease_generation",0)+1
+            if status=="rejected": t["reassessment"]=reassessment
             t["status"]="running"; t["assignee"]=canon; t["attempts"]+=1
             t["maker_identities"]=sorted(identity_closure(self.state,agent_id))
             t["lease_generation"]=t.get("lease_generation",0)+1
-            t["completed_lease_generation"]=None
+            t["completed_lease_generation"]=None; t["compatibility_review"]=None
             t["criteria_hash"]=self.state.get("criteria_hash")
             t["criteria_version"]=self.state.get("criteria_version",1)
             t["lease_expires"]=time.time()+lease_seconds
@@ -221,10 +346,13 @@ class Engine:
         maker=identity_closure(self.state,t.get("assignee") or "",t.get("maker_identities") or ())
         if _norm(agent_id) not in maker: raise EngineError("only assignee may act on this attempt")
     def heartbeat(self,task_id,agent_id,lease_generation=None,extend_seconds=300):
+        if isinstance(extend_seconds,bool) or not isinstance(extend_seconds,(int,float)) or not math.isfinite(extend_seconds) or extend_seconds<=0:
+            raise EngineError("extend_seconds must be finite positive")
         def fn():
             t=self.state["tasks"].get(task_id)
             self._check_worker(t,agent_id,lease_generation)
-            if t.get("lease_expires") and t["lease_expires"]<time.time(): raise EngineError("lease expired")
+            exp=t.get("lease_expires")
+            if exp is not None and (isinstance(exp,bool) or not isinstance(exp,(int,float)) or not math.isfinite(exp) or exp<time.time()): raise EngineError("lease expired/invalid")
             t["lease_expires"]=time.time()+extend_seconds
             self._append("heartbeat",t["assignee"],task_id,{"attempt":t["attempts"],"lease_generation":t["lease_generation"]})
             return copy.deepcopy(t)
@@ -233,13 +361,20 @@ class Engine:
         def fn():
             t=self.state["tasks"].get(task_id)
             self._check_worker(t,agent_id,lease_generation)
-            if t.get("lease_expires") and t["lease_expires"]<time.time(): raise EngineError("lease expired")
+            exp=t.get("lease_expires")
+            if exp is not None and (isinstance(exp,bool) or not isinstance(exp,(int,float)) or not math.isfinite(exp) or exp<time.time()): raise EngineError("lease expired/invalid")
             for d in t["deps"]:
                 if self.state["tasks"][d]["status"]!="verified":
                     raise EngineError(f"dependency not verified: {d}")
-            t["output"]=copy.deepcopy(output); t["output_hash"]=_hash(output)
+            if t.get("rejected_output_hash") is not None and _hash(output)==t["rejected_output_hash"]:
+                raise EngineError("I06: resubmitted output is identical to rejected output (IV-002)")
+            probe=dict(t,output_hash=_hash(output),completed_lease_generation=t.get("lease_generation"))
+            try: stamped=_stamp_evidence(self.state,probe,list(evidence))
+            except InvariantError as e: raise EngineError(str(e)) from e
+            t["output"]=copy.deepcopy(output); t["output_hash"]=probe["output_hash"]
             t["completed_lease_generation"]=t.get("lease_generation")
-            t["evidence"]=_stamp_evidence(self.state,t,list(evidence))
+            t["evidence"]=stamped; t["evidence_generation"]=t.get("evidence_generation",0)+1
+            t["compatibility_review"]=None
             t["chain_evidence"]=True
             t["status"]="done"; t["lease_expires"]=None
             self._append("completed",t["assignee"],task_id,{"output_hash":t["output_hash"],"attempt":t["attempts"],"lease_generation":t["completed_lease_generation"],"evidence_hashes":[_hash(e) for e in t["evidence"]]})

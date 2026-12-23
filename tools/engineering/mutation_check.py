@@ -29,7 +29,9 @@ ROOT = Path(__file__).resolve().parents[2]
 
 INV_PROBE_HEAD = "from invariants import InvariantMachine, InvariantError, new_state\n"
 BIND = ('t=m.state["tasks"]["a"]\n'
-        'bind=dict(expected_output_hash=t["output_hash"],'
+        'bind=dict(expected_task_id=t["id"],'
+        'expected_contract_id=t["contract_id"],'
+        'expected_output_hash=t["output_hash"],'
         'expected_attempt=t["attempts"],'
         'expected_lease_generation=t["completed_lease_generation"])\n')
 
@@ -39,7 +41,7 @@ MUTATIONS = [
      "new": 'if False and verifier_closure & maker_closure:',
      "probe": INV_PROBE_HEAD + """
 m = InvariantMachine(new_state(budget_limit=10)); m.register_agent("eng1",role="verifier")
-m.submit("a", "eng"); c=m.claim("a", "eng1", "eng")
+m.submit("a", "verifier"); c=m.claim("a", "eng1", "verifier")
 m.complete("a", "eng1", {"x": 1}, evidence=[{"result": "PASS","dependency_mode":"real"}],
            lease_generation=c["lease_generation"])
 """ + BIND + """
@@ -53,7 +55,7 @@ except InvariantError:
      "old": 'if not any(e.get("dependency_mode") == "real" for e in pool):',
      "new": 'if any(e.get("dependency_mode") == "real" for e in pool):',
      "probe": INV_PROBE_HEAD + """
-m = InvariantMachine(new_state(budget_limit=10)); m.register_agent("ver1",role="verifier")
+m = InvariantMachine(new_state(budget_limit=10)); m.register_agent("ver1",role="verifier"); m.register_agent("eng1",role="eng")
 m.submit("a", "eng", requires_real=True); c=m.claim("a", "eng1", "eng")
 m.complete("a", "eng1", {"x": 1},
            evidence=[{"result": "PASS", "dependency_mode": "mock"}],
@@ -80,19 +82,19 @@ except InvariantError:
      "new": 'if dep is None or dep["status"] == "verified":',
      "probe": INV_PROBE_HEAD + """
 m = InvariantMachine(new_state(budget_limit=10))
-m.submit("a", "eng"); m.submit("b", "eng", deps=["a"])
+m.register_agent("eng1",role="eng"); m.submit("a", "eng"); m.submit("b", "eng", deps=["a"])
 try:
     m.claim("b", "eng1", "eng"); raise AssertionError("unverified dep allowed")
 except InvariantError:
     pass
 """},
     {"id": "M5-I04-lease-expiry", "file": "src/aura/invariants.py",
-     "old": 'if t.get("lease_expires") is not None and t["lease_expires"] < self.clock():',
-     "new": 'if t.get("lease_expires") is not None and t["lease_expires"] > self.clock():',
+     "old": 'or exp < self.clock()):',
+     "new": 'or exp > self.clock()):',
      "probe": INV_PROBE_HEAD + """
 now = [1000.0]
 m = InvariantMachine(new_state(budget_limit=10), clock=lambda: now[0])
-m.submit("a", "eng"); c=m.claim("a", "eng1", "eng", lease_seconds=10)
+m.register_agent("eng1",role="eng"); m.submit("a", "eng"); c=m.claim("a", "eng1", "eng", lease_seconds=10)
 now[0] = 2000.0
 try:
     m.complete("a", "eng1", {"x": 1}, lease_generation=c["lease_generation"])
@@ -150,21 +152,39 @@ assert "F18" in codes, f"mock-as-real not flagged: {codes}"
 ]
 
 
+_PROBE_WRAPPER = """
+import sys, traceback
+src = open(sys.argv[1]).read()
+try:
+    exec(compile(src, "<probe>", "exec"), {"__name__": "__main__"})
+except AssertionError:
+    traceback.print_exc(); sys.exit(42)
+except BaseException:
+    traceback.print_exc(); sys.exit(43)
+"""
+
 def run_probe(module_name, source, probe, tmp, timeout=30):
-    """Return (kind, detail): kind in PASS/ASSERT/TIMEOUT/ERROR."""
+    """Return (kind, detail): kind in PASS/ASSERT/TIMEOUT/ERROR.
+
+    REV009-006: classification is by exception TYPE via a wrapper exit
+    code, never by stderr text: a RuntimeError containing the text
+    'AssertionError' is ERROR, not a killed mutant."""
     mod = Path(tmp) / f"{module_name}.py"
     mod.write_text(source)
     script = Path(tmp) / "probe.py"
     script.write_text(probe)
+    wrapper = Path(tmp) / "probe_wrapper.py"
+    wrapper.write_text(_PROBE_WRAPPER)
     try:
-        r = subprocess.run([sys.executable, str(script)], cwd=tmp,
-                           capture_output=True, text=True, timeout=timeout)
+        r = subprocess.run([sys.executable, str(wrapper), str(script)],
+                           cwd=tmp, capture_output=True, text=True,
+                           timeout=timeout)
     except subprocess.TimeoutExpired:
         return "TIMEOUT", f"probe exceeded {timeout}s"
     out = (r.stdout + r.stderr).strip()[-500:]
     if r.returncode == 0:
         return "PASS", out
-    if "AssertionError" in r.stderr:
+    if r.returncode == 42:
         return "ASSERT", out
     return "ERROR", out
 

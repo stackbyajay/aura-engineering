@@ -18,12 +18,15 @@ def machine(budget=100, criteria=("tests pass",)):
     m = InvariantMachine(new_state(budget_limit=budget, criteria=list(criteria)),
                          clock=lambda: now[0])
     for _r in ('ver1','checker','chatgpt'): m.register_agent(_r,role='verifier')
+    m.register_agent('eng1',role='eng'); m.register_agent('eng2',role='eng')
+    m.register_agent('maker',role='dev')
     return m, now
 
 
 def bind(m, tid="a"):
     t = m.state["tasks"][tid]
-    return dict(expected_output_hash=t["output_hash"],
+    return dict(expected_task_id=t["id"], expected_contract_id=t["contract_id"],
+                expected_output_hash=t["output_hash"],
                 expected_attempt=t["attempts"],
                 expected_lease_generation=t["completed_lease_generation"])
 
@@ -241,7 +244,7 @@ if __name__ == "__main__":
 class TestDEF005I09(unittest.TestCase):
     def test_criteria_change_invalidates_verified_and_rejects_maker(self):
         m=InvariantMachine(new_state(budget_limit=10,criteria=["a"]))
-        m.register_agent("maker"); m.register_agent("checker",role="verifier")
+        m.register_agent("maker",role="dev"); m.register_agent("checker",role="verifier")
         m.submit("t1","dev"); c=m.claim("t1","maker","dev")
         m.complete("t1","maker",{"x":1},evidence=[{"result":"PASS","dependency_mode":"real"}],lease_generation=c["lease_generation"])
         m.verify("t1", "checker", True, **bind(m, "t1"))
@@ -305,7 +308,7 @@ class TestI09StaleEvidenceLifecycle(unittest.TestCase):
         with self.assertRaises(InvariantError):
             m.verify("t1", "checker", True, **bind(m, "t1"))
     def test_done_task_evidence_stale_after_change(self):
-        m,_=machine(); m.register_agent("maker"); m.register_agent("checker",role="verifier")
+        m,_=machine(); m.register_agent("maker",role="dev"); m.register_agent("checker",role="verifier")
         m.submit("t1","dev"); c=m.claim("t1","maker","dev")
         m.complete("t1","maker",{"x":1},evidence=[{"result":"PASS","dependency_mode":"real"}],lease_generation=c["lease_generation"])
         m.change_criteria(["other"],reviewed_by="checker")

@@ -57,8 +57,9 @@ class LLMWorker:
     def __init__(self,engine,agent_id,role,llm=None):
         self.engine=engine; self.agent_id=agent_id; self.role=role
         self.llm=llm or get_llm()
-    def run_task(self,task_id,prompt):
-        claimed=self.engine.claim(task_id,self.agent_id,self.role)
+    def run_task(self,task_id,prompt,reassessment=None):
+        self.engine.register_agent(self.agent_id,role=self.role)
+        claimed=self.engine.claim(task_id,self.agent_id,self.role,reassessment=reassessment)
         gen=claimed["lease_generation"]
         try:
             text=self.llm.generate(prompt)

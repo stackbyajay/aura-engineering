@@ -272,6 +272,198 @@
       "status": "FIXED_PENDING_VERIFICATION",
       "regression": "test_rev008 test_mutation_classification_*",
       "source": "GOV-REV-008"
+    },
+    {
+      "id": "REV009-001",
+      "definition": "review binding reused across different tasks/contracts",
+      "severity": "P0",
+      "status": "FIXED_PENDING_VERIFICATION",
+      "regression": "test_rev009 test_001_* (AURA+KRI validator)",
+      "source": "GOV-REV-009"
+    },
+    {
+      "id": "REV009-002",
+      "definition": "failed subprocess/NOT_TESTED/success=False execution can satisfy a real-required task",
+      "severity": "P0",
+      "status": "FIXED_PENDING_VERIFICATION",
+      "regression": "test_rev009 test_002_* (AURA+KRI validator)",
+      "source": "GOV-REV-009"
+    },
+    {
+      "id": "REV009-003",
+      "definition": "runner accepts deletion of the final evidence event",
+      "severity": "P0",
+      "status": "FIXED_PENDING_VERIFICATION",
+      "regression": "test_rev009 test_003_*",
+      "source": "GOV-REV-009"
+    },
+    {
+      "id": "REV009-004",
+      "definition": "evidence append and state persistence are not atomic, leaving persistent inconsistency after a save failure",
+      "severity": "P0",
+      "status": "FIXED_PENDING_VERIFICATION",
+      "regression": "test_rev009 test_004_*",
+      "source": "GOV-REV-009"
+    },
+    {
+      "id": "REV009-005",
+      "definition": "obsolete criteria decision survives after fresh evidence is added",
+      "severity": "P0",
+      "status": "FIXED_PENDING_VERIFICATION",
+      "regression": "test_rev009 test_005_* (AURA+KRI validator)",
+      "source": "GOV-REV-009"
+    },
+    {
+      "id": "REV009-006",
+      "definition": "mutation classifier credits a RuntimeError containing AssertionError text as a killed mutant",
+      "severity": "P1",
+      "status": "FIXED_PENDING_VERIFICATION",
+      "regression": "test_rev009 test_006_* (AURA+KRI)",
+      "source": "GOV-REV-009"
+    },
+    {
+      "id": "REV009-007",
+      "definition": "existing principal roles can still be reassigned through ordinary registration",
+      "severity": "P0",
+      "status": "FIXED_PENDING_VERIFICATION",
+      "regression": "test_rev009 test_007_*",
+      "source": "GOV-REV-009"
+    },
+    {
+      "id": "REV009-008",
+      "definition": "idempotency key reuse with different workflow requirements silently returns the original workflow",
+      "severity": "P1",
+      "status": "FIXED_PENDING_VERIFICATION",
+      "regression": "test_rev009 test_008_*",
+      "source": "GOV-REV-009"
+    },
+    {
+      "id": "IV-001",
+      "definition": "unicode identity collision (fullwidth/zero-width maker as verifier)",
+      "severity": "P0",
+      "status": "FIXED_PENDING_VERIFICATION",
+      "regression": "test_iv test_iv001_* (AURA+KRI gate)",
+      "source": "GOV-REV-009 IV"
+    },
+    {
+      "id": "IV-002",
+      "definition": "Engine bypasses I06 (reject->claim->complete identical output verifies)",
+      "severity": "P0",
+      "status": "FIXED_PENDING_VERIFICATION",
+      "regression": "test_iv test_iv002_*",
+      "source": "GOV-REV-009 IV"
+    },
+    {
+      "id": "IV-003",
+      "definition": "Engine task-id colon collision overwrites",
+      "severity": "P1",
+      "status": "FIXED_PENDING_VERIFICATION",
+      "regression": "test_iv test_iv003_*",
+      "source": "GOV-REV-009 IV"
+    },
+    {
+      "id": "IV-004",
+      "definition": "budget NaN/bool/string spend validation",
+      "severity": "P1",
+      "status": "FIXED_PENDING_VERIFICATION",
+      "regression": "test_iv test_iv004_*",
+      "source": "GOV-REV-009 IV"
+    },
+    {
+      "id": "IV-005",
+      "definition": "NaN lease + unregistered maker claim",
+      "severity": "P0",
+      "status": "FIXED_PENDING_VERIFICATION",
+      "regression": "test_iv test_iv005_*",
+      "source": "GOV-REV-009 IV"
+    },
+    {
+      "id": "IV-006",
+      "definition": "complete() partial mutation on failure",
+      "severity": "P1",
+      "status": "FIXED_PENDING_VERIFICATION",
+      "regression": "test_iv test_iv006_*",
+      "source": "GOV-REV-009 IV"
+    },
+    {
+      "id": "IV-007",
+      "definition": "criteria change reviewed by future maker",
+      "severity": "P1",
+      "status": "FIXED_PENDING_VERIFICATION",
+      "regression": "test_iv test_iv007_*",
+      "source": "GOV-REV-009 IV"
+    },
+    {
+      "id": "IV-008",
+      "definition": "role type confusion crash instead of InvariantError",
+      "severity": "P1",
+      "status": "FIXED_PENDING_VERIFICATION",
+      "regression": "test_iv test_iv008_*",
+      "source": "GOV-REV-009 IV"
+    },
+    {
+      "id": "IV-009",
+      "definition": "persistence tamper on reload (anchor None re-blesses truncation; criteria binding deletion recomputed)",
+      "severity": "P0",
+      "status": "FIXED_PENDING_VERIFICATION",
+      "regression": "test_iv test_iv009_*",
+      "source": "GOV-REV-009 IV"
+    },
+    {
+      "id": "IV-010",
+      "definition": "design-level finding (definition held in verifier packet; not redefined here)",
+      "severity": "P1",
+      "status": "OPEN_DESIGN",
+      "regression": "none - design decision required",
+      "source": "GOV-REV-009 IV"
+    },
+    {
+      "id": "IV-011",
+      "definition": "chain rejection event ignored in _validate_chain",
+      "severity": "P1",
+      "status": "FIXED_PENDING_VERIFICATION",
+      "regression": "test_iv test_iv011_*",
+      "source": "GOV-REV-009 IV"
+    },
+    {
+      "id": "IV-012",
+      "definition": "AURA gate mock L6/L8 satisfies real (real levels L4-L8 both gates)",
+      "severity": "P0",
+      "status": "FIXED_PENDING_VERIFICATION",
+      "regression": "test_iv012_* (AURA+KRI gate)",
+      "source": "GOV-REV-009 IV"
+    },
+    {
+      "id": "IV-013",
+      "definition": "KRI gate contradictory criteria hash/human approver declarations",
+      "severity": "P1",
+      "status": "FIXED_PENDING_VERIFICATION",
+      "regression": "test_iv013_* (AURA+KRI gate)",
+      "source": "GOV-REV-009 IV"
+    },
+    {
+      "id": "IV-014",
+      "definition": "gate type-confusion crashes instead of violations",
+      "severity": "P1",
+      "status": "FIXED_PENDING_VERIFICATION",
+      "regression": "test_iv014_* (AURA+KRI gate)",
+      "source": "GOV-REV-009 IV"
+    },
+    {
+      "id": "IV-015",
+      "definition": "design-level finding (definition held in verifier packet; not redefined here)",
+      "severity": "P1",
+      "status": "OPEN_DESIGN",
+      "regression": "none - design decision required",
+      "source": "GOV-REV-009 IV"
+    },
+    {
+      "id": "IV-016",
+      "definition": "metrics passed>executed, progress percent mismatch, duplicate finding ids",
+      "severity": "P1",
+      "status": "FIXED_PENDING_VERIFICATION",
+      "regression": "test_iv016_* (AURA+KRI gate)",
+      "source": "GOV-REV-009 IV"
     }
   ]
 }

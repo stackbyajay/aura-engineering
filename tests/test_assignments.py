@@ -8,7 +8,7 @@ SPECS=[{"id":"a","title":"A","role":"engineering"}]
 class HardeningTests(unittest.TestCase):
  def setUp(self):
   self.d=tempfile.TemporaryDirectory(); p=pathlib.Path(self.d.name)
-  self.e=Engine(p/"s.json",p/"ev.jsonl"); self.e.register_agent("verifier",role="verifier"); self.e.submit_workflow("w",SPECS)
+  self.e=Engine(p/"s.json",p/"ev.jsonl"); self.e.register_agent("verifier",role="verifier"); self.e.register_agent("eng1",role="engineering"); self.e.register_agent("eng2",role="engineering"); self.e.submit_workflow("w",SPECS)
  def tearDown(self): self.d.cleanup()
  def test_cycle_rejected(self):
   with self.assertRaises(EngineError):
@@ -20,12 +20,12 @@ class HardeningTests(unittest.TestCase):
   with self.assertRaises(EngineError):
    self.e.submit_workflow("d",SPECS+SPECS)
  def test_alias_cannot_self_approve(self):
-  self.e.register_agent("eng1",aliases=["e-one","ENG1-alt"])
+  self.e.register_agent("eng1",aliases=["e-one","ENG1-alt"],role="engineering")
   c=self.e.claim("w:a","e-one","engineering"); done=self.e.complete("w:a","eng1",{"x":1},lease_generation=c["lease_generation"])
   with self.assertRaises(EngineError): self.e.verify("w:a","ENG1-alt",True,**acceptance_binding(done))
   self.e.verify("w:a","verifier",True,**acceptance_binding(done))
  def test_lease_expiry_reclaim_and_complete_denied(self):
-  c=self.e.claim("w:a","eng1","engineering",lease_seconds=-1)  # already expired
+  c=self.e.claim("w:a","eng1","engineering",lease_seconds=0.01); time.sleep(0.02)  # lease expired
   with self.assertRaises(EngineError): self.e.complete("w:a","eng1",{"x":1},lease_generation=c["lease_generation"])
   c=self.e.claim("w:a","eng2","engineering")  # reclaim expired lease
   self.e.heartbeat("w:a","eng2",lease_generation=c["lease_generation"]); done=self.e.complete("w:a","eng2",{"x":2},lease_generation=c["lease_generation"])

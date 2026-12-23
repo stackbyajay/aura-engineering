@@ -35,6 +35,70 @@ def validate(m):
                 if not isinstance(it, dict):
                     v.append(("DEF002", f"{key}[{i}] must be an object"))
     if v: return v
+
+    # ---- REV009/IV hardening: unicode identity + type confusion ----
+    # IV-001: NFKC + zero-width stripping for every identity field, so a
+    # fullwidth / zero-width maker cannot pose as an independent reviewer.
+    import unicodedata as _ud
+    _ZW = dict.fromkeys(map(ord, "\u200b\u200c\u200d\u2060\ufeff\u00ad"), None)
+    def _idn(x):
+        return _ud.normalize("NFKC", x).translate(_ZW).strip().lower() if isinstance(x, str) else x
+    if isinstance(m.get("implementer"), str): m["implementer"] = _idn(m["implementer"])
+    if isinstance(m.get("implementer_aliases"), list):
+        m["implementer_aliases"] = [_idn(a) if isinstance(a, str) else a
+                                    for a in m["implementer_aliases"]]
+    for _sect in (review, approvals):
+        for _k in ("verifier", "reviewer", "approver", "human", "human_approver"):
+            if isinstance(_sect.get(_k), str): _sect[_k] = _idn(_sect[_k])
+    for _f in findings:
+        for _k in ("accepted_by", "closed_by"):
+            if isinstance(_f.get(_k), str): _f[_k] = _idn(_f[_k])
+    _ac_early = m.get("acceptance_criteria") if isinstance(m.get("acceptance_criteria"), dict) else {}
+    if isinstance(_ac_early.get("change_reviewed_by"), str):
+        _ac_early["change_reviewed_by"] = _idn(_ac_early["change_reviewed_by"])
+    # IV-014: malformed typed fields are violations, never TypeError crashes
+    for _c in claims:
+        for _k in ("status", "kind"):
+            if _k in _c and not isinstance(_c[_k], str):
+                v.append(("NEW010", "malformed typed field")); v.append(("DEF002", f"claim {_c.get('id')} {_k} must be a string")); _c[_k] = ""
+        if isinstance(_c.get("required_levels"), list):
+            if any(not isinstance(x, str) for x in _c["required_levels"]):
+                v.append(("NEW010", "malformed typed field")); v.append(("DEF002", f"claim {_c.get('id')} required_levels must be list of strings"))
+            _c["required_levels"] = [x for x in _c["required_levels"] if isinstance(x, str)]
+    for _e in evidence:
+        for _k in ("result", "level", "integration_level", "dependency_mode",
+                   "status", "execution_status", "provider"):
+            if _k in _e and _e[_k] is not None and not isinstance(_e[_k], str):
+                v.append(("NEW010", "malformed typed field")); v.append(("DEF002", f"evidence {_e.get('id')} {_k} must be a string")); _e[_k] = ""
+        for _k in ("criteria_hash", "criteria_revision", "contract_id",
+                   "project", "task_id", "commit"):
+            if _k in _e and _e[_k] is not None and not isinstance(_e[_k], str):
+                v.append(("NEW010", "malformed typed field")); v.append(("DEF002", f"evidence {_e.get('id')} {_k} must be a string")); _e[_k] = None
+    for _f in findings:
+        for _k in ("severity", "status"):
+            if _k in _f and not isinstance(_f[_k], str):
+                v.append(("NEW010", "malformed typed field")); v.append(("DEF002", f"finding {_f.get('id')} {_k} must be a string")); _f[_k] = ""
+    for _k in ("hash", "current_hash", "revision", "baseline_hash"):
+        if _k in _ac_early and _ac_early[_k] is not None and not isinstance(_ac_early[_k], str):
+            v.append(("NEW010", "malformed typed field")); v.append(("DEF002", f"acceptance_criteria.{_k} must be a string")); _ac_early[_k] = None
+    for _sect in (review,):
+        for _k in ("criteria_hash", "criteria_revision", "contract_id",
+                   "project", "task_id", "commit"):
+            if _k in _sect and _sect[_k] is not None and not isinstance(_sect[_k], str):
+                v.append(("NEW010", "malformed typed field")); v.append(("DEF002", f"review {_k} must be a string")); _sect[_k] = None
+    for _sect in (metrics, execution, m.get("progress") or {}):
+        if isinstance(_sect, dict):
+            for _k, _val in list(_sect.items()):
+                if _val is not None and _val != "N/A" and _k in (
+                        "executed", "passed", "failed", "builds_executed",
+                        "success_rate_percent", "build_success_rate_percent",
+                        "budget_used", "budget_limit", "previous_budget_used",
+                        "consecutive_failed_corrections", "max_failed_corrections",
+                        "numerator", "denominator", "percent") and (
+                        isinstance(_val, bool)
+                        or not isinstance(_val, (int, float))
+                        or not math.isfinite(_val)):
+                    v.append(("DEF004", f"{_k} must be a finite number")); v.append(("NEW010", f"{_k} malformed numeric type")); _sect[_k] = None
     # DEF003: normalize case/whitespace so verdict/severity/mode/identity
     # checks cannot be evaded (" go ", "p0", " Mock ", " Muse ")
     def _norm(x): return x.strip().upper() if isinstance(x,str) else x
@@ -148,6 +212,9 @@ def validate(m):
     def _num(x): return isinstance(x,(int,float)) and not isinstance(x,bool) and math.isfinite(x)
     for sect in (metrics, execution, m.get("progress") or {}):
         for k,val in sect.items():
+            if k in ("success", "human_approved", "human_approval_required",
+                     "interrupted"):
+                continue
             if isinstance(val,bool) or (isinstance(val,(int,float)) and not math.isfinite(val)):
                 v.append(("DEF004", f"non-finite/bool numeric {k}={val!r}"))
     for k in ("executed","passed","failed","builds_executed"):
@@ -249,7 +316,7 @@ def validate(m):
     # NEW001 mock integration_level case regression is handled by _norm above;
     # explicit check so L4/L5/L7/REAL mock can never pass in any case
     for e in evidence:
-        _real_lv=str(e.get("integration_level") or "").strip().upper() in ("REAL","L4","L5","L7") or str(e.get("level") or "").strip().upper() in ("REAL","L4","L5","L7")
+        _real_lv=str(e.get("integration_level") or "").strip().upper() in ("REAL","L4","L5","L6","L7","L8") or str(e.get("level") or "").strip().upper() in ("REAL","L4","L5","L6","L7","L8")
         if e.get("result")=="PASS" and e.get("dependency_mode") not in ("real","mock"):
             v.append(("NEW001", f"PASS evidence {e.get('id')} dependency_mode {e.get('dependency_mode')!r} is not real/mock"))
         elif e.get("dependency_mode")=="mock" and _real_lv:
@@ -304,7 +371,7 @@ def validate(m):
         if e.get("exit_code") not in (None, 0) and e.get("result") == "PASS":
             v.append(("F05", f"evidence {e.get('id')} exit_code={e['exit_code']} but result PASS"))
         # F03 mock labelled real
-        if e.get("dependency_mode") == "mock" and (e.get("integration_level") in ("REAL","L4","L5","L7") or e.get("level") in ("REAL","L4","L5","L7")):
+        if e.get("dependency_mode") == "mock" and (e.get("integration_level") in ("REAL","L4","L5","L6","L7","L8") or e.get("level") in ("REAL","L4","L5","L6","L7","L8")):
             v.append(("F03", f"evidence {e.get('id')} mock labelled {e.get('integration_level')}"))
     for c in claims:
         st = c.get("status"); ev_ids = c.get("evidence_ids") or []
@@ -323,7 +390,7 @@ def validate(m):
             # F02 unit pass but required real integration missing
             req = set(c.get("required_levels") or [])
             have = {ev_by_id[e].get("level") for e in ev_ids if e in ev_by_id
-                    and not (ev_by_id[e].get("level") in ("REAL","L4","L5","L7")
+                    and not (ev_by_id[e].get("level") in ("REAL","L4","L5","L6","L7","L8")
                              and ev_by_id[e].get("dependency_mode")!="real")}
             missing = req - have
             if missing:
@@ -617,6 +684,119 @@ def validate(m):
     _ac_hashes={ac0[k] for k in ("hash","current_hash","revision") if ac0.get(k)}
     if len(_ac_hashes)>1:
         v.append(("DEF003","contradictory criteria hash declarations"))
+
+    # ---- GOV-REV-009 + IV validator fixes (identical in both repos) ----
+    # REV009-001: review must bind to the manifest contract, not only
+    # project/task/commit/criteria; a review for another contract is void.
+    if GO or review.get("status") == "COMPLETED":
+        if m.get("contract_id") or review.get("contract_id"):
+            if review.get("contract_id") != m.get("contract_id"):
+                v.append(("REV009-001", f"review contract_id {review.get('contract_id')!r} != manifest {m.get('contract_id')!r}"))
+    # REV009-002: execution qualification - PASS evidence / GO execution
+    # must have success boolean true (when declared), exit_code integer 0
+    # and no failure/NOT_TESTED status, in any field.
+    _FAIL_STATES = {"FAIL", "FAILED", "ERROR", "BLOCKED", "TIMED_OUT",
+                    "TIMEOUT", "CANCELLED", "REJECTED", "NOT_TESTED",
+                    "UNVERIFIED", "SKIPPED", "NOT_RUN"}
+    def _exec_failed(rec):
+        if not isinstance(rec, dict): return "not an object"
+        if rec.get("error"): return "carries error"
+        if "success" in rec and rec["success"] is not True:
+            return f"success={rec['success']!r} is not boolean true"
+        if "exit_code" in rec and rec["exit_code"] is not None:
+            _ec = rec["exit_code"]
+            if not isinstance(_ec, int) or isinstance(_ec, bool) or _ec != 0:
+                return f"exit_code={_ec!r} is not integer 0"
+        for _k in ("status", "result", "state", "execution_status", "verdict"):
+            _val = rec.get(_k)
+            if isinstance(_val, str) and _val.strip().upper() in _FAIL_STATES:
+                return f"{_k}={_val!r} is a failure/not-tested state"
+        return None
+    for _e in evidence:
+        if _e.get("result") == "PASS":
+            # result itself is PASS; check the other qualification fields
+            _probe = {k: val for k, val in _e.items() if k != "result"}
+            _why = _exec_failed(_probe)
+            if _why:
+                v.append(("REV009-002", f"PASS evidence {_e.get('id')} is a failed/not-tested execution: {_why}"))
+    if GO and _exec_failed(execution):
+        v.append(("REV009-002", f"GO with failed/not-tested execution: {_exec_failed(execution)}"))
+    # REV009-005: human/criteria/review decisions bind to the current
+    # evidence generation; a decision predating fresh evidence is obsolete.
+    def _gen(rec):
+        for _k in ("evidence_generation", "generation", "criteria_generation"):
+            if isinstance(rec, dict) and _k in rec:
+                _g = rec[_k]
+                return _g if isinstance(_g, int) and not isinstance(_g, bool) else "malformed"
+        return None
+    _cur_gen = _gen(m)
+    for _e in evidence:
+        _g = _gen(_e)
+        if isinstance(_g, int):
+            _cur_gen = _g if not isinstance(_cur_gen, int) else max(_cur_gen, _g)
+        elif _g == "malformed":
+            v.append(("REV009-005", f"evidence {_e.get('id')} generation malformed"))
+    if _cur_gen == "malformed":
+        v.append(("REV009-005", "manifest evidence_generation malformed")); _cur_gen = None
+    if isinstance(_cur_gen, int) and (GO or review.get("status") == "COMPLETED"):
+        if _gen(review) != _cur_gen:
+            v.append(("REV009-005", f"review decision generation {_gen(review)!r} != current evidence generation {_cur_gen} (obsolete/unbound)"))
+        _human_req9 = any(s.get("human_approval_required") is True
+                          for s in (m, review, approvals))
+        if _human_req9 and _gen(approvals) != _cur_gen and _gen(review) != _cur_gen:
+            v.append(("REV009-005", "human decision generation != current evidence generation"))
+        elif _human_req9 and "generation" in approvals and _gen(approvals) != _cur_gen:
+            v.append(("REV009-005", "human decision generation is obsolete"))
+    # IV-012: mock/synthetic can never satisfy real levels L4-L8 (both gates)
+    _REAL_LV = ("REAL", "L4", "L5", "L6", "L7", "L8")
+    for _e in evidence:
+        _lvl = str(_e.get("level") or "").strip().upper()
+        _ilvl = str(_e.get("integration_level") or "").strip().upper()
+        _mode = str(_e.get("dependency_mode") or "").strip().lower()
+        if _mode in ("mock", "synthetic") and (_lvl in _REAL_LV or _ilvl in _REAL_LV):
+            _msg = f"evidence {_e.get('id')} mock labelled real level {_lvl or _ilvl}"
+            if not any(msg == _msg for _, msg in v):
+                v.append(("IV-012", _msg))
+    for _c in claims:
+        if _c.get("status") == "PASS":
+            _req_real_lv = {str(x).strip().upper() for x in (_c.get("required_levels") or [])} & set(_REAL_LV)
+            for _eid in (_c.get("evidence_ids") or []):
+                _e = ev_by_id.get(_eid)
+                if _e and str(_e.get("level") or "").strip().upper() in _req_real_lv \
+                        and str(_e.get("dependency_mode") or "").strip().lower() != "real":
+                    v.append(("IV-012", f"claim {_c.get('id')} real level {_e.get('level')} satisfied by non-real evidence {_eid}"))
+    # IV-013: contradictory criteria-hash / human-approver declarations
+    _ac_hashes9 = {ac0[k] for k in ("hash", "current_hash", "revision")
+                   if isinstance(ac0.get(k), str) and ac0[k]}
+    if len(_ac_hashes9) > 1:
+        _msg = "contradictory criteria hash declarations"
+        if not any(msg == _msg for _, msg in v): v.append(("IV-013", _msg))
+    _approvers9 = {src[k] for src in (m, review, approvals)
+                   for k in ("human", "human_approver")
+                   if isinstance(src.get(k), str) and src[k].strip()}
+    if len(_approvers9) > 1:
+        _msg = f"contradictory human approver identities {sorted(_approvers9)}"
+        if not any(msg == _msg for _, msg in v): v.append(("IV-013", _msg))
+    # IV-016: metrics arithmetic, progress percent, duplicate finding ids
+    _ex, _pa, _fa = metrics.get("executed"), metrics.get("passed"), metrics.get("failed")
+    if isinstance(_ex, (int, float)) and isinstance(_pa, (int, float)) and _pa > _ex:
+        v.append(("IV-016", f"metrics passed({_pa}) > executed({_ex})"))
+    if isinstance(_ex, (int, float)) and isinstance(_fa, (int, float)) and _fa > _ex:
+        v.append(("IV-016", f"metrics failed({_fa}) > executed({_ex})"))
+    _prog = m.get("progress") or {}
+    if isinstance(_prog, dict):
+        _num, _den, _pct = _prog.get("numerator"), _prog.get("denominator"), _prog.get("percent")
+        if all(isinstance(x, (int, float)) and not isinstance(x, bool)
+               for x in (_num, _den, _pct)) and _den:
+            _expected_pct = round(100.0 * _num / _den, 1)
+            if abs(_pct - _expected_pct) > 0.15:
+                v.append(("IV-016", f"progress percent {_pct} != {_expected_pct} from {_num}/{_den}"))
+    _seen_f = set()
+    for _f in findings:
+        if _f.get("id") in _seen_f:
+            v.append(("IV-016", f"duplicate finding id {_f.get('id')}"))
+        _seen_f.add(_f.get("id"))
+
     return v
 
 def main(argv=None):

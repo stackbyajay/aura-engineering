@@ -23,5 +23,5 @@ def main():
                  "output_sha256":hashlib.sha256(txt.encode()).hexdigest(),"output_preview":txt[:200]}
             recs.append(rec); print(json.dumps(rec))
         out.write_text("\n".join(json.dumps(r) for r in recs)+"\n")
-        print(f"WROTE {out} chain={e.log.verify_chain()}")
+        print(f"WROTE {out} chain={e.chain_valid()}")
 if __name__=="__main__": main()
