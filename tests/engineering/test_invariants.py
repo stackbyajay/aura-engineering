@@ -220,3 +220,15 @@ class TestPropertySequences(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class TestDEF005I09(unittest.TestCase):
+    def test_criteria_change_invalidates_verified_and_rejects_maker(self):
+        m=InvariantMachine(new_state(budget_limit=10,criteria=["a"]))
+        m.register_agent("maker"); m.register_agent("checker")
+        m.submit("t1","dev"); m.claim("t1","maker","dev")
+        m.complete("t1","maker",{"x":1},evidence=[{"result":"PASS","dependency_mode":"real"}])
+        m.verify("t1","checker",True)
+        self.assertEqual(m.state["tasks"]["t1"]["status"],"verified")
+        with self.assertRaises(InvariantError): m.change_criteria(["b"],reviewed_by="maker")
+        m.change_criteria(["b"],reviewed_by="checker")
+        self.assertNotEqual(m.state["tasks"]["t1"]["status"],"verified")

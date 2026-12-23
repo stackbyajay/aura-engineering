@@ -4,15 +4,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]/"tools"/"engineering"
 from quality_gate import validate
 
 def base():
-    return {"commit":"abc123","verdict":"GO","implementer":"muse","review_required":True,
-      "review":{"status":"COMPLETED","reviewer":"chatgpt","commit":"abc123"},
+    return {"project":"KRI" if False else "PROJ","task_id":"T1","commit":"abc123","verdict":"GO","implementer":"muse","review_required":True,
+      "review":{"status":"COMPLETED","reviewer":"chatgpt","commit":"abc123","project":"PROJ","task_id":"T1","criteria_hash":"crit1"},
       "approvals":{"verifier":"ci","approver":"ajay"},
       "claims":[{"id":"C1","status":"PASS","evidence_ids":["E1"],"required_levels":["L2","L4"]}],
-      "evidence":[{"id":"E1","commit":"abc123","result":"PASS","exit_code":0,"level":"L2","dependency_mode":"real"},
-                  {"id":"E2","commit":"abc123","result":"PASS","exit_code":0,"level":"L4","dependency_mode":"real"}],
+      "evidence":[{"id":"E1","project":"PROJ","task_id":"T1","command":"make test","commit":"abc123","result":"PASS","exit_code":0,"level":"L2","dependency_mode":"real"},
+                  {"id":"E2","project":"PROJ","task_id":"T1","command":"make integration","commit":"abc123","result":"PASS","exit_code":0,"level":"L4","dependency_mode":"real"}],
       "findings":[],"metrics":{"executed":10,"success_rate_percent":100},
       "execution":{"consecutive_failed_corrections":0,"budget_used":1,"budget_limit":10,"state":"COMPLETE"},
-      "acceptance_criteria":{"weakened_during_implementation":False}}
+      "acceptance_criteria":{"weakened_during_implementation":False,"hash":"crit1"}}
 # fix base claim to include both levels
 def good():
     m=base(); m["claims"][0]["evidence_ids"]=["E1","E2"]; return m
@@ -142,3 +142,20 @@ class TestDEF001to005(unittest.TestCase):
         m=good(); del m["review"]["commit"]; self.assertIn("DEF005",codes(m))
 
 if __name__=="__main__": unittest.main()
+class TestExactDEFNEW(unittest.TestCase):
+    def test_def001_verdict_only_go(self): self.assertIn("DEF001",codes({"verdict":"GO"}))
+    def test_def002_stripped_evidence(self):
+        m=good(); del m["evidence"][0]["commit"]; del m["evidence"][0]["exit_code"]; self.assertIn("DEF002",codes(m))
+    def test_def003_wrong_project_task(self):
+        m=good(); m["evidence"][0]["project"]="OTHER"; self.assertIn("DEF003",codes(m))
+        m=good(); m["evidence"][0]["task_id"]="T9"; self.assertIn("DEF003",codes(m))
+    def test_def004_mandatory_default(self):
+        m=good(); m["claims"].append({"id":"C2","status":"FAIL","evidence_ids":[]}); self.assertIn("DEF004",codes(m))
+    def test_new001_review_unbound(self):
+        m=good(); del m["review"]["criteria_hash"]; self.assertIn("NEW001",codes(m))
+    def test_new002_pass_no_command(self):
+        m=good(); del m["evidence"][0]["command"]; self.assertIn("NEW002",codes(m))
+    def test_new003_criteria_self_review(self):
+        m=good(); m["acceptance_criteria"]["change_reviewed_by"]="Muse"; self.assertIn("NEW003",codes(m))
+    def test_new004_closed_without_evidence(self):
+        m=good(); m["findings"]=[{"id":"X1","severity":"P0","status":"VERIFIED_CLOSED","closed_by":"chatgpt"}]; self.assertIn("NEW004",codes(m))

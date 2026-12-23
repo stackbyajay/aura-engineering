@@ -82,6 +82,60 @@ def validate(m):
             v.append(("DEF005", f"PASS evidence {e.get('id')} not bound to commit {commit}"))
     if review.get("status")=="COMPLETED" and commit and review.get("commit")!=commit:
         v.append(("DEF005","completed review not bound to this commit"))
+
+    # ---- Exact DEF001-005 + NEW001-004 (GOV-REV-003) ----
+    GO = m.get("verdict") in ("GO","PASS","COMPLETE")
+    ac0 = m.get("acceptance_criteria") or {}
+    if GO:
+        # DEF001 verdict-only GO: identity/criteria/evidence/review mandatory
+        for k in ("project","task_id"):
+            if not m.get(k): v.append(("DEF001", f"GO manifest missing {k}"))
+        if not (ac0.get("hash") or ac0.get("current_hash") or ac0.get("revision")):
+            v.append(("DEF001","GO manifest missing acceptance criteria hash/revision"))
+        if not evidence: v.append(("DEF001","GO manifest has no evidence"))
+        if review.get("status")!="COMPLETED":
+            v.append(("DEF001","GO manifest without completed independent review"))
+        # NEW001 review bound to project/task/criteria, not just commit
+        for k in ("project","task_id"):
+            if review.get(k)!=m.get(k):
+                v.append(("NEW001", f"review {k} {review.get(k)!r} != manifest {m.get(k)!r}"))
+        crit = ac0.get("hash") or ac0.get("current_hash") or ac0.get("revision")
+        if review.get("criteria_hash") not in (crit,) and review.get("criteria_revision") not in (crit,):
+            v.append(("NEW001","review not bound to acceptance criteria"))
+    for e in evidence:
+        # DEF002 evidence stripped of commit/exit_code is not evidence
+        if not e.get("commit"): v.append(("DEF002", f"evidence {e.get('id')} missing commit"))
+        if not isinstance(e.get("exit_code"), int) or isinstance(e.get("exit_code"), bool):
+            v.append(("DEF002", f"evidence {e.get('id')} missing/invalid exit_code"))
+        # DEF003 wrong-project / wrong-task evidence
+        for k in ("project","task_id"):
+            if e.get(k)!=m.get(k):
+                v.append(("DEF003", f"evidence {e.get('id')} {k} {e.get(k)!r} != manifest {m.get(k)!r}"))
+        # NEW002 PASS evidence must record how it was produced
+        if e.get("result")=="PASS" and not e.get("command"):
+            v.append(("NEW002", f"PASS evidence {e.get('id')} missing command"))
+    # DEF004 mandatory defaults True in BOTH repos (no policy drift)
+    if GO:
+        for c in claims:
+            if c.get("mandatory", True) and c.get("status") not in ("PASS","NOT_APPLICABLE"):
+                v.append(("DEF004", f"mandatory(default) claim {c.get('id')} is {c.get('status')} but verdict {m.get('verdict')}"))
+    # NEW003 criteria change reviewed by implementer/alias is self-review
+    impl = (m.get("implementer") or "").strip().lower()
+    alias_set = {a.strip().lower() for a in (m.get("implementer_aliases") or []) if isinstance(a,str)} | {impl}
+    cr = ac0.get("change_reviewed_by")
+    if cr and isinstance(cr,str) and cr.strip().lower() in alias_set:
+        v.append(("NEW003","acceptance criteria change reviewed by implementer"))
+    # NEW004 verified-closed finding needs PASS evidence on this commit, closer != implementer
+    _ev = {e.get("id"): e for e in evidence}
+    for f in findings:
+        if f.get("status")=="VERIFIED_CLOSED":
+            vid = f.get("verification_evidence_id")
+            ev = _ev.get(vid) if vid else None
+            if ev is None or ev.get("result")!="PASS" or ev.get("commit")!=commit:
+                v.append(("NEW004", f"finding {f.get('id')} VERIFIED_CLOSED without PASS evidence bound to commit"))
+            cb = f.get("closed_by")
+            if cb and isinstance(cb,str) and cb.strip().lower() in alias_set:
+                v.append(("NEW004", f"finding {f.get('id')} closed by implementer"))
     ev_by_id = {e.get("id"): e for e in evidence if isinstance(e, dict)}
     # F09 stale evidence / malformed evidence
     for e in evidence:
@@ -186,7 +240,7 @@ def validate(m):
     # F19 GO verdict with mandatory claim NOT_TESTED/UNVERIFIED/SKIPPED
     if m.get("verdict") in GO_VERDICTS:
         for c in claims:
-            if c.get("mandatory") and c.get("status") in (
+            if c.get("mandatory", True) and c.get("status") in (
                     "NOT_TESTED", "UNVERIFIED", "SKIPPED", "BLOCKED"):
                 v.append(("F19", f"mandatory claim {c.get('id')} is "
                                  f"{c.get('status')} but verdict {m.get('verdict')}"))
@@ -282,7 +336,7 @@ def validate(m):
             isinstance(m.get("overall_score"), (int, float))
             and m["overall_score"] >= 80):
         for c in claims:
-            if c.get("mandatory") and c.get("status") in (
+            if c.get("mandatory", True) and c.get("status") in (
                     "FAIL", "ERROR", "TIMED_OUT"):
                 v.append(("F30", f"mandatory claim {c.get('id')} "
                                  f"{c.get('status')} overridden by "

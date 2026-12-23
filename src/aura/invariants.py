@@ -199,6 +199,8 @@ class InvariantMachine:
             t["rejected_output_hash"] = t["output_hash"]
         t["verdict"] = {"by": verifier, "approve": bool(approve),
                         "reason": reason}
+        t["criteria_version"] = self.state.get("criteria_version", 1)
+        t["criteria_hash"] = self.state.get("criteria_hash")
         return copy.deepcopy(t)
 
     def cancel(self, task_id, agent_id="orchestrator"):
@@ -219,7 +221,7 @@ class InvariantMachine:
         self.state["budget_used"] += amount
         return self.state["budget_used"]
 
-    def change_criteria(self, new_criteria, reviewed_by=None, weakened=False):
+    def change_criteria(self, new_criteria, reviewed_by=None, weakened=False, implementer=None):
         new_criteria = list(new_criteria)
         if _hash(new_criteria) == self.state["criteria_hash"]:
             return self.state["criteria_version"]  # no-op, not a change
@@ -227,11 +229,22 @@ class InvariantMachine:
         if not reviewer:
             raise InvariantError(
                 "I09", "criteria change requires independent review")
+        # DEF005: implementer/assignee cannot review own criteria change
+        makers = {t.get("assignee") for t in self.state["tasks"].values()}
+        if implementer: makers.add(_canon(self.state, implementer))
+        if reviewer in makers:
+            raise InvariantError(
+                "I09", "criteria reviewer is the implementer/assignee")
         self.state["criteria"] = new_criteria
         self.state["criteria_hash"] = _hash(new_criteria)
         self.state["criteria_version"] += 1
         self.state["criteria_weakened"] = bool(weakened)
         self.state["criteria_reviewed_by"] = reviewer
+        # DEF005: material change invalidates prior verification
+        for t in self.state["tasks"].values():
+            if t["status"] == "verified":
+                t["status"] = "done"; t["verdict"] = None
+                t["stale_criteria"] = True
         return self.state["criteria_version"]
 
     def check(self, now=None):
@@ -293,6 +306,9 @@ def check_state(state, now=None):
         if other != key:
             v.append(("I08", f"task {rec.get('task_id')} bound to two keys"))
     # I09
+    for t in tasks.values():
+        if t.get("status") == "verified" and t.get("criteria_hash") not in (None, state.get("criteria_hash")):
+            v.append(("I09", f"{tid if False else t.get('id')} verified under stale criteria"))
     if "criteria" in state and state.get("criteria_hash") != _hash(state["criteria"]):
         v.append(("I09", "criteria hash does not match criteria (unreviewed change)"))
     return v
