@@ -106,7 +106,24 @@ def validate(m, base_dir=None):
     # REV010-001: spaced/hyphenated statuses normalise to underscored
     # form so "NOT TESTED" / "IN PROGRESS" cannot evade failure checks.
     def _norm_status(x):
-        return "_".join(x.strip().upper().replace("-"," ").split()) if isinstance(x,str) else x
+        # IV-020 canonical: NFKC, zero-width stripped, punctuation folds
+        if not isinstance(x,str): return x
+        _f=_ud.normalize("NFKC",x).translate(_ZW)
+        _n="_".join("".join(c if c.isalnum() else " " for c in _f).upper().split())
+        return {"NOTTESTED":"NOT_TESTED","INPROGRESS":"IN_PROGRESS","TIMEDOUT":"TIMED_OUT","NOTRUN":"NOT_RUN","NOGO":"NO_GO"}.get(_n.replace("_",""),_n)
+    def _mocklike(prov):
+        # IV-020 token-canonical mock provider identity
+        if not isinstance(prov,str): return False
+        _f=_ud.normalize("NFKC",prov).translate(_ZW)
+        _t="".join(c if c.isalnum() else " " for c in _f).lower().split()
+        return bool(set(_t)&{"mock","synthetic","fake","stub","simulated","simulation","dummy","testdouble","double"}) or "".join(_t) in {"mock","synthetic","fake","stub","simulated","simulation","dummy","testdouble","double"}
+    def _providers(rec,_d=0):
+        if _d>50: return
+        if isinstance(rec,dict):
+            if "provider" in rec: yield rec.get("provider")
+            for _val in rec.values(): yield from _providers(_val,_d+1)
+        elif isinstance(rec,list):
+            for _i in rec: yield from _providers(_i,_d+1)
     if isinstance(m.get("verdict"),str): m["verdict"]=_norm(m["verdict"])
     for c in claims:
         if isinstance(c.get("status"),str): c["status"]=_norm_status(c["status"])
@@ -467,8 +484,7 @@ def validate(m, base_dir=None):
         if c.get("status") == "PASS" and _requires_real(c):
             modes = {ev_by_id[e].get("dependency_mode")
                      for e in (c.get("evidence_ids") or []) if e in ev_by_id
-                     and str(ev_by_id[e].get("provider") or "").strip().lower()
-                     not in ("mock", "synthetic")}
+                     and not any(_mocklike(_p) for _p in _providers(ev_by_id[e]))}
             if "real" not in modes:
                 v.append(("F18", f"claim {c.get('id')} requires real but "
                                  f"evidence modes are {sorted(str(x) for x in modes)}"))
@@ -710,7 +726,8 @@ def validate(m, base_dir=None):
                     "RUNNING", "QUEUED", "IN_PROGRESS", "WAITING",
                     "UNKNOWN", "INCOMPLETE"}
     _PASS_STATES = {"PASS", "PASSED", "SUCCESS", "OK", "COMPLETED"}
-    def _exec_failed(rec, require_identity=True):
+    def _exec_failed(rec, require_identity=True, _depth=0):
+        if _depth>50: return "execution nesting too deep (IV-020)"
         if not isinstance(rec, dict): return "not an object"
         if rec.get("error"): return "carries error"
         _presents = require_identity and any(k in rec for k in ("command", "exit_code", "success"))
@@ -742,6 +759,14 @@ def validate(m, base_dir=None):
                 return f"{_k}={_val!r} is a failure/not-tested state"
             if _presents and _k in rec and _normed not in _PASS_STATES:
                 return f"{_k}={_val!r} is not a normalised pass state"
+        # IV-020: nested steps/execution failures contradict PASS
+        for _val in rec.values():
+            if isinstance(_val,(dict,list)):
+                _nested=_exec_failed(_val,_depth=_depth+1) if isinstance(_val,dict) else next((r for r in (_exec_failed(_i,_depth=_depth+1) if isinstance(_i,dict) else None for _i in _val) if r),None)
+                # only failure-state/identity contradictions count nested;
+                # a nested dict without execution identity is metadata
+                if _nested and any(_t in _nested for _t in ("failure/not-tested","exit_code","success=","carries error","not a valid execution status")):
+                    return f"nested execution: {_nested}"
         return None
     for _e in evidence:
         if _e.get("result") == "PASS":
@@ -794,7 +819,7 @@ def validate(m, base_dir=None):
     # criteria hash/revision declaration (manifest, acceptance_criteria,
     # review, evidence) must agree; string revisions bind like hashes.
     for _k in ("criteria_revision", "criteria_hash"):
-        _decls = {str(s2[_k]) for s2 in (m, ac0, review)
+        _decls = {str(s2[_k]) for s2 in (m, ac0, review, approvals)
                   if isinstance(s2, dict) and s2.get(_k) is not None}
         _decls |= {str(_e[_k]) for _e in evidence if _e.get(_k) is not None}
         if len(_decls) > 1:
@@ -819,7 +844,7 @@ def validate(m, base_dir=None):
         _lvl = str(_e.get("level") or "").strip().upper()
         _ilvl = str(_e.get("integration_level") or "").strip().upper()
         _mode = str(_e.get("dependency_mode") or "").strip().lower()
-        if _mode in ("mock", "synthetic") and (_lvl in _REAL_LV or _ilvl in _REAL_LV):
+        if (_mode in ("mock", "synthetic") or any(_mocklike(_p) for _p in _providers(_e))) and (_lvl in _REAL_LV or _ilvl in _REAL_LV):
             _msg = f"evidence {_e.get('id')} mock labelled real level {_lvl or _ilvl}"
             if not any(msg == _msg for _, msg in v):
                 v.append(("IV-012", _msg))
@@ -870,93 +895,117 @@ def validate(m, base_dir=None):
     # agreeing with the review decision when both are declared.
     if GO or review.get("status") == "COMPLETED":
         _rid = review.get("decision_id")
-        if not (isinstance(_rid, str) and _rid.strip()):
+        if not (isinstance(_rid, str) and _idn(_rid)):
             v.append(("REV010-004", "GO/completed review without a unique decision_id; decision identity is mandatory"))
         _human_req11 = any(isinstance(s2, dict) and s2.get("human_approval_required") is True
                            for s2 in (m, review, approvals))
         if _human_req11:
             _hid = approvals.get("human_decision_id") or approvals.get("decision_id") \
                 or review.get("human_decision_id")
-            if not (isinstance(_hid, str) and _hid.strip()):
+            if not (isinstance(_hid, str) and _idn(_hid)):
                 v.append(("REV010-004", "required human approval without a persisted human-decision record id"))
-            elif isinstance(_rid, str) and _rid.strip() and _hid.strip() != _rid.strip() \
+            elif isinstance(_rid, str) and _idn(_rid) and _idn(_hid) != _idn(_rid) \
                     and approvals.get("decision_id") is not None \
-                    and str(approvals.get("decision_id")).strip() != _rid.strip():
+                    and _idn(str(approvals.get("decision_id"))) != _idn(_rid):
                 v.append(("REV010-004", "human decision_id disagrees with review decision_id"))
-    # Artifact identity: every declared <prefix>_path + <prefix>_sha256
-    # (and nested path/sha256) must match the actual file bytes;
-    # evidence artifact digest must equal the manifest/output digest;
-    # declared source/analysis digest must match a dependency artifact
-    # digest declared in the manifest.
-    import hashlib as _hl
-    def _decls(rec, _depth=0):
-        if _depth > 20: return
-        if isinstance(rec, dict):
-            if isinstance(rec.get("path"), str) and "sha256" in rec:
-                yield ("artifact", rec["path"], rec.get("sha256"))
-            for _k, _val in rec.items():
-                if isinstance(_k, str) and _k.endswith("_sha256"):
-                    _prefix = _k[:-len("_sha256")]
-                    if rec.get(f"{_prefix}_path") is not None:
-                        yield (_prefix, rec[f"{_prefix}_path"], _val)
-                yield from _decls(_val, _depth + 1)
-        elif isinstance(rec, list):
-            for _item in rec:
-                yield from _decls(_item, _depth + 1)
-    def _digests(rec):
-        _out = {}
-        if isinstance(rec, dict):
-            for _k, _val in rec.items():
-                if isinstance(_k, str) and _k.endswith("_sha256") and isinstance(_val, str):
-                    _out.setdefault(_k[:-len("_sha256")], _val.strip().lower())
-                for _p2, _d2 in _digests(_val).items():
-                    _out.setdefault(_p2, _d2)
-        elif isinstance(rec, list):
-            for _item in rec:
-                for _p2, _d2 in _digests(_item).items():
-                    _out.setdefault(_p2, _d2)
+    # Artifact identity (REV012-001/002 + IV-017): canonical keys,
+    # alternate digest/path forms, deep nesting, bare paths, exact
+    # digest format, duplicate-occurrence consistency, containment
+    # under base_dir (traversal/symlink escape never qualifies).
+    import hashlib as _hl, os as _os
+    def _ckey(_k):
+        if not isinstance(_k,str): return None
+        _f=_ud.normalize("NFKC",_k).translate(_ZW)
+        return "_".join("".join(c if c.isalnum() else " " for c in _f).lower().split())
+    def _dprefix(_ck):
+        for _suf in ("_sha256","_sha_256","_hash","_digest"):
+            if _ck.endswith(_suf) and len(_ck)>len(_suf): return _ck[:-len(_suf)]
+        return "artifact" if _ck in ("sha256","sha_256","hash","digest") else None
+    def _pprefix(_ck):
+        for _suf in ("_path","_filepath","_file"):
+            if _ck.endswith(_suf) and len(_ck)>len(_suf): return _ck[:-len(_suf)]
+        return "artifact" if _ck in ("path","filepath","file") else None
+    def _walk(rec,_d=0):
+        if _d>100:
+            yield None; return
+        if isinstance(rec,dict):
+            yield rec
+            for _val in rec.values(): yield from _walk(_val,_d+1)
+        elif isinstance(rec,list):
+            for _i in rec: yield from _walk(_i,_d+1)
+    def _container(rec):
+        _paths,_raw={},{}
+        for _k,_val in rec.items():
+            _ck=_ckey(_k)
+            if _ck is None: continue
+            if _pprefix(_ck): _paths.setdefault(_pprefix(_ck),_val)
+            if _dprefix(_ck): _raw.setdefault(_dprefix(_ck),[]).append((_ck,_val))
+        _digests={}
+        for _pre,_entries in _raw.items():
+            for _ck,_val in _entries:
+                if _ck.endswith(("_sha256","_sha_256")) or _ck in ("sha256","sha_256") or _pre in _paths:
+                    _digests.setdefault(_pre,_val)
+        return _paths,_digests
+    def _occurrences(rec):
+        _out=[]
+        for _c in _walk(rec):
+            if _c is None: _out.append(("artifact","nesting-too-deep")); continue
+            for _pre,_val in _container(_c)[1].items(): _out.append((_pre,_val))
         return _out
-    for _prefix, _path, _declared in _decls(m):
-        if not isinstance(_path, str) or not _path.strip() \
-                or not isinstance(_declared, str) or len(_declared.strip()) != 64:
-            v.append(("REV012-001", f"malformed artifact declaration {_prefix}_path/{_prefix}_sha256"))
-            continue
-        _fp = Path(_path)
-        if not _fp.is_absolute() and base_dir and not _fp.is_file():
-            _fp = Path(base_dir) / _path
-        if not _fp.is_file():
-            v.append(("REV012-001", f"declared artifact {_path!r} missing; never qualifies"))
-            continue
-        _data = _fp.read_bytes()
-        if not _data:
-            v.append(("REV012-001", f"declared artifact {_path!r} is empty"))
-        elif _hl.sha256(_data).hexdigest() != _declared.strip().lower():
-            v.append(("REV012-002", f"artifact identity mismatch for {_path!r}: declared {_prefix}_sha256 != actual file sha256 (swapped/corrupt)"))
-        elif _path.lower().endswith(".json"):
-            try:
-                json.loads(_data.decode("utf-8"))
-            except Exception as _e:
-                v.append(("REV012-001", f"declared artifact {_path!r} is not valid JSON: {_e}"))
-    _self = {k: v for k, v in _digests(m).items()
-             if k in ("artifact", "summary", "output", "result", "deliverable")}
-    if len(set(_self.values())) > 1:
-        v.append(("REV012-002", f"inconsistent self artifact identities {_self}"))
-    _out_digest = _digests({k: m.get(k) for k in m if k != "evidence"}).get("artifact")
+    def _is_sha(_val):
+        return isinstance(_val,str) and len(_val)==64 and all(c in "0123456789abcdefABCDEF" for c in _val)
+    _base_real=_os.path.realpath(base_dir) if base_dir else None
+    for _c in _walk(m):
+        if _c is None:
+            v.append(("IV-017","artifact declaration nesting too deep to audit")); continue
+        _paths,_digests=_container(_c)
+        for _pre,_path in _paths.items():
+            if _pre not in _digests:
+                v.append(("IV-017",f"declared {_pre}_path {_path!r} has no sibling sha256 digest"))
+                continue
+            _declared=_digests[_pre]
+            if not isinstance(_path,str) or not _path.strip() or not _is_sha(_declared):
+                v.append(("REV012-001",f"malformed artifact declaration {_pre}_path/{_pre}_sha256"))
+                continue
+            _fp=Path(_path)
+            if not _fp.is_absolute() and base_dir and not _fp.is_file():
+                _fp=Path(base_dir)/_path
+            if not _fp.is_file():
+                v.append(("REV012-001",f"declared artifact {_path!r} missing; never qualifies")); continue
+            _real=_os.path.realpath(_fp)
+            if _base_real and _os.path.commonpath([_real,_base_real])!=_base_real:
+                v.append(("IV-017",f"declared artifact {_path!r} resolves outside manifest base (traversal/symlink)")); continue
+            _data=Path(_real).read_bytes()
+            if not _data:
+                v.append(("REV012-001",f"declared artifact {_path!r} is empty"))
+            elif _hl.sha256(_data).hexdigest()!=_declared.lower():
+                v.append(("REV012-002",f"artifact identity mismatch for {_path!r}: declared {_pre}_sha256 != actual file sha256 (swapped/corrupt)"))
+            elif _real.lower().endswith(".json"):
+                try: json.loads(_data.decode("utf-8"))
+                except Exception as _e: v.append(("REV012-001",f"declared artifact {_path!r} is not valid JSON: {_e}"))
+    for _pre,_val in _occurrences(m):
+        if not _is_sha(_val):
+            v.append(("IV-017",f"{_pre} digest {_val!r} is not an exact sha256 digest"))
+    _self_vals={_val.lower() for _pre,_val in _occurrences({k:m.get(k) for k in m if k!="evidence"})
+                if _pre in ("artifact","summary","output","result","deliverable") and _is_sha(_val)}
+    if len(_self_vals)>1:
+        v.append(("REV012-002",f"inconsistent self artifact identities {sorted(_self_vals)}"))
+    _out_digest=next(iter(_self_vals)) if len(_self_vals)==1 else None
     for _e in evidence:
-        _ed = _digests(_e).get("artifact")
-        if _ed and _out_digest and _ed != _out_digest:
-            v.append(("REV012-002", f"evidence {_e.get('id')} artifact_sha256 != output artifact_sha256: inconsistent identities"))
-    _dep_digests = set()
+        _ev_self={_val.lower() for _pre,_val in _occurrences(_e)
+                  if _pre in ("artifact","summary","output","result","deliverable") and _is_sha(_val)}
+        if len(_ev_self)>1:
+            v.append(("REV012-002",f"evidence {_e.get('id')} inconsistent self artifact identities"))
+        elif _ev_self and _out_digest and _ev_self!={_out_digest}:
+            v.append(("REV012-002",f"evidence {_e.get('id')} artifact identity != output artifact identity"))
+    _dep_digests=set()
     for _t in (m.get("tasks") or []):
-        if isinstance(_t, dict):
-            _dep_digests |= set(_digests(_t.get("output")).values())
-    for _src in ("source", "analysis", "input", "dependency", "upstream"):
-        _sd = _digests(m).get(_src)
-        # only linkage-check when the manifest carries task outputs to
-        # link against; a bare source digest with tasks present must match
-        if _sd and (m.get("tasks") or []) and _sd not in _dep_digests \
-                and _sd != _out_digest:
-            v.append(("REV012-002", f"declared {_src}_sha256 does not match any dependency artifact digest"))
+        if isinstance(_t,dict):
+            _dep_digests|={_val.lower() for _pre,_val in _occurrences(_t.get("output")) if _is_sha(_val)}
+    for _pre,_val in _occurrences(m):
+        if _pre in ("source","analysis","input","dependency","upstream") and _is_sha(_val) \
+                and (m.get("tasks") or []) and _val.lower() not in _dep_digests and _val.lower()!=_out_digest:
+            v.append(("REV012-002",f"declared {_pre}_sha256 does not match any dependency artifact digest"))
 
     return v
 

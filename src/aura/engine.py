@@ -9,7 +9,7 @@ atomic acceptance operation (REV008).
 """
 import copy, fcntl, hashlib, json, math, os, pathlib, tempfile, time, uuid
 
-from .invariants import (InvariantError, InvariantMachine, accept_task,
+from .invariants import (InvariantError, InvariantMachine, accept_task, _identity_ok,
                          artifact_failure, check_state, ensure_admin,
                          identity_closure, register_principal,
                          revoke_principal, validate_task_artifacts,
@@ -215,11 +215,26 @@ class Engine:
     def _clear_journal(self):
         try: self._journal_path.unlink(missing_ok=True)
         except OSError: pass  # recovery recognises committed/backup pair
+        # IV-022: a committed/recovered transaction leaves no stale
+        # backup pair behind as a rollback/replay point (revoked
+        # principals / used decision_ids must not resurrect by
+        # copying .bak files back over the primary pair).
+        for bak in (self._state_backup,self._evidence_backup):
+            try: bak.unlink(missing_ok=True)
+            except OSError: pass
     def _recover_journal(self):
         if not self._journal_path.exists(): return
         try: journal=json.loads(self._journal_path.read_text())
         except (json.JSONDecodeError,UnicodeDecodeError,OSError) as e:
             raise EngineError(f"transaction journal unreadable, failing closed: {e}") from e
+        # IV-022: journal shape is strict; malformed journal fails
+        # closed as EngineError, never a crash or a blessed pair.
+        _hex=lambda x: x is None or (isinstance(x,str) and len(x)==64 and all(c in "0123456789abcdef" for c in x.lower()))
+        if not isinstance(journal,dict) \
+                or not isinstance(journal.get("backup_state_exists"),bool) \
+                or not isinstance(journal.get("backup_evidence_exists"),bool) \
+                or not all(_hex(journal.get(k)) for k in ("backup_state_sha256","backup_evidence_sha256","intended_state_sha256","intended_evidence_sha256")):
+            raise EngineError("transaction journal malformed, failing closed (IV-022)")
         state_bytes=self.state_path.read_bytes() if self.state_path.exists() else None
         ev_bytes=self.log.path.read_bytes() if self.log.path.exists() else None
         intended=(journal.get("intended_state_sha256"),journal.get("intended_evidence_sha256"))
@@ -279,13 +294,80 @@ class Engine:
             keep=raw.splitlines(keepends=True)[:anchor["count"]]
             with open(self.log.path,"wb") as f:
                 f.writelines(keep); f.flush(); os.fsync(f.fileno())
+    def _cross_check_chain_state(self):
+        """IV-021: state and anchored chain must agree. A principal,
+        decision/human record, or criteria version present in state
+        but absent from (or different in) the chain is forged state,
+        however internally consistent; likewise chain records deleted
+        from state are tamper. (Full forgery of BOTH state and chain
+        with recomputed hashes/anchor needs an external anchor and
+        remains out of scope -- see NOT TESTED.)"""
+        try: entries=self.log.entries()
+        except (json.JSONDecodeError,UnicodeDecodeError) as e:
+            raise EngineError(f"evidence chain unreadable: {e}") from e
+        if not entries:
+            agents=self.state.get("agents") or {}
+            if any(not (isinstance(v,dict) and v.get("role")=="admin") for v in agents.values()) \
+                    or self.state.get("decisions") or self.state.get("human_decisions"):
+                raise EngineError("state records without evidence chain: forged state (IV-021)")
+            return
+        registered={}; revoked=set(); chain_decisions={}; chain_human={}
+        criteria_events=[]
+        for e in entries:
+            detail=e.get("detail") or {}
+            if e.get("event")=="agent_registered":
+                registered[e.get("agent_id")]=detail
+            elif e.get("event")=="agent_revoked":
+                revoked.add(detail.get("revoked") or e.get("task_id"))
+            elif e.get("event") in ("verified","rejected"):
+                rec=detail.get("decision_record")
+                if isinstance(rec,dict) and rec.get("decision_id"):
+                    chain_decisions[rec["decision_id"]]=rec
+                hrec=detail.get("human_decision_record")
+                if isinstance(hrec,dict) and hrec.get("decision_id"):
+                    chain_human[hrec["decision_id"]]=hrec
+            elif e.get("event")=="criteria_changed":
+                criteria_events.append(detail)
+        for canon,info in (self.state.get("agents") or {}).items():
+            if isinstance(info,dict) and info.get("role")=="admin":
+                if info.get("aliases"):
+                    raise EngineError("admin principal carries aliases: forged state (IV-019/021)")
+                continue
+            detail=registered.get(canon)
+            if detail is None:
+                raise EngineError(f"principal {canon!r} in state without chain registration: forged state (IV-021)")
+            if detail.get("role")!= (info.get("role") if isinstance(info,dict) else None) \
+                    or list(detail.get("aliases") or [])!=list(info.get("aliases") or []):
+                raise EngineError(f"principal {canon!r} state/chain registration mismatch (IV-021)")
+            if bool(info.get("revoked")) != (canon in revoked):
+                raise EngineError(f"principal {canon!r} revocation state/chain mismatch (IV-021)")
+            if isinstance(info,dict) and info.get("role") in ("verifier","reviewer","approver","human") \
+                    and detail.get("authority")!=self.state.get("admin_id"):
+                raise EngineError(f"privileged principal {canon!r} registered without admin authority in chain (IV-021)")
+        if (self.state.get("decisions") or {})!=chain_decisions:
+            raise EngineError("decision records state/chain mismatch: forged or deleted decision record (IV-021)")
+        if (self.state.get("human_decisions") or {})!=chain_human:
+            raise EngineError("human-decision records state/chain mismatch: forged or deleted record (IV-021)")
+        version=self.state.get("criteria_version",1)
+        if isinstance(version,int) and version>1:
+            if not criteria_events or criteria_events[-1].get("criteria_version")!=version \
+                    or criteria_events[-1].get("criteria_hash")!=self.state.get("criteria_hash") \
+                    or criteria_events[-1].get("criteria")!=self.state.get("criteria"):
+                raise EngineError("criteria state/chain mismatch: unrecorded criteria change (IV-021)")
     def _locked(self,fn):
         with open(self._lock_path,"w") as lf:
             fcntl.flock(lf,fcntl.LOCK_EX)
             self._recover_journal()
+            # IV-022: a deleted state file is never silently
+            # resurrected from memory once anything was persisted.
+            if not self.state_path.exists() and (
+                    self.state.get("evidence_anchor") is not None
+                    or self.state.get("tasks") or self.state.get("workflows")
+                    or (self.log.path.exists() and self.log.path.read_text().strip())):
+                raise EngineError("state file deleted after persistence: refusing to resurrect from memory (IV-022)")
             # reload under lock so concurrent engines see each other's writes
             self.state=self._load() if self.state_path.exists() else self.state
-            self._reconcile_chain()
+            self._reconcile_chain(); self._cross_check_chain_state()
             snapshot=copy.deepcopy(self.state)
             ev_snapshot=self.log.path.read_bytes() if self.log.path.exists() else None
             state_snapshot=self.state_path.read_bytes() \
@@ -362,7 +444,7 @@ class Engine:
             fcntl.flock(lf,fcntl.LOCK_EX)
             self._recover_journal()
             if self.state_path.exists(): self.state=self._load()
-            self._reconcile_chain()
+            self._reconcile_chain(); self._cross_check_chain_state()
             changed=False
             for t in self.state["tasks"].values():
                 if t["status"]=="running" and t.get("lease_expires") is not None \
@@ -390,7 +472,7 @@ class Engine:
         itself is bootstrapped only at Engine init."""
         def fn():
             canon=register_principal(self.state,agent_id,aliases,role,authority=authority)
-            self._append("agent_registered",canon,canon,{"aliases":list(self.state["agents"][canon]["aliases"]),"role":self.state["agents"][canon].get("role"),"authority":authority})
+            self._append("agent_registered",canon,canon,{"aliases":list(self.state["agents"][canon]["aliases"]),"role":self.state["agents"][canon].get("role"),"authority":_norm(authority) if authority else None})
             return canon
         return self._locked(fn)
     def revoke_agent(self,agent_id,authority=None):
@@ -399,7 +481,7 @@ class Engine:
         by re-registration."""
         def fn():
             canon=revoke_principal(self.state,agent_id,authority=authority)
-            self._append("agent_revoked",authority,canon,{"revoked":canon})
+            self._append("agent_revoked",_norm(authority) if authority else authority,canon,{"revoked":canon})
             return canon
         return self._locked(fn)
     @staticmethod
@@ -434,11 +516,14 @@ class Engine:
     def submit_workflow(self,workflow_key,specs,agent_id="orchestrator"):
         """Idempotent: same key+same requirements returns existing;
         same key+different requirements is an error (REV009-008)."""
-        if not isinstance(workflow_key,str) or not workflow_key.strip() or ":" in workflow_key:
-            raise EngineError("workflow_key must be a non-empty string without ':' (IV-003)")
+        if not _identity_ok(workflow_key) or ":" in workflow_key:
+            raise EngineError("workflow_key must be a non-empty string without ':' (IV-003/IV-018)")
+        if isinstance(specs,str) or not isinstance(specs,(list,tuple)) or any(not isinstance(sp,dict) for sp in specs):
+            raise EngineError("specs must be a list of objects (IV-023)")
         for sp in specs:
-            if not isinstance(sp.get("id"),str) or not sp["id"].strip() or ":" in sp["id"]:
-                raise EngineError("task id must be a non-empty string without ':' (IV-003)")
+            if not _identity_ok(sp.get("id")) or ":" in sp["id"] \
+                    or not _identity_ok(sp.get("title")) or not _identity_ok(sp.get("role")):
+                raise EngineError("task id/title/role must be non-empty identities without ':' in id (IV-003/IV-018)")
         self._validate_specs(specs)
         payload_hash=_hash(self._spec_payload(workflow_key,specs))
         def fn():
