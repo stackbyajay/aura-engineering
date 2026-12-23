@@ -8,7 +8,7 @@ SPECS=[{"id":"a","title":"A","role":"engineering"}]
 class HardeningTests(unittest.TestCase):
  def setUp(self):
   self.d=tempfile.TemporaryDirectory(); p=pathlib.Path(self.d.name)
-  self.e=Engine(p/"s.json",p/"ev.jsonl"); self.e.submit_workflow("w",SPECS)
+  self.e=Engine(p/"s.json",p/"ev.jsonl"); self.e.register_agent("verifier",role="verifier"); self.e.submit_workflow("w",SPECS)
  def tearDown(self): self.d.cleanup()
  def test_cycle_rejected(self):
   with self.assertRaises(EngineError):
@@ -33,7 +33,7 @@ class HardeningTests(unittest.TestCase):
 class LLMTests(unittest.TestCase):
  def test_mock_worker_and_independent_verify(self):
   with tempfile.TemporaryDirectory() as d:
-   p=pathlib.Path(d); e=Engine(p/"s.json",p/"ev.jsonl"); e.submit_workflow("w",SPECS)
+   p=pathlib.Path(d); e=Engine(p/"s.json",p/"ev.jsonl"); e.register_agent("verifier",role="verifier"); e.submit_workflow("w",SPECS)
    w=LLMWorker(e,"llm-eng","engineering",llm=MockLLM())
    out=w.run_task("w:a","Do task A")
    assert out["output"]["provider"]=="mock"

@@ -164,12 +164,19 @@ class Engine:
             self.log.append("completed",agent_id,task_id,{"output_hash":t["output_hash"]})
             return dict(t)
         return self._locked(fn)
-    def verify(self,task_id,verifier_id,approve,reason=""):
+    def verify(self,task_id,verifier_id,approve,reason="",expected_output_hash=None,expected_attempt=None):
+        if not isinstance(approve,bool): raise EngineError('approve must be boolean, not '+repr(approve))
         def fn():
             nonlocal verifier_id
             t=self.state["tasks"].get(task_id)
             if not t or t["status"]!="done": raise EngineError("task not awaiting verification")
+            if not isinstance(verifier_id,str) or not verifier_id.strip(): raise EngineError("verifier identity required")
             verifier_id=self._canonical(verifier_id)
+            _info=self.state.get("agents",{}).get(verifier_id)
+            if _info is None: raise EngineError(f"unregistered reviewer: {verifier_id}")
+            if _info.get("role") not in ("verifier","reviewer","approver","human"): raise EngineError("reviewer role not authorised")
+            if expected_output_hash is not None and expected_output_hash!=t.get("output_hash"): raise EngineError("obsolete review: output changed")
+            if expected_attempt is not None and expected_attempt!=t.get("attempts"): raise EngineError("obsolete review: attempt changed")
             if verifier_id==t["assignee"]: raise EngineError("self-approval forbidden: maker != verifier (alias-resolved)")
             if _hash(t["output"])!=t["output_hash"]: raise EngineError("output hash tampered")
             t["status"]="verified" if approve else "rejected"; t["verdict"]={"by":verifier_id,"approve":approve,"reason":reason}

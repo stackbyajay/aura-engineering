@@ -5,7 +5,7 @@ from quality_gate import validate
 
 def base():
     return {"project":"KRI" if False else "PROJ","task_id":"T1","commit":"abc123","verdict":"GO","implementer":"muse","review_required":True,
-      "review":{"status":"COMPLETED","reviewer":"chatgpt","commit":"abc123","project":"PROJ","task_id":"T1","criteria_hash":"crit1"},
+      "review":{"status":"COMPLETED","decision":"GO","reviewer":"chatgpt","commit":"abc123","project":"PROJ","task_id":"T1","criteria_hash":"crit1"},
       "approvals":{"verifier":"ci","approver":"ajay"},
       "claims":[{"id":"C1","status":"PASS","evidence_ids":["E1"],"required_levels":["L2","L4"]}],
       "evidence":[{"id":"E1","project":"PROJ","task_id":"T1","command":"make test","commit":"abc123","criteria_hash":"crit1","result":"PASS","exit_code":0,"level":"L2","dependency_mode":"real"},

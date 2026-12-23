@@ -17,6 +17,7 @@ def machine(budget=100, criteria=("tests pass",)):
     now = [1000.0]
     m = InvariantMachine(new_state(budget_limit=budget, criteria=list(criteria)),
                          clock=lambda: now[0])
+    for _r in ('ver1','checker','chatgpt'): m.register_agent(_r,role='verifier')
     return m, now
 
 
@@ -224,7 +225,7 @@ if __name__ == "__main__":
 class TestDEF005I09(unittest.TestCase):
     def test_criteria_change_invalidates_verified_and_rejects_maker(self):
         m=InvariantMachine(new_state(budget_limit=10,criteria=["a"]))
-        m.register_agent("maker"); m.register_agent("checker")
+        m.register_agent("maker"); m.register_agent("checker",role="verifier")
         m.submit("t1","dev"); m.claim("t1","maker","dev")
         m.complete("t1","maker",{"x":1},evidence=[{"result":"PASS","dependency_mode":"real"}])
         m.verify("t1","checker",True)
@@ -241,7 +242,7 @@ class TestI09StaleEvidenceLifecycle(unittest.TestCase):
     def _verified(self):
         m,_=machine()
         m.register_agent("maker",aliases=["maker-alias"])
-        m.register_agent("checker")
+        m.register_agent("checker",role="verifier")
         m.submit("t1","dev"); m.claim("t1","maker","dev")
         m.complete("t1","maker",{"x":1},evidence=[{"result":"PASS","dependency_mode":"real","id":"ev-old"}])
         m.verify("t1","checker",False,"bad output")
@@ -288,7 +289,7 @@ class TestI09StaleEvidenceLifecycle(unittest.TestCase):
         with self.assertRaises(InvariantError):
             m.verify("t1","checker",True)
     def test_done_task_evidence_stale_after_change(self):
-        m,_=machine(); m.register_agent("maker"); m.register_agent("checker")
+        m,_=machine(); m.register_agent("maker"); m.register_agent("checker",role="verifier")
         m.submit("t1","dev"); m.claim("t1","maker","dev")
         m.complete("t1","maker",{"x":1},evidence=[{"result":"PASS","dependency_mode":"real"}])
         m.change_criteria(["other"],reviewed_by="checker")

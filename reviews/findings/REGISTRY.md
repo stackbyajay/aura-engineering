@@ -22,3 +22,8 @@ Source: GOV-REV-003/004. Status FIXED_PENDING_VERIFICATION until independent re-
 | NEW009 | stripped contract/criteria binding on evidence/review; blank/non-string project/task/commit/criteria/contract identity | P0 | FIXED_PENDING_VERIFICATION | test_new009_contract_criteria_binding |
 | NEW010 | malformed typed fields crash validator or bypass (severity/kind/level list, string numerics/timestamps/artifact) | P1 | FIXED_PENDING_VERIFICATION | test_new010_malformed_types_no_crash |
 | NEW011 | GO with all mandatory N/A (justified) + only optional PASS; no mandatory PASS | P1 | FIXED_PENDING_VERIFICATION | test_new011_no_mandatory_pass |
+| REV007-001 | unregistered AURA reviewer approves work | P0 | FIXED_PENDING_VERIFICATION | test_rev007 test_001 |
+| REV007-002 | approve="false" string approves via truthiness | P0 | FIXED_PENDING_VERIFICATION | test_002 |
+| REV007-003 | obsolete review of output V1 approves V2 | P0 | FIXED_PENDING_VERIFICATION | test_003 expected_output_hash/attempt |
+| REV007-004 | workflow runner RESULT PASS despite failed evidence chain | P0 | FIXED_PENDING_VERIFICATION | scripts/workflow_runner.py --tamper exit1 |
+| REV007-005 | provider reporting misidentifies mock as Ollama | P1 | FIXED_PENDING_VERIFICATION | test_005 provider forced |

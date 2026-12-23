@@ -91,10 +91,17 @@ class InvariantMachine:
             raise InvariantError("I05", f"task {t['id']} is cancelled (terminal)")
 
     # -- transitions ----------------------------------------------------------
-    def register_agent(self, agent_id, aliases=()):
-        canon = str(agent_id).strip().lower()
-        self.state["agents"][canon] = {
-            "aliases": [str(a).strip().lower() for a in aliases]}
+    def register_agent(self, agent_id, aliases=(), role=None):
+        if not isinstance(agent_id,str) or not agent_id.strip(): raise InvariantError('I01','agent id must be non-empty string')
+        canon = agent_id.strip().lower()
+        self.state["agents"][canon] = {"aliases":[str(a).strip().lower() for a in aliases],"role":role}
+        return canon
+    def _require_registered(self, agent_id, roles=None):
+        if not isinstance(agent_id,str) or not agent_id.strip(): raise InvariantError('I01','identity must be non-empty string')
+        canon=_canon(self.state,agent_id)
+        info=self.state.get('agents',{}).get(canon)
+        if info is None: raise InvariantError('I01',f'unregistered reviewer: {agent_id}')
+        if roles and info.get('role') not in roles: raise InvariantError('I01',f'reviewer role {info.get("role")!r} not authorised {sorted(roles)}')
         return canon
 
     def submit(self, task_id, role, deps=(), idempotency_key=None,
@@ -178,12 +185,15 @@ class InvariantMachine:
         t["lease_expires"] = None
         return copy.deepcopy(t)
 
-    def verify(self, task_id, verifier_id, approve, reason=""):
+    def verify(self, task_id, verifier_id, approve, reason="", expected_output_hash=None, expected_attempt=None):
+        if not isinstance(approve,bool): raise InvariantError('I01','approve must be boolean, not '+repr(approve))
         t = self._task(task_id)
+        if expected_output_hash is not None and expected_output_hash != t.get('output_hash'): raise InvariantError('I02','obsolete review: output changed since review')
+        if expected_attempt is not None and expected_attempt != t.get('attempts'): raise InvariantError('I02','obsolete review: attempt changed')
         self._check_not_cancelled(t)
         if t["status"] != "done":
             raise InvariantError("I02", f"task not awaiting verification: {t['status']}")
-        verifier = _canon(self.state, verifier_id)
+        verifier = self._require_registered(verifier_id, roles={'verifier','reviewer','approver','human'})
         if verifier == t["assignee"]:
             raise InvariantError("I01", "self-approval forbidden (alias-resolved)")
         self._check_deps(t)
@@ -266,7 +276,7 @@ class InvariantMachine:
                                          "criteria-invalidated done task")
         if not isinstance(reviewer_id, str) or not reviewer_id.strip():
             raise InvariantError("I09", "compatibility reviewer must be named")
-        reviewer = _canon(self.state, reviewer_id)
+        reviewer = self._require_registered(reviewer_id, roles={'verifier','reviewer','approver','human'})
         if reviewer == t["assignee"]:
             raise InvariantError("I09", "compatibility reviewer is the maker")
         if not isinstance(reason, str) or not reason.strip():
@@ -305,7 +315,7 @@ class InvariantMachine:
         if implementer is not None and (not isinstance(implementer, str)
                                         or not implementer.strip()):
             raise InvariantError("I09", "implementer must be a named identity")
-        reviewer = _canon(self.state, reviewed_by) if reviewed_by else None
+        reviewer = self._require_registered(reviewed_by, roles={'verifier','reviewer','approver','human'}) if reviewed_by else None
         if not reviewer:
             raise InvariantError(
                 "I09", "criteria change requires independent review")

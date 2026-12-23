@@ -5,7 +5,7 @@ sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/"src"))
 from aura.engine import Engine
 def main(n=50):
     with tempfile.TemporaryDirectory() as d:
-        e=Engine(f"{d}/s.json",f"{d}/ev.jsonl"); t0=time.time(); rejected=0
+        e=Engine(f"{d}/s.json",f"{d}/ev.jsonl"); e.register_agent("verifier1",role="verifier"); t0=time.time(); rejected=0
         for i in range(n):
             ids=e.submit_workflow(f"soak{i}",[{"id":"a","title":"make","role":"eng"},{"id":"b","title":"ship","role":"rel","deps":["a"]}])
             e.claim(ids[0],"maker1","eng"); e.complete(ids[0],"maker1",{"i":i,"v":1})

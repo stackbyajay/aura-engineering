@@ -67,7 +67,7 @@ class LLMWorker:
                 {"error":"llm_unavailable","provider":getattr(self.llm,"provider","unknown")})
         try: output=json.loads(text)
         except json.JSONDecodeError: output={"result":text}
-        if isinstance(output,dict): output.setdefault("provider",getattr(self.llm,"provider","unknown"))
+        if isinstance(output,dict): output["provider"]=getattr(self.llm,"provider","unknown")  # REV007-005 force, never trust model-claimed provider
         return self.engine.complete(task_id,self.agent_id,output)
 
 # --- v0.5 explicit execution modes: never silent downgrade ---

@@ -22,7 +22,7 @@ MUTATIONS = [
      "old": 'if verifier == t["assignee"]:',
      "new": 'if verifier != t["assignee"] and False:',
      "probe": INV_PROBE_HEAD + """
-m = InvariantMachine(new_state(budget_limit=10))
+m = InvariantMachine(new_state(budget_limit=10)); m.register_agent("eng1",role="verifier")
 m.submit("a", "eng"); m.claim("a", "eng1", "eng")
 m.complete("a", "eng1", {"x": 1}, evidence=[{"result": "PASS"}])
 try:
@@ -34,7 +34,7 @@ except InvariantError:
      "old": 'e.get("dependency_mode") == "real" for e in t["evidence"]',
      "new": 'e.get("dependency_mode") != "real" for e in t["evidence"]',
      "probe": INV_PROBE_HEAD + """
-m = InvariantMachine(new_state(budget_limit=10))
+m = InvariantMachine(new_state(budget_limit=10)); m.register_agent("ver1",role="verifier")
 m.submit("a", "eng", requires_real=True); m.claim("a", "eng1", "eng")
 m.complete("a", "eng1", {"x": 1},
            evidence=[{"result": "PASS", "dependency_mode": "mock"}])

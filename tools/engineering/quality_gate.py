@@ -501,6 +501,30 @@ def validate(m):
                 v.append(("F30", f"mandatory claim {c.get('id')} "
                                  f"{c.get('status')} overridden by "
                                  f"verdict/score"))
+
+    # REV007 remaining: criteria_version binding, human approval, malformed ids, missing decision
+    _cv = ac0.get("criteria_version") or ac0.get("version")
+    for e in evidence:
+        if "criteria_version" in e and _cv is not None and str(e.get("criteria_version")) != str(_cv):
+            v.append(("DEF003", f"evidence {e.get('id')} criteria_version {e.get('criteria_version')!r} != {_cv!r}"))
+    if "criteria_version" in review and _cv is not None and str(review.get("criteria_version")) != str(_cv):
+        v.append(("DEF003","review criteria_version mismatch"))
+    for label,items in (("claim",claims),("evidence",evidence),("finding",findings)):
+        for it in items:
+            if not isinstance(it.get("id"),str) or not it["id"].strip():
+                v.append(("NEW002", f"{label} id missing/malformed"))
+    if review and ("id" in review) and (not isinstance(review.get("id"),str) or not review["id"].strip()):
+        v.append(("NEW002","review id malformed"))
+    if GO:
+        if review.get("status")=="COMPLETED" and "decision" not in review and "verdict" not in review:
+            v.append(("NEW004","completed review without approving decision cannot support GO"))
+        _human_req = m.get("human_approval_required") is True or review.get("human_approval_required") is True
+        if _human_req:
+            _ha = approvals.get("human") or approvals.get("approver") or review.get("human_approver")
+            if not (isinstance(_ha,str) and _ha.strip()):
+                v.append(("NEW004","required human approval missing"))
+            if approvals.get("human_approved") is not True and review.get("human_approved") is not True:
+                v.append(("NEW004","human_approved must be boolean true"))
     return v
 
 def main(argv=None):
