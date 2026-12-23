@@ -2234,6 +2234,20 @@
     }
    ],
    "source": "GOV-REV-033 parent label (exact definition pending, not supplied in brief); REV033 label only (pending intake)"
+  },
+  {
+   "id": "REV034-001",
+   "definition": "missing patch id + missing patch_id None==None gives PASS; reject missing/null/ambiguous/duplicate (exact GOV-REV-034 definition supplied by parent; durable intake receipt pending) - in KRI Sashiko adapter: a patches[] entry with no id matched a reviews[] entry with no patch_id (None == None) and a clean review rendered PASS for an unidentified patch (false PASS); failing-before reproduced at KRI workbench 719f3df: patches[0] id deleted + reviews[0] patch_id deleted gave PASS, both null gave PASS, normalize_findings single-part missing message_id gave ([], 0); fixed GOV-EVIDENCE-033 KRI workbench faa9eb0 on 719f3df (branch fix/gemini-quota-isolation): src/sashiko_adapter.py _validate_patchset_identity + _select_review hardening rejects missing/null/invalid/duplicate patch id, review patch_id and review id, duplicate Message-ID/part_index, orphan reviews and ambiguous duplicate reviews, failing-before cases now ERROR; tests tests/test_sashiko_adapter.py PatchIdentityTest (KRI, 14 tests; parent-reported workbench full suite 557 OK, adapter+prereq 56 OK); closure NOT claimed pending independent re-score; live Sashiko qualification NOT TESTED, not merged/deployed",
+   "severity": "P1",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_sashiko_adapter.py (KRI), REV034-001",
+   "fixture_refs": [
+    {
+     "repo": "KRI",
+     "path": "tests/test_sashiko_adapter.py"
+    }
+   ],
+   "source": "GOV-REV-034 exact definition supplied by parent (durable intake receipt pending)"
   }
  ],
  "superseded_history": [
@@ -2458,6 +2472,7 @@
   "GOV-EVIDENCE-029 coordinator registry sync: REV029-001 exact GOV-REV-029 confirmation-rejection finding (P1) and REV030-001 label-only dependency detection registered individually FIXED_PENDING_VERIFICATION (REV029 durable intake receipt pending, simulated approver only, human authentication NOT established; REV030 exact definition unavailable, not invented, closure NOT claimed), canonical registry 136 findings byte-identical KRI/AURA, pins updated deliberately in both checkers; REVIEW PENDING, practical NOT QUALIFIED, not merged/deployed",
   "GOV-EVIDENCE-030 coordinator registry sync: REV030-001 exact GOV-REV-030 prerequisite-prose definition replaces packet029 label-only mis-scope and REV031-001 label-only contract freeze registered individually FIXED_PENDING_VERIFICATION (REV030 durable intake receipt pending; REV031 exact definition unavailable, not invented, closure NOT claimed), canonical registry 137 findings byte-identical KRI/AURA, pins updated deliberately in both checkers; REVIEW PENDING, practical NOT QUALIFIED, not merged/deployed",
   "GOV-EVIDENCE-031 coordinator registry sync: REV031-001 exact GOV-REV-031 external-contract-continuity definition replaces packet030 label-only contract freeze and REV030-001 adjacent-prose residuals recorded, canonical registry 137 findings byte-identical KRI/AURA, pins updated deliberately in both checkers (durable intake pending, simulated approver only, human authentication NOT established, closure not claimed); REVIEW PENDING, practical NOT QUALIFIED, not merged/deployed",
-  "GOV-EVIDENCE-032 coordinator registry sync: REV033-001 label-only approval binding registered individually FIXED_PENDING_VERIFICATION (exact GOV-REV-033 definition NOT supplied in brief, not invented, closure NOT claimed) and REV030-001 structured-dependency/Sashiko integration recorded (KRI workbench 719f3df), canonical registry 138 findings byte-identical KRI/AURA, pins updated deliberately in both checkers (simulated approver only, human authentication NOT established); REVIEW PENDING, practical NOT QUALIFIED, not merged/deployed"
+  "GOV-EVIDENCE-032 coordinator registry sync: REV033-001 label-only approval binding registered individually FIXED_PENDING_VERIFICATION (exact GOV-REV-033 definition NOT supplied in brief, not invented, closure NOT claimed) and REV030-001 structured-dependency/Sashiko integration recorded (KRI workbench 719f3df), canonical registry 138 findings byte-identical KRI/AURA, pins updated deliberately in both checkers (simulated approver only, human authentication NOT established); REVIEW PENDING, practical NOT QUALIFIED, not merged/deployed",
+  "GOV-EVIDENCE-033 coordinator registry sync: REV034-001 exact GOV-REV-034 Sashiko patch-identity definition registered individually FIXED_PENDING_VERIFICATION (missing patch id + missing patch_id None==None gave PASS; reject missing/null/ambiguous/duplicate; fix KRI workbench faa9eb0 on 719f3df, durable intake receipt pending, closure NOT claimed), canonical registry 139 findings byte-identical KRI/AURA, pins updated deliberately in both checkers; REVIEW PENDING, practical NOT QUALIFIED, not merged/deployed"
  ]
 }

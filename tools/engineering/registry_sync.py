@@ -75,7 +75,10 @@ CANONICAL_MD_SOURCE_LINE = (
     'label-only REV033-001 approval binding and REV030-001 '
     'structured-dependency/Sashiko integration (138 findings, '
     'byte-identical KRI/AURA, REV033 exact definition pending, '
-    'closure not claimed). '
+    'closure not claimed) + GOV-EVIDENCE-033 exact REV034-001 '
+    'Sashiko patch-identity missing/null/ambiguous/duplicate '
+    'rejection (139 findings, byte-identical KRI/AURA, durable '
+    'intake pending, closure not claimed). '
     'Status FIXED_PENDING_VERIFICATION until independent re-score; '
     'OPEN = fix not yet present/verified or definition pending.')
 CANONICAL_MD_SUPERSEDED_HEADING = (
