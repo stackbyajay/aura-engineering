@@ -1,0 +1,13 @@
+submitted [
+  "practical021:clarify",
+  "practical021:confirm",
+  "practical021:implement"
+]
+clarify verified
+GATE PASS: early implement claim rejected: dependency not verified: practical021:confirm
+status {
+  "practical021:clarify": "verified",
+  "practical021:confirm": "pending",
+  "practical021:implement": "pending"
+}
+chain_valid True

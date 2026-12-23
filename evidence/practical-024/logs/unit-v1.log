@@ -1,0 +1,15 @@
+$ ./logs/test_v1
+exit_code=0
+--- stdout ---
+PASS init rejects non-power-of-two
+PASS init ok
+PASS pop empty fails
+PASS push 1..4 ok
+PASS available==capacity
+PASS push when full FAILS (v1)
+PASS dropped stays 0 (v1)
+PASS oldest preserved FIFO
+PASS wraparound push/pop
+PASS empty after drain
+v1 tests: 10/10 PASS
+--- stderr ---

@@ -1,0 +1,391 @@
+{
+  "admin_id": "admin",
+  "agents": {
+    "admin": {
+      "aliases": [],
+      "role": "admin"
+    },
+    "agent-engineer": {
+      "aliases": [],
+      "role": "engineering"
+    },
+    "agent-product": {
+      "aliases": [],
+      "role": "product"
+    },
+    "agent-verifier": {
+      "aliases": [],
+      "role": "verifier"
+    }
+  },
+  "criteria": [],
+  "criteria_binding": "e4f253870b45c1a5810254da5e2d02a480a2e526d5884c8a3c1909886cfc1f40",
+  "criteria_hash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+  "criteria_version": 1,
+  "decisions": {
+    "0c559ecb05f44add87fa532fc3a93337": {
+      "approve": true,
+      "attempt": 1,
+      "contract_id": "practical021",
+      "criteria_hash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "criteria_version": 1,
+      "decision_id": "0c559ecb05f44add87fa532fc3a93337",
+      "evidence_generation": 1,
+      "human_approval_required": false,
+      "human_approved": null,
+      "human_approver": null,
+      "invalidation_generation": 0,
+      "lease_generation": 1,
+      "output_hash": "61d8c347da2086ce318dd0241626b43a70c5e587b5b77dc92f1408b78a186e9f",
+      "task_id": "practical021:clarify",
+      "verifier": "agent-verifier"
+    },
+    "d8ab756a14c6478c93af744b1ea4a8db": {
+      "approve": true,
+      "attempt": 1,
+      "contract_id": "practical021",
+      "criteria_hash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "criteria_version": 1,
+      "decision_id": "d8ab756a14c6478c93af744b1ea4a8db",
+      "evidence_generation": 1,
+      "human_approval_required": false,
+      "human_approved": null,
+      "human_approver": null,
+      "invalidation_generation": 0,
+      "lease_generation": 1,
+      "output_hash": "42c372f826b546f7aea2469e20adc79b940385ef959c51e567d12d09d1f4ea21",
+      "task_id": "practical021:confirm",
+      "verifier": "agent-verifier"
+    },
+    "fc81146055ae48b79a571e2be595a484": {
+      "approve": true,
+      "attempt": 2,
+      "contract_id": "practical021",
+      "criteria_hash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "criteria_version": 1,
+      "decision_id": "fc81146055ae48b79a571e2be595a484",
+      "evidence_generation": 1,
+      "human_approval_required": false,
+      "human_approved": null,
+      "human_approver": null,
+      "invalidation_generation": 0,
+      "lease_generation": 3,
+      "output_hash": "9347a66b66bd8b6c6307da1bef9fcb4f5db12556209c07d891331ca83c8ee347",
+      "task_id": "practical021:implement",
+      "verifier": "agent-verifier"
+    }
+  },
+  "evidence_anchor": {
+    "count": 15,
+    "head_hash": "19cf686042f3495f51ff8d66fd18c7840cd36ee4c39eb51efc3ab45845a7bffc"
+  },
+  "human_decisions": {},
+  "invalidation_events": [],
+  "tasks": {
+    "practical021:clarify": {
+      "acceptance_criteria": [
+        "clarification questions recorded",
+        "goal restated with acceptance criteria"
+      ],
+      "assignee": "agent-product",
+      "attempts": 1,
+      "chain_evidence": true,
+      "compatibility_review": null,
+      "completed_lease_generation": 1,
+      "contract_id": "practical021",
+      "criteria_hash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "criteria_version": 1,
+      "deps": [],
+      "evidence": [],
+      "evidence_generation": 1,
+      "human_approval_required": false,
+      "id": "practical021:clarify",
+      "invalidated_reason": null,
+      "invalidated_source_snapshot": null,
+      "invalidation_generation": 0,
+      "lease_expires": null,
+      "lease_generation": 1,
+      "maker_identities": [
+        "agent-product"
+      ],
+      "measurement": null,
+      "output": {
+        "answers_origin": "SIMULATED approver, not Ajay",
+        "clarification_digest": "c2dd45a366997f040318eaca89ff6921707c1f85b905d5e06c5f906acb611641",
+        "questions": [
+          "SPSC or MPMC?",
+          "sample format/channels?",
+          "capacity usable in full?",
+          "overflow policy?",
+          "allocation/locking constraints?",
+          "language/target/latency evidence?"
+        ],
+        "request": "Make a low-latency audio ring buffer.",
+        "restated_goal": "SPSC int16 ring, power-of-two capacity, fail-on-full, FIFO wraparound, C11, gcc tested"
+      },
+      "output_hash": "61d8c347da2086ce318dd0241626b43a70c5e587b5b77dc92f1408b78a186e9f",
+      "reassessment": null,
+      "rejected_output_hash": null,
+      "required_outputs": null,
+      "requires_real": false,
+      "role": "product",
+      "source_snapshot": [],
+      "stale_artifact": false,
+      "stale_criteria": false,
+      "stale_evidence_hashes": [],
+      "status": "verified",
+      "task_contract": {
+        "acceptance_criteria": [
+          "clarification questions recorded",
+          "goal restated with acceptance criteria"
+        ],
+        "deps": [],
+        "human_approval_required": false,
+        "measurement": null,
+        "required_outputs": null,
+        "requires_real": false,
+        "task_type": "analysis",
+        "version": 1
+      },
+      "task_contract_hash": "92fd6d313b8e6237083b84aca07cb56413371dd736a4ec2bba636097c3910173",
+      "task_type": "analysis",
+      "title": "Clarify ambiguous audio ring buffer request",
+      "verdict": {
+        "approve": true,
+        "attempt": 1,
+        "by": "agent-verifier",
+        "contract_id": "practical021",
+        "criteria_hash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "criteria_version": 1,
+        "decision_id": "0c559ecb05f44add87fa532fc3a93337",
+        "evidence_generation": 1,
+        "human_approved": null,
+        "human_approver": null,
+        "invalidation_generation": 0,
+        "lease_generation": 1,
+        "output_hash": "61d8c347da2086ce318dd0241626b43a70c5e587b5b77dc92f1408b78a186e9f",
+        "reason": "questions, simulated answers and restated goal recorded",
+        "task_id": "practical021:clarify"
+      }
+    },
+    "practical021:confirm": {
+      "acceptance_criteria": [
+        "explicit confirmation recorded before implement"
+      ],
+      "assignee": "agent-product",
+      "attempts": 1,
+      "chain_evidence": true,
+      "compatibility_review": null,
+      "completed_lease_generation": 1,
+      "contract_id": "practical021",
+      "criteria_hash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "criteria_version": 1,
+      "deps": [
+        "practical021:clarify"
+      ],
+      "evidence": [],
+      "evidence_generation": 1,
+      "human_approval_required": false,
+      "id": "practical021:confirm",
+      "invalidated_reason": null,
+      "invalidated_source_snapshot": null,
+      "invalidation_generation": 0,
+      "lease_expires": null,
+      "lease_generation": 1,
+      "maker_identities": [
+        "agent-product"
+      ],
+      "measurement": null,
+      "output": {
+        "confirmation": "CONFIRMED restated goal in 01-clarification.md (SIMULATED approver for practical qualification; not Ajay)",
+        "confirmation_origin": "SIMULATED approver file, not Ajay"
+      },
+      "output_hash": "42c372f826b546f7aea2469e20adc79b940385ef959c51e567d12d09d1f4ea21",
+      "reassessment": null,
+      "rejected_output_hash": null,
+      "required_outputs": null,
+      "requires_real": false,
+      "role": "product",
+      "source_snapshot": [],
+      "stale_artifact": false,
+      "stale_criteria": false,
+      "stale_evidence_hashes": [],
+      "status": "verified",
+      "task_contract": {
+        "acceptance_criteria": [
+          "explicit confirmation recorded before implement"
+        ],
+        "deps": [
+          "clarify"
+        ],
+        "human_approval_required": false,
+        "measurement": null,
+        "required_outputs": null,
+        "requires_real": false,
+        "task_type": "review",
+        "version": 1
+      },
+      "task_contract_hash": "689c74c51a276c9565fee88f9928f6a1cf5ca52c2c3df3c02b647fd87447489c",
+      "task_type": "review",
+      "title": "Confirm restated goal before implementation",
+      "verdict": {
+        "approve": true,
+        "attempt": 1,
+        "by": "agent-verifier",
+        "contract_id": "practical021",
+        "criteria_hash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "criteria_version": 1,
+        "decision_id": "d8ab756a14c6478c93af744b1ea4a8db",
+        "evidence_generation": 1,
+        "human_approved": null,
+        "human_approver": null,
+        "invalidation_generation": 0,
+        "lease_generation": 1,
+        "output_hash": "42c372f826b546f7aea2469e20adc79b940385ef959c51e567d12d09d1f4ea21",
+        "reason": "confirmation present before implement claim",
+        "task_id": "practical021:confirm"
+      }
+    },
+    "practical021:implement": {
+      "acceptance_criteria": [
+        "gcc -Wall -Wextra -Werror exit 0",
+        "unit tests exit 0",
+        "fail-on-full and FIFO wraparound tested"
+      ],
+      "assignee": "agent-engineer",
+      "attempts": 2,
+      "chain_evidence": true,
+      "compatibility_review": null,
+      "completed_lease_generation": 3,
+      "contract_id": "practical021",
+      "criteria_hash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "criteria_version": 1,
+      "deps": [
+        "practical021:confirm"
+      ],
+      "evidence": [
+        {
+          "attempt": 2,
+          "command": "gcc -std=c11 -Wall -Wextra -Werror -O2 -o logs/test_spsc_ring src/spsc_ring.c src/test_spsc_ring.c",
+          "contract_id": "practical021",
+          "criteria_hash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "criteria_version": 1,
+          "dependency_mode": "real",
+          "exit_code": 0,
+          "lease_generation": 3,
+          "output_hash": "9347a66b66bd8b6c6307da1bef9fcb4f5db12556209c07d891331ca83c8ee347",
+          "result": "PASS",
+          "success": true,
+          "task_id": "practical021:implement"
+        },
+        {
+          "attempt": 2,
+          "command": "./logs/test_spsc_ring",
+          "contract_id": "practical021",
+          "criteria_hash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "criteria_version": 1,
+          "dependency_mode": "real",
+          "exit_code": 0,
+          "lease_generation": 3,
+          "output_hash": "9347a66b66bd8b6c6307da1bef9fcb4f5db12556209c07d891331ca83c8ee347",
+          "result": "PASS",
+          "success": true,
+          "task_id": "practical021:implement"
+        }
+      ],
+      "evidence_generation": 1,
+      "human_approval_required": false,
+      "id": "practical021:implement",
+      "invalidated_reason": null,
+      "invalidated_source_snapshot": null,
+      "invalidation_generation": 0,
+      "lease_expires": null,
+      "lease_generation": 3,
+      "maker_identities": [
+        "agent-engineer"
+      ],
+      "measurement": null,
+      "output": {
+        "gcc_exit": 0,
+        "latency": "NOT TESTED: no timing measurement taken",
+        "ollama": "NOT TESTED: unavailable on this VM (see logs)",
+        "source_digests": {
+          "spsc_ring.c": "c975dbe64b6dc5d41714bf3f96ab3462065777d0f7fc180942d4f9ca2462707f",
+          "spsc_ring.h": "65eccec504bbd37b60d43d7bce9da416e21838f1168316f8f8290726531cd98a",
+          "test_spsc_ring.c": "79ea3be81c2912cec4c01f8f0bb563c3b786c98d3c8467d6bb742d5a7ac50d35"
+        },
+        "test_exit": 0,
+        "test_stdout": [
+          "PASS reject_non_power_of_two_capacity",
+          "PASS reject_null_storage",
+          "PASS init_capacity_8",
+          "PASS empty_at_init",
+          "PASS pop_empty_fails",
+          "PASS full_capacity_usable",
+          "PASS push_full_fails_no_overwrite",
+          "PASS fifo_order_after_full",
+          "PASS pop_empty_after_drain",
+          "PASS wraparound_interleaved_sequence_100k",
+          "RESULT PASS all tests"
+        ]
+      },
+      "output_hash": "9347a66b66bd8b6c6307da1bef9fcb4f5db12556209c07d891331ca83c8ee347",
+      "reassessment": null,
+      "rejected_output_hash": null,
+      "required_outputs": null,
+      "requires_real": false,
+      "role": "engineering",
+      "source_snapshot": [],
+      "stale_artifact": false,
+      "stale_criteria": false,
+      "stale_evidence_hashes": [],
+      "status": "verified",
+      "task_contract": {
+        "acceptance_criteria": [
+          "gcc -Wall -Wextra -Werror exit 0",
+          "unit tests exit 0",
+          "fail-on-full and FIFO wraparound tested"
+        ],
+        "deps": [
+          "confirm"
+        ],
+        "human_approval_required": false,
+        "measurement": null,
+        "required_outputs": null,
+        "requires_real": false,
+        "task_type": "implementation",
+        "version": 1
+      },
+      "task_contract_hash": "0ddb05d8a5ad2b88277f16473eb950f300d73cd5e8bf9a6e099737db7b986cb7",
+      "task_type": "implementation",
+      "title": "Implement SPSC int16 ring buffer in C11",
+      "verdict": {
+        "approve": true,
+        "attempt": 2,
+        "by": "agent-verifier",
+        "contract_id": "practical021",
+        "criteria_hash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "criteria_version": 1,
+        "decision_id": "fc81146055ae48b79a571e2be595a484",
+        "evidence_generation": 1,
+        "human_approved": null,
+        "human_approver": null,
+        "invalidation_generation": 0,
+        "lease_generation": 3,
+        "output_hash": "9347a66b66bd8b6c6307da1bef9fcb4f5db12556209c07d891331ca83c8ee347",
+        "reason": "gcc and unit-test exit 0 checked in logs; digests recorded",
+        "task_id": "practical021:implement"
+      }
+    }
+  },
+  "workflow_specs": {
+    "practical021": "2edf40c008219ece5d002886c1806839874029e88945888aa76edd2303b06551"
+  },
+  "workflows": {
+    "practical021": [
+      "practical021:clarify",
+      "practical021:confirm",
+      "practical021:implement"
+    ]
+  }
+}

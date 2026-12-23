@@ -1,0 +1,18 @@
+$ ./logs/test_v2
+exit_code=0
+--- stdout ---
+PASS init rejects non-power-of-two
+PASS init rejects capacity 1
+PASS init ok
+PASS pop empty fails
+PASS push 1..4 ok
+PASS available==capacity
+PASS push when full SUCCEEDS (v2)
+PASS dropped==1 after 1 overwrite
+PASS available stays capacity
+PASS oldest dropped, surviving FIFO 2,3,4,5
+PASS empty after drain
+PASS dropped==3 after burst (1+2)
+PASS burst survivors FIFO 12,13,14,15
+v2 tests: 13/13 PASS
+--- stderr ---

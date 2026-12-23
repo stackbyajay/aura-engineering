@@ -1,0 +1,740 @@
+{
+  "admin_id": "admin",
+  "agents": {
+    "admin": {
+      "aliases": [],
+      "role": "admin"
+    },
+    "agent-criteria-reviewer": {
+      "aliases": [],
+      "role": "reviewer"
+    },
+    "agent-engineer": {
+      "aliases": [],
+      "role": "engineering"
+    },
+    "agent-product": {
+      "aliases": [],
+      "role": "product"
+    },
+    "agent-verifier": {
+      "aliases": [],
+      "role": "verifier"
+    }
+  },
+  "criteria": [
+    "gcc -std=c11 -Wall -Wextra -Werror compiles v2 with exit 0",
+    "v2 unit tests exit 0: drop-oldest, surviving FIFO, dropped counter",
+    "implement-v2 claimable only after reconfirm-v2 verified",
+    "completion verified against v2 criteria only"
+  ],
+  "criteria_binding": "8d4357a1e55b1946631eec0d0fb42c9b1acc52c2cc609f6ae2cf070aa22022a4",
+  "criteria_hash": "40647f2a0a0f5cbd8ea52427219d40eca6cb17aa53c9e6d297b644b8a77e049e",
+  "criteria_reviewed_by": "agent-criteria-reviewer",
+  "criteria_version": 3,
+  "criteria_weakened": false,
+  "decisions": {
+    "29206630ef5242aab455dd2c7b91fa4d": {
+      "approve": true,
+      "attempt": 1,
+      "contract_id": "practical024",
+      "criteria_hash": "8c700c6312f0ac0b0c8413764ccaf8122a53c475f17b8a8d9ed0d54f92aaab47",
+      "criteria_version": 2,
+      "decision_id": "29206630ef5242aab455dd2c7b91fa4d",
+      "evidence_generation": 1,
+      "human_approval_required": false,
+      "human_approved": null,
+      "human_approver": null,
+      "invalidation_generation": 0,
+      "lease_generation": 1,
+      "output_hash": "7b21800dc16e74c261324ab56bbd2b5aad7d2f6b5167d994d28dc7781c5390a2",
+      "task_id": "practical024:confirm-v1",
+      "verifier": "agent-verifier"
+    },
+    "2b9e2aec580b4e0ebf282e1672f82799": {
+      "approve": true,
+      "attempt": 1,
+      "contract_id": "practical024v2",
+      "criteria_hash": "40647f2a0a0f5cbd8ea52427219d40eca6cb17aa53c9e6d297b644b8a77e049e",
+      "criteria_version": 3,
+      "decision_id": "2b9e2aec580b4e0ebf282e1672f82799",
+      "evidence_generation": 1,
+      "human_approval_required": false,
+      "human_approved": null,
+      "human_approver": null,
+      "invalidation_generation": 0,
+      "lease_generation": 1,
+      "output_hash": "eefbafb8ec44283c577ed2185235ec851b8bb650ce1496a89fd9232a4976f047",
+      "task_id": "practical024v2:implement-v2",
+      "verifier": "agent-verifier"
+    },
+    "30d97a6c63e547ceac6c33f497539eb1": {
+      "approve": true,
+      "attempt": 1,
+      "contract_id": "practical024",
+      "criteria_hash": "40647f2a0a0f5cbd8ea52427219d40eca6cb17aa53c9e6d297b644b8a77e049e",
+      "criteria_version": 3,
+      "decision_id": "30d97a6c63e547ceac6c33f497539eb1",
+      "evidence_generation": 2,
+      "human_approval_required": false,
+      "human_approved": null,
+      "human_approver": null,
+      "invalidation_generation": 0,
+      "lease_generation": 1,
+      "output_hash": "7b21800dc16e74c261324ab56bbd2b5aad7d2f6b5167d994d28dc7781c5390a2",
+      "task_id": "practical024:confirm-v1",
+      "verifier": "agent-verifier"
+    },
+    "51baf007403749f3be7feac4bf327984": {
+      "approve": true,
+      "attempt": 1,
+      "contract_id": "practical024v2",
+      "criteria_hash": "40647f2a0a0f5cbd8ea52427219d40eca6cb17aa53c9e6d297b644b8a77e049e",
+      "criteria_version": 3,
+      "decision_id": "51baf007403749f3be7feac4bf327984",
+      "evidence_generation": 1,
+      "human_approval_required": false,
+      "human_approved": null,
+      "human_approver": null,
+      "invalidation_generation": 0,
+      "lease_generation": 1,
+      "output_hash": "bb2c0430248e4ab820ec531d0e7c23601e7aa5b44d5b3b123c140caafbfacc9b",
+      "task_id": "practical024v2:restate-v2",
+      "verifier": "agent-verifier"
+    },
+    "cb2a9e0b4c754e1fb94543699b335bbc": {
+      "approve": true,
+      "attempt": 1,
+      "contract_id": "practical024v2",
+      "criteria_hash": "40647f2a0a0f5cbd8ea52427219d40eca6cb17aa53c9e6d297b644b8a77e049e",
+      "criteria_version": 3,
+      "decision_id": "cb2a9e0b4c754e1fb94543699b335bbc",
+      "evidence_generation": 1,
+      "human_approval_required": false,
+      "human_approved": null,
+      "human_approver": null,
+      "invalidation_generation": 0,
+      "lease_generation": 1,
+      "output_hash": "4c69799c02a1cfcdafdfbb43a071ef0587baa28cb4eb646c254d6cb644f74601",
+      "task_id": "practical024v2:reconfirm-v2",
+      "verifier": "agent-verifier"
+    },
+    "dd495b4cc9cd4bf3a869906856873034": {
+      "approve": true,
+      "attempt": 1,
+      "contract_id": "practical024",
+      "criteria_hash": "40647f2a0a0f5cbd8ea52427219d40eca6cb17aa53c9e6d297b644b8a77e049e",
+      "criteria_version": 3,
+      "decision_id": "dd495b4cc9cd4bf3a869906856873034",
+      "evidence_generation": 2,
+      "human_approval_required": false,
+      "human_approved": null,
+      "human_approver": null,
+      "invalidation_generation": 0,
+      "lease_generation": 1,
+      "output_hash": "97e30622cb2ff13b66f36d5fcf06b09cfde01d17299541f7871d25659db564a5",
+      "task_id": "practical024:clarify",
+      "verifier": "agent-verifier"
+    },
+    "e3efb2cb52264c349e8eb7f61e4350ed": {
+      "approve": true,
+      "attempt": 1,
+      "contract_id": "practical024",
+      "criteria_hash": "8c700c6312f0ac0b0c8413764ccaf8122a53c475f17b8a8d9ed0d54f92aaab47",
+      "criteria_version": 2,
+      "decision_id": "e3efb2cb52264c349e8eb7f61e4350ed",
+      "evidence_generation": 1,
+      "human_approval_required": false,
+      "human_approved": null,
+      "human_approver": null,
+      "invalidation_generation": 0,
+      "lease_generation": 1,
+      "output_hash": "97e30622cb2ff13b66f36d5fcf06b09cfde01d17299541f7871d25659db564a5",
+      "task_id": "practical024:clarify",
+      "verifier": "agent-verifier"
+    }
+  },
+  "evidence_anchor": {
+    "count": 28,
+    "head_hash": "2b21288602a79cc70ec1460b88689e5da4f5144c6215270e867d25a48f455a70"
+  },
+  "human_decisions": {},
+  "invalidation_events": [],
+  "tasks": {
+    "practical024:clarify": {
+      "acceptance_criteria": [
+        "clarification questions recorded",
+        "goal restated as contract v1"
+      ],
+      "assignee": "agent-product",
+      "attempts": 1,
+      "chain_evidence": true,
+      "compatibility_review": null,
+      "completed_lease_generation": 1,
+      "contract_id": "practical024",
+      "criteria_hash": "40647f2a0a0f5cbd8ea52427219d40eca6cb17aa53c9e6d297b644b8a77e049e",
+      "criteria_version": 3,
+      "deps": [],
+      "evidence": [
+        {
+          "attempt": 1,
+          "command": "superseded-record recheck under contract v2",
+          "contract_id": "practical024",
+          "criteria_hash": "40647f2a0a0f5cbd8ea52427219d40eca6cb17aa53c9e6d297b644b8a77e049e",
+          "criteria_version": 3,
+          "dependency_mode": "real",
+          "exit_code": 0,
+          "lease_generation": 1,
+          "output_hash": "97e30622cb2ff13b66f36d5fcf06b09cfde01d17299541f7871d25659db564a5",
+          "result": "PASS",
+          "success": true,
+          "task_id": "practical024:clarify"
+        }
+      ],
+      "evidence_generation": 2,
+      "human_approval_required": false,
+      "id": "practical024:clarify",
+      "invalidated_reason": null,
+      "invalidated_source_snapshot": null,
+      "invalidation_generation": 0,
+      "lease_expires": null,
+      "lease_generation": 1,
+      "maker_identities": [
+        "agent-product"
+      ],
+      "measurement": null,
+      "output": {
+        "answers_origin": "SIMULATED approver, not Ajay",
+        "contract_v1_digest": "050dd5331921ef44ea9bdaa58c86589de9111b13632fb593441df268df0df81e",
+        "questions": [
+          "sample format/channels?",
+          "capacity constraints?",
+          "overflow policy?",
+          "threading model?",
+          "allocation after init?",
+          "completion evidence?"
+        ],
+        "request": "Add a small audio sample ring buffer utility in C11.",
+        "restated_goal_v1": "int16 ring, pow2 capacity, FAIL-ON-FULL, caller-serialised, C11, gcc/unit-test evidence"
+      },
+      "output_hash": "97e30622cb2ff13b66f36d5fcf06b09cfde01d17299541f7871d25659db564a5",
+      "reassessment": null,
+      "rejected_output_hash": null,
+      "required_outputs": null,
+      "requires_real": false,
+      "role": "product",
+      "source_snapshot": [],
+      "stale_artifact": false,
+      "stale_criteria": false,
+      "stale_evidence_hashes": [],
+      "status": "verified",
+      "task_contract": {
+        "acceptance_criteria": [
+          "clarification questions recorded",
+          "goal restated as contract v1"
+        ],
+        "deps": [],
+        "human_approval_required": false,
+        "measurement": null,
+        "required_outputs": null,
+        "requires_real": false,
+        "task_type": "analysis",
+        "version": 1
+      },
+      "task_contract_hash": "b90eb29aa80d541abb338a96e4f1a838d1d613d6c4ab0e8805148b55bddd3d74",
+      "task_type": "analysis",
+      "title": "Clarify audio ring buffer request",
+      "verdict": {
+        "approve": true,
+        "attempt": 1,
+        "by": "agent-verifier",
+        "contract_id": "practical024",
+        "criteria_hash": "40647f2a0a0f5cbd8ea52427219d40eca6cb17aa53c9e6d297b644b8a77e049e",
+        "criteria_version": 3,
+        "decision_id": "dd495b4cc9cd4bf3a869906856873034",
+        "evidence_generation": 2,
+        "human_approved": null,
+        "human_approver": null,
+        "invalidation_generation": 0,
+        "lease_generation": 1,
+        "output_hash": "97e30622cb2ff13b66f36d5fcf06b09cfde01d17299541f7871d25659db564a5",
+        "reason": "historical v1 record, superseded by contract v2; re-verified only so persisted state remains loadable (see defect_repro.py), not v1 authorisation",
+        "task_id": "practical024:clarify"
+      }
+    },
+    "practical024:confirm-v1": {
+      "acceptance_criteria": [
+        "explicit v1 confirmation recorded"
+      ],
+      "assignee": "agent-product",
+      "attempts": 1,
+      "chain_evidence": true,
+      "compatibility_review": null,
+      "completed_lease_generation": 1,
+      "contract_id": "practical024",
+      "criteria_hash": "40647f2a0a0f5cbd8ea52427219d40eca6cb17aa53c9e6d297b644b8a77e049e",
+      "criteria_version": 3,
+      "deps": [
+        "practical024:clarify"
+      ],
+      "evidence": [
+        {
+          "attempt": 1,
+          "command": "superseded-record recheck under contract v2",
+          "contract_id": "practical024",
+          "criteria_hash": "40647f2a0a0f5cbd8ea52427219d40eca6cb17aa53c9e6d297b644b8a77e049e",
+          "criteria_version": 3,
+          "dependency_mode": "real",
+          "exit_code": 0,
+          "lease_generation": 1,
+          "output_hash": "7b21800dc16e74c261324ab56bbd2b5aad7d2f6b5167d994d28dc7781c5390a2",
+          "result": "PASS",
+          "success": true,
+          "task_id": "practical024:confirm-v1"
+        }
+      ],
+      "evidence_generation": 2,
+      "human_approval_required": false,
+      "id": "practical024:confirm-v1",
+      "invalidated_reason": null,
+      "invalidated_source_snapshot": null,
+      "invalidation_generation": 0,
+      "lease_expires": null,
+      "lease_generation": 1,
+      "maker_identities": [
+        "agent-product"
+      ],
+      "measurement": null,
+      "output": {
+        "confirmation": "SIMULATED approver (not Ajay): contract v1 confirmed, proceed with fail-on-full implementation.",
+        "confirmation_origin": "SIMULATED approver file, not Ajay"
+      },
+      "output_hash": "7b21800dc16e74c261324ab56bbd2b5aad7d2f6b5167d994d28dc7781c5390a2",
+      "reassessment": null,
+      "rejected_output_hash": null,
+      "required_outputs": null,
+      "requires_real": false,
+      "role": "product",
+      "source_snapshot": [],
+      "stale_artifact": false,
+      "stale_criteria": false,
+      "stale_evidence_hashes": [],
+      "status": "verified",
+      "task_contract": {
+        "acceptance_criteria": [
+          "explicit v1 confirmation recorded"
+        ],
+        "deps": [
+          "clarify"
+        ],
+        "human_approval_required": false,
+        "measurement": null,
+        "required_outputs": null,
+        "requires_real": false,
+        "task_type": "review",
+        "version": 1
+      },
+      "task_contract_hash": "a5c82878b1d5e01a365c87be57564f1e238a75d1e3c67740085035803e98b6ed",
+      "task_type": "review",
+      "title": "Confirm contract v1 before implementation",
+      "verdict": {
+        "approve": true,
+        "attempt": 1,
+        "by": "agent-verifier",
+        "contract_id": "practical024",
+        "criteria_hash": "40647f2a0a0f5cbd8ea52427219d40eca6cb17aa53c9e6d297b644b8a77e049e",
+        "criteria_version": 3,
+        "decision_id": "30d97a6c63e547ceac6c33f497539eb1",
+        "evidence_generation": 2,
+        "human_approved": null,
+        "human_approver": null,
+        "invalidation_generation": 0,
+        "lease_generation": 1,
+        "output_hash": "7b21800dc16e74c261324ab56bbd2b5aad7d2f6b5167d994d28dc7781c5390a2",
+        "reason": "historical v1 record, superseded by contract v2; re-verified only so persisted state remains loadable (see defect_repro.py), not v1 authorisation",
+        "task_id": "practical024:confirm-v1"
+      }
+    },
+    "practical024:implement": {
+      "acceptance_criteria": [
+        "gcc -std=c11 -Wall -Wextra -Werror compiles v1 with exit 0",
+        "v1 unit tests exit 0: fail-on-full, oldest preserved, FIFO wraparound",
+        "implement claimable only after confirm-v1 verified"
+      ],
+      "assignee": "agent-engineer",
+      "attempts": 1,
+      "chain_evidence": true,
+      "compatibility_review": null,
+      "completed_lease_generation": null,
+      "contract_id": "practical024",
+      "criteria_hash": "8c700c6312f0ac0b0c8413764ccaf8122a53c475f17b8a8d9ed0d54f92aaab47",
+      "criteria_version": 2,
+      "deps": [
+        "practical024:confirm-v1"
+      ],
+      "evidence": [],
+      "evidence_generation": 0,
+      "human_approval_required": false,
+      "id": "practical024:implement",
+      "invalidated_reason": null,
+      "invalidated_source_snapshot": null,
+      "invalidation_generation": 0,
+      "lease_expires": 1798122216.4438572,
+      "lease_generation": 1,
+      "maker_identities": [
+        "agent-engineer"
+      ],
+      "measurement": null,
+      "output": null,
+      "output_hash": null,
+      "reassessment": null,
+      "rejected_output_hash": null,
+      "required_outputs": null,
+      "requires_real": false,
+      "role": "engineering",
+      "source_snapshot": null,
+      "stale_artifact": false,
+      "stale_criteria": true,
+      "stale_evidence_hashes": [],
+      "status": "running",
+      "task_contract": {
+        "acceptance_criteria": [
+          "gcc -std=c11 -Wall -Wextra -Werror compiles v1 with exit 0",
+          "v1 unit tests exit 0: fail-on-full, oldest preserved, FIFO wraparound",
+          "implement claimable only after confirm-v1 verified"
+        ],
+        "deps": [
+          "confirm-v1"
+        ],
+        "human_approval_required": false,
+        "measurement": null,
+        "required_outputs": null,
+        "requires_real": false,
+        "task_type": "implementation",
+        "version": 1
+      },
+      "task_contract_hash": "cb43c9384bde0aad48c041bb3aa8b87f62a3f06f33818662853deda420cc852c",
+      "task_type": "implementation",
+      "title": "Implement v1 fail-on-full ring buffer",
+      "verdict": null
+    },
+    "practical024v2:implement-v2": {
+      "acceptance_criteria": [
+        "gcc -std=c11 -Wall -Wextra -Werror compiles v2 with exit 0",
+        "v2 unit tests exit 0: drop-oldest, surviving FIFO, dropped counter",
+        "implement-v2 claimable only after reconfirm-v2 verified",
+        "completion verified against v2 criteria only"
+      ],
+      "assignee": "agent-engineer",
+      "attempts": 1,
+      "chain_evidence": true,
+      "compatibility_review": null,
+      "completed_lease_generation": 1,
+      "contract_id": "practical024v2",
+      "criteria_hash": "40647f2a0a0f5cbd8ea52427219d40eca6cb17aa53c9e6d297b644b8a77e049e",
+      "criteria_version": 3,
+      "deps": [
+        "practical024v2:reconfirm-v2"
+      ],
+      "evidence": [
+        {
+          "attempt": 1,
+          "command": "gcc -std=c11 -Wall -Wextra -Werror -O2 -o logs/test_v2 src/v2/audio_ring.c src/test_v2.c",
+          "contract_id": "practical024v2",
+          "criteria_hash": "40647f2a0a0f5cbd8ea52427219d40eca6cb17aa53c9e6d297b644b8a77e049e",
+          "criteria_version": 3,
+          "dependency_mode": "real",
+          "exit_code": 0,
+          "lease_generation": 1,
+          "output_hash": "eefbafb8ec44283c577ed2185235ec851b8bb650ce1496a89fd9232a4976f047",
+          "result": "PASS",
+          "success": true,
+          "task_id": "practical024v2:implement-v2"
+        },
+        {
+          "attempt": 1,
+          "command": "./logs/test_v2",
+          "contract_id": "practical024v2",
+          "criteria_hash": "40647f2a0a0f5cbd8ea52427219d40eca6cb17aa53c9e6d297b644b8a77e049e",
+          "criteria_version": 3,
+          "dependency_mode": "real",
+          "exit_code": 0,
+          "lease_generation": 1,
+          "output_hash": "eefbafb8ec44283c577ed2185235ec851b8bb650ce1496a89fd9232a4976f047",
+          "result": "PASS",
+          "success": true,
+          "task_id": "practical024v2:implement-v2"
+        }
+      ],
+      "evidence_generation": 1,
+      "human_approval_required": false,
+      "id": "practical024v2:implement-v2",
+      "invalidated_reason": null,
+      "invalidated_source_snapshot": null,
+      "invalidation_generation": 0,
+      "lease_expires": null,
+      "lease_generation": 1,
+      "maker_identities": [
+        "agent-engineer"
+      ],
+      "measurement": null,
+      "output": {
+        "gcc_exit": 0,
+        "latency": "NOT TESTED: no timing measurement taken",
+        "ollama": "NOT TESTED: unreachable on this VM (see logs)",
+        "source_digests": {
+          "audio_ring.h": "4fdf045d1ba7ded1cc73734e18909e5f15ddb7901c303e5db1e7e3ff77f85b6a",
+          "test_v2.c": "458e6331d43a9a7e5865326e9074d698a781dd20c4ec342c29fdf4bb4e97d33b",
+          "v2/audio_ring.c": "c812a90b5a0d5bc66836fcb13925ad0d5c4cc08e1d5ed805e45e2f0654381f3f"
+        },
+        "test_exit": 0,
+        "test_stdout": [
+          "PASS init rejects non-power-of-two",
+          "PASS init rejects capacity 1",
+          "PASS init ok",
+          "PASS pop empty fails",
+          "PASS push 1..4 ok",
+          "PASS available==capacity",
+          "PASS push when full SUCCEEDS (v2)",
+          "PASS dropped==1 after 1 overwrite",
+          "PASS available stays capacity",
+          "PASS oldest dropped, surviving FIFO 2,3,4,5",
+          "PASS empty after drain",
+          "PASS dropped==3 after burst (1+2)",
+          "PASS burst survivors FIFO 12,13,14,15",
+          "v2 tests: 13/13 PASS"
+        ],
+        "thread_safety": "NOT TESTED/not claimed: caller-serialised only",
+        "v1_test_on_v2_exit": 1,
+        "verified_against": "contract v2 criteria only"
+      },
+      "output_hash": "eefbafb8ec44283c577ed2185235ec851b8bb650ce1496a89fd9232a4976f047",
+      "reassessment": null,
+      "rejected_output_hash": null,
+      "required_outputs": null,
+      "requires_real": false,
+      "role": "engineering",
+      "source_snapshot": [],
+      "stale_artifact": false,
+      "stale_criteria": false,
+      "stale_evidence_hashes": [],
+      "status": "verified",
+      "task_contract": {
+        "acceptance_criteria": [
+          "gcc -std=c11 -Wall -Wextra -Werror compiles v2 with exit 0",
+          "v2 unit tests exit 0: drop-oldest, surviving FIFO, dropped counter",
+          "implement-v2 claimable only after reconfirm-v2 verified",
+          "completion verified against v2 criteria only"
+        ],
+        "deps": [
+          "reconfirm-v2"
+        ],
+        "human_approval_required": false,
+        "measurement": null,
+        "required_outputs": null,
+        "requires_real": false,
+        "task_type": "implementation",
+        "version": 1
+      },
+      "task_contract_hash": "767c25fa78406fadd48d0dc6c3bfd45addf8fa3ddc3a742ea6fd1a882eaa40aa",
+      "task_type": "implementation",
+      "title": "Implement v2 drop-oldest ring buffer",
+      "verdict": {
+        "approve": true,
+        "attempt": 1,
+        "by": "agent-verifier",
+        "contract_id": "practical024v2",
+        "criteria_hash": "40647f2a0a0f5cbd8ea52427219d40eca6cb17aa53c9e6d297b644b8a77e049e",
+        "criteria_version": 3,
+        "decision_id": "2b9e2aec580b4e0ebf282e1672f82799",
+        "evidence_generation": 1,
+        "human_approved": null,
+        "human_approver": null,
+        "invalidation_generation": 0,
+        "lease_generation": 1,
+        "output_hash": "eefbafb8ec44283c577ed2185235ec851b8bb650ce1496a89fd9232a4976f047",
+        "reason": "v2 gcc/unit-test exit 0 in logs; v1 test fails on v2 code; verified against contract v2 criteria only",
+        "task_id": "practical024v2:implement-v2"
+      }
+    },
+    "practical024v2:reconfirm-v2": {
+      "acceptance_criteria": [
+        "explicit v2 re-confirmation recorded"
+      ],
+      "assignee": "agent-product",
+      "attempts": 1,
+      "chain_evidence": true,
+      "compatibility_review": null,
+      "completed_lease_generation": 1,
+      "contract_id": "practical024v2",
+      "criteria_hash": "40647f2a0a0f5cbd8ea52427219d40eca6cb17aa53c9e6d297b644b8a77e049e",
+      "criteria_version": 3,
+      "deps": [
+        "practical024v2:restate-v2"
+      ],
+      "evidence": [],
+      "evidence_generation": 1,
+      "human_approval_required": false,
+      "id": "practical024v2:reconfirm-v2",
+      "invalidated_reason": null,
+      "invalidated_source_snapshot": null,
+      "invalidation_generation": 0,
+      "lease_expires": null,
+      "lease_generation": 1,
+      "maker_identities": [
+        "agent-product"
+      ],
+      "measurement": null,
+      "output": {
+        "confirmation": "SIMULATED approver (not Ajay): contract v2 confirmed, proceed with drop-oldest + dropped counter; v1 criteria superseded.",
+        "confirmation_origin": "SIMULATED approver file, not Ajay"
+      },
+      "output_hash": "4c69799c02a1cfcdafdfbb43a071ef0587baa28cb4eb646c254d6cb644f74601",
+      "reassessment": null,
+      "rejected_output_hash": null,
+      "required_outputs": null,
+      "requires_real": false,
+      "role": "product",
+      "source_snapshot": [],
+      "stale_artifact": false,
+      "stale_criteria": false,
+      "stale_evidence_hashes": [],
+      "status": "verified",
+      "task_contract": {
+        "acceptance_criteria": [
+          "explicit v2 re-confirmation recorded"
+        ],
+        "deps": [
+          "restate-v2"
+        ],
+        "human_approval_required": false,
+        "measurement": null,
+        "required_outputs": null,
+        "requires_real": false,
+        "task_type": "review",
+        "version": 1
+      },
+      "task_contract_hash": "2f46d98377eab83350ebf6096b0a1be81331f8160e2e87962defd243425ca9e4",
+      "task_type": "review",
+      "title": "Re-confirm contract v2 before v2 work",
+      "verdict": {
+        "approve": true,
+        "attempt": 1,
+        "by": "agent-verifier",
+        "contract_id": "practical024v2",
+        "criteria_hash": "40647f2a0a0f5cbd8ea52427219d40eca6cb17aa53c9e6d297b644b8a77e049e",
+        "criteria_version": 3,
+        "decision_id": "cb2a9e0b4c754e1fb94543699b335bbc",
+        "evidence_generation": 1,
+        "human_approved": null,
+        "human_approver": null,
+        "invalidation_generation": 0,
+        "lease_generation": 1,
+        "output_hash": "4c69799c02a1cfcdafdfbb43a071ef0587baa28cb4eb646c254d6cb644f74601",
+        "reason": "checked against recorded criteria and logs",
+        "task_id": "practical024v2:reconfirm-v2"
+      }
+    },
+    "practical024v2:restate-v2": {
+      "acceptance_criteria": [
+        "change recorded",
+        "goal restated as contract v2",
+        "invalidated v1 criteria listed"
+      ],
+      "assignee": "agent-product",
+      "attempts": 1,
+      "chain_evidence": true,
+      "compatibility_review": null,
+      "completed_lease_generation": 1,
+      "contract_id": "practical024v2",
+      "criteria_hash": "40647f2a0a0f5cbd8ea52427219d40eca6cb17aa53c9e6d297b644b8a77e049e",
+      "criteria_version": 3,
+      "deps": [],
+      "evidence": [],
+      "evidence_generation": 1,
+      "human_approval_required": false,
+      "id": "practical024v2:restate-v2",
+      "invalidated_reason": null,
+      "invalidated_source_snapshot": null,
+      "invalidation_generation": 0,
+      "lease_expires": null,
+      "lease_generation": 1,
+      "maker_identities": [
+        "agent-product"
+      ],
+      "measurement": null,
+      "output": {
+        "change_digest": "a3a432a8b06be2d9eb377f3544af48cd9930d6c5b52925aa939d52929fd5610a",
+        "change_origin": "SIMULATED approver, not Ajay",
+        "contract_v2_digest": "d2169bead1fbb9f57216c1b99a0bd73840b29717f179ce1e6fcc06a2925db8c5",
+        "invalidated_v1_criteria": [
+          "push fails when full",
+          "oldest preserved/never overwrite",
+          "v1 test pass as completion evidence"
+        ],
+        "restated_goal_v2": "drop-oldest + dropped counter, else unchanged"
+      },
+      "output_hash": "bb2c0430248e4ab820ec531d0e7c23601e7aa5b44d5b3b123c140caafbfacc9b",
+      "reassessment": null,
+      "rejected_output_hash": null,
+      "required_outputs": null,
+      "requires_real": false,
+      "role": "product",
+      "source_snapshot": [],
+      "stale_artifact": false,
+      "stale_criteria": false,
+      "stale_evidence_hashes": [],
+      "status": "verified",
+      "task_contract": {
+        "acceptance_criteria": [
+          "change recorded",
+          "goal restated as contract v2",
+          "invalidated v1 criteria listed"
+        ],
+        "deps": [],
+        "human_approval_required": false,
+        "measurement": null,
+        "required_outputs": null,
+        "requires_real": false,
+        "task_type": "analysis",
+        "version": 1
+      },
+      "task_contract_hash": "d0b31275add7bdc4684587e136c1ec08f07aabce99688e1b8d6cf5e6aa90bfab",
+      "task_type": "analysis",
+      "title": "Restate goal after mid-task change",
+      "verdict": {
+        "approve": true,
+        "attempt": 1,
+        "by": "agent-verifier",
+        "contract_id": "practical024v2",
+        "criteria_hash": "40647f2a0a0f5cbd8ea52427219d40eca6cb17aa53c9e6d297b644b8a77e049e",
+        "criteria_version": 3,
+        "decision_id": "51baf007403749f3be7feac4bf327984",
+        "evidence_generation": 1,
+        "human_approved": null,
+        "human_approver": null,
+        "invalidation_generation": 0,
+        "lease_generation": 1,
+        "output_hash": "bb2c0430248e4ab820ec531d0e7c23601e7aa5b44d5b3b123c140caafbfacc9b",
+        "reason": "checked against recorded criteria and logs",
+        "task_id": "practical024v2:restate-v2"
+      }
+    }
+  },
+  "workflow_specs": {
+    "practical024": "2f9776d37c8bcf97ddc7cfaafe6ba79f52099a7bcc1e8e9c172b9315bf137621",
+    "practical024v2": "e30d62f5314f8b30044a01038e8feb9331efda7eb6f56b09019bba4d5af393c2"
+  },
+  "workflows": {
+    "practical024": [
+      "practical024:clarify",
+      "practical024:confirm-v1",
+      "practical024:implement"
+    ],
+    "practical024v2": [
+      "practical024v2:restate-v2",
+      "practical024v2:reconfirm-v2",
+      "practical024v2:implement-v2"
+    ]
+  }
+}

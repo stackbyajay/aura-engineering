@@ -1,0 +1,1 @@
+SIMULATED approver (not Ajay): contract v1 confirmed, proceed with fail-on-full implementation.

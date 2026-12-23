@@ -1,0 +1,15 @@
+$ ./logs/test_spsc_ring
+exit_code=0
+--- stdout ---
+PASS reject_non_power_of_two_capacity
+PASS reject_null_storage
+PASS init_capacity_8
+PASS empty_at_init
+PASS pop_empty_fails
+PASS full_capacity_usable
+PASS push_full_fails_no_overwrite
+PASS fifo_order_after_full
+PASS pop_empty_after_drain
+PASS wraparound_interleaved_sequence_100k
+RESULT PASS all tests
+--- stderr ---

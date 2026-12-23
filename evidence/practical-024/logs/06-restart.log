@@ -1,0 +1,30 @@
+restart_status {
+  "practical024:clarify": {
+    "stale_criteria": false,
+    "status": "verified"
+  },
+  "practical024:confirm-v1": {
+    "stale_criteria": false,
+    "status": "verified"
+  },
+  "practical024:implement": {
+    "stale_criteria": true,
+    "status": "running"
+  },
+  "practical024v2:implement-v2": {
+    "stale_criteria": false,
+    "status": "verified"
+  },
+  "practical024v2:reconfirm-v2": {
+    "stale_criteria": false,
+    "status": "verified"
+  },
+  "practical024v2:restate-v2": {
+    "stale_criteria": false,
+    "status": "verified"
+  }
+}
+criteria_version 3 criteria_hash 40647f2a0a0f5cbd8ea52427219d40eca6cb17aa53c9e6d297b644b8a77e049e
+chain_valid True
+evidence_events ['agent_registered', 'agent_registered', 'agent_registered', 'agent_registered', 'criteria_changed', 'workflow_submitted', 'claimed', 'completed', 'verified', 'claimed', 'completed', 'verified', 'claimed', 'criteria_changed', 'evidence_added', 'verified', 'evidence_added', 'verified', 'workflow_submitted', 'claimed', 'completed', 'verified', 'claimed', 'completed', 'verified', 'claimed', 'completed', 'verified']
+exit_code=0

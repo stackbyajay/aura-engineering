@@ -1,0 +1,4 @@
+$ gcc -std=c11 -Wall -Wextra -Werror -O2 -o logs/test_spsc_ring src/spsc_ring.c src/test_spsc_ring.c
+exit_code=0
+--- stdout ---
+--- stderr ---

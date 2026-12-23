@@ -1,0 +1,1 @@
+SIMULATED approver (not Ajay): contract v2 confirmed, proceed with drop-oldest + dropped counter; v1 criteria superseded.

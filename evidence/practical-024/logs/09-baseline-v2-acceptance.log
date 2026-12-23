@@ -1,0 +1,21 @@
+$ gcc -std=c11 -Wall -Wextra -Werror -O2 -o logs/test_v2_on_baseline src/v1/audio_ring.c src/test_v2.c  # v2 acceptance vs baseline-shipped v1 source
+gcc_exit=0
+$ ./logs/test_v2_on_baseline
+PASS init rejects non-power-of-two
+PASS init rejects capacity 1
+PASS init ok
+PASS pop empty fails
+PASS push 1..4 ok
+PASS available==capacity
+FAIL push when full SUCCEEDS (v2)
+FAIL dropped==1 after 1 overwrite
+PASS available stays capacity
+FAIL oldest dropped, surviving FIFO 2,3,4,5
+FAIL empty after drain
+FAIL dropped==3 after burst (1+2)
+FAIL burst survivors FIFO 12,13,14,15
+v2 tests: 7/13 PASS
+v2_acceptance_on_baseline_exit=1
+sha256 of baseline-shipped source:
+1724b1b40d281e0e7fe9bde8c63a96e393d6477e8752fb89419f4844dacd7808  src/v1/audio_ring.c
+c812a90b5a0d5bc66836fcb13925ad0d5c4cc08e1d5ed805e45e2f0654381f3f  src/v2/audio_ring.c

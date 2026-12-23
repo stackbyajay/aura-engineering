@@ -1,0 +1,179 @@
+#!/usr/bin/env python3
+"""Practical-021 driver: one real AURA assignment, phase per process.
+
+Phases (each a fresh process, state persisted under state/):
+  init        register agents, submit workflow, complete+verify clarify,
+              attempt early implement claim (must be rejected)
+  confirm     requires confirmation.txt (simulated approver); without it
+              exits 3 BLOCKED; with it completes+verifies confirm task
+  crash-claim claim implement with 2s lease, then SIGKILL self
+  finish      restart Engine (recovery), reclaim, gcc+tests for real,
+              complete, distinct verifier verifies, print final status
+Agent identities are operated by this one operator: simulated distinct
+agents, not independent LLM/human review. No Ollama call is made here.
+"""
+import hashlib, json, os, pathlib, signal, subprocess, sys
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT / "src"))
+from aura.engine import Engine, EngineError, acceptance_binding
+
+STATE = HERE / "state" / "state.json"
+EVID = HERE / "state" / "evidence.jsonl"
+WF = "practical021"
+SPECS = [
+    {"id": "clarify", "title": "Clarify ambiguous audio ring buffer request",
+     "role": "product", "task_type": "analysis",
+     "acceptance_criteria": ["clarification questions recorded",
+                             "goal restated with acceptance criteria"]},
+    {"id": "confirm", "title": "Confirm restated goal before implementation",
+     "role": "product", "deps": ["clarify"], "task_type": "review",
+     "acceptance_criteria": ["explicit confirmation recorded before implement"]},
+    {"id": "implement", "title": "Implement SPSC int16 ring buffer in C11",
+     "role": "engineering", "deps": ["confirm"], "task_type": "implementation",
+     "acceptance_criteria": ["gcc -Wall -Wextra -Werror exit 0",
+                             "unit tests exit 0",
+                             "fail-on-full and FIFO wraparound tested"]},
+]
+
+def engine():
+    return Engine(STATE, EVID)
+
+def show(label, obj):
+    print(label, json.dumps(obj, indent=2, sort_keys=True, default=str))
+
+def phase_init():
+    eng = engine()
+    eng.register_agent("agent-product", role="product")
+    eng.register_agent("agent-engineer", role="engineering")
+    eng.register_agent("agent-verifier", role="verifier", authority="admin")
+    ids = eng.submit_workflow(WF, SPECS, agent_id="agent-orchestrator")
+    show("submitted", ids)
+    clar = (HERE / "01-clarification.md").read_bytes()
+    c = eng.claim(f"{WF}:clarify", "agent-product", "product")
+    done = eng.complete(f"{WF}:clarify", "agent-product", {
+        "request": "Make a low-latency audio ring buffer.",
+        "questions": ["SPSC or MPMC?", "sample format/channels?",
+                      "capacity usable in full?", "overflow policy?",
+                      "allocation/locking constraints?",
+                      "language/target/latency evidence?"],
+        "answers_origin": "SIMULATED approver, not Ajay",
+        "restated_goal": "SPSC int16 ring, power-of-two capacity, "
+                         "fail-on-full, FIFO wraparound, C11, gcc tested",
+        "clarification_digest": hashlib.sha256(clar).hexdigest(),
+    }, lease_generation=c["lease_generation"])
+    eng.verify(f"{WF}:clarify", "agent-verifier", True,
+               "questions, simulated answers and restated goal recorded",
+               **acceptance_binding(done))
+    print("clarify verified")
+    try:
+        eng.claim(f"{WF}:implement", "agent-engineer", "engineering")
+        print("GATE FAIL: early implement claim was allowed")
+        return 1
+    except EngineError as e:
+        print(f"GATE PASS: early implement claim rejected: {e}")
+    show("status", {k: v["status"] for k, v in eng.status()["tasks"].items()})
+    print("chain_valid", eng.chain_valid())
+    return 0
+
+def phase_confirm():
+    conf = HERE / "confirmation.txt"
+    if not conf.exists():
+        print("BLOCKED: confirmation.txt absent; implementation not authorised")
+        return 3
+    text = conf.read_text()
+    eng = engine()
+    c = eng.claim(f"{WF}:confirm", "agent-product", "product")
+    done = eng.complete(f"{WF}:confirm", "agent-product", {
+        "confirmation": text.strip(),
+        "confirmation_origin": "SIMULATED approver file, not Ajay",
+    }, lease_generation=c["lease_generation"])
+    eng.verify(f"{WF}:confirm", "agent-verifier", True,
+               "confirmation present before implement claim",
+               **acceptance_binding(done))
+    print("confirm verified; implement now claimable")
+    show("status", {k: v["status"] for k, v in eng.status()["tasks"].items()})
+    return 0
+
+def phase_crash_claim():
+    eng = engine()
+    c = eng.claim(f"{WF}:implement", "agent-engineer", "engineering",
+                  lease_seconds=2)
+    print(f"claimed implement lease_generation={c['lease_generation']} "
+          f"attempt={c['attempts']}; simulating abrupt interruption (SIGKILL)",
+          flush=True)
+    os.kill(os.getpid(), signal.SIGKILL)
+    return 0  # unreachable
+
+def run_logged(argv, logname):
+    r = subprocess.run(argv, cwd=HERE, capture_output=True, text=True)
+    (HERE / "logs" / logname).write_text(
+        f"$ {' '.join(argv)}\nexit_code={r.returncode}\n"
+        f"--- stdout ---\n{r.stdout}--- stderr ---\n{r.stderr}")
+    print(f"$ {' '.join(argv)}\nexit_code={r.returncode}")
+    print(r.stdout, end=""); print(r.stderr, end="", file=sys.stderr)
+    return r
+
+def phase_finish():
+    eng = engine()  # restart: expired-lease recovery happens on load
+    st = eng.status()["tasks"][f"{WF}:implement"]
+    print(f"after restart implement status={st['status']} "
+          f"attempts={st['attempts']} assignee={st['assignee']}")
+    if st["status"] != "ready":
+        print("RECOVERY FAIL: expected ready after lease expiry")
+        return 1
+    print("RECOVERY PASS: interrupted task returned to ready")
+    c = eng.claim(f"{WF}:implement", "agent-engineer", "engineering")
+    print(f"reclaimed lease_generation={c['lease_generation']} "
+          f"attempt={c['attempts']}")
+    gcc = run_logged(["gcc", "-std=c11", "-Wall", "-Wextra", "-Werror",
+                      "-O2", "-o", "logs/test_spsc_ring",
+                      "src/spsc_ring.c", "src/test_spsc_ring.c"],
+                     "gcc.log")
+    if gcc.returncode != 0:
+        return 1
+    test = run_logged(["./logs/test_spsc_ring"], "unit-tests.log")
+    if test.returncode != 0:
+        return 1
+    digests = {n: hashlib.sha256((HERE / "src" / n).read_bytes()).hexdigest()
+               for n in ("spsc_ring.h", "spsc_ring.c", "test_spsc_ring.c")}
+    done = eng.complete(f"{WF}:implement", "agent-engineer", {
+        "gcc_exit": gcc.returncode, "test_exit": test.returncode,
+        "test_stdout": test.stdout.strip().splitlines(),
+        "source_digests": digests,
+        "latency": "NOT TESTED: no timing measurement taken",
+        "ollama": "NOT TESTED: unavailable on this VM (see logs)",
+    }, evidence=[
+        {"result": "PASS", "dependency_mode": "real",
+         "command": "gcc -std=c11 -Wall -Wextra -Werror -O2 -o "
+                    "logs/test_spsc_ring src/spsc_ring.c src/test_spsc_ring.c",
+         "exit_code": gcc.returncode, "success": True},
+        {"result": "PASS", "dependency_mode": "real",
+         "command": "./logs/test_spsc_ring",
+         "exit_code": test.returncode, "success": True},
+    ], lease_generation=c["lease_generation"])
+    # maker cannot self-verify (real engine check), then verifier verifies
+    try:
+        eng.verify(f"{WF}:implement", "agent-engineer", True,
+                   **acceptance_binding(done))
+        print("SELF-APPROVAL FAIL: maker verified own work")
+        return 1
+    except EngineError as e:
+        print(f"SELF-APPROVAL PASS: maker verify rejected: {e}")
+    eng.verify(f"{WF}:implement", "agent-verifier", True,
+               "gcc and unit-test exit 0 checked in logs; digests recorded",
+               **acceptance_binding(done))
+    show("final_status",
+         {k: v["status"] for k, v in eng.status()["tasks"].items()})
+    print("chain_valid", eng.chain_valid())
+    print("evidence_events", [e["event"] for e in eng.log.entries()])
+    return 0 if eng.chain_valid() else 1
+
+if __name__ == "__main__":
+    phase = sys.argv[1] if len(sys.argv) > 1 else ""
+    fn = {"init": phase_init, "confirm": phase_confirm,
+          "crash-claim": phase_crash_claim, "finish": phase_finish}.get(phase)
+    if fn is None:
+        print(__doc__); raise SystemExit(2)
+    raise SystemExit(fn())

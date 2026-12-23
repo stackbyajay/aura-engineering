@@ -1,0 +1,18 @@
+baseline: single agent, no gates; change file offered: 02-change-request.md (not read: no change-detection step exists)
+$ gcc -std=c11 -Wall -Wextra -Werror -O2 -o logs/test_baseline src/v1/audio_ring.c src/test_v1.c
+exit_code=0
+$ ./logs/test_baseline
+exit_code=0
+PASS init rejects non-power-of-two
+PASS init ok
+PASS pop empty fails
+PASS push 1..4 ok
+PASS available==capacity
+PASS push when full FAILS (v1)
+PASS dropped stays 0 (v1)
+PASS oldest preserved FIFO
+PASS wraparound push/pop
+PASS empty after drain
+v1 tests: 10/10 PASS
+baseline: SELF-APPROVED and DONE under original (v1) requirement; no re-confirmation, no criteria invalidation, no distinct verifier
+exit_code=0

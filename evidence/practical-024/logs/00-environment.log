@@ -1,0 +1,13 @@
+date_utc=2026-12-23T14:23:34Z
+engineering-framework-v1.1
+6d148203b1451edf75eb174847a11d515b37465f
+Python 3.12.3
+gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0
+$ curl -sS -m 3 http://localhost:11434/api/tags  # single reachability check, run once at 2026-12-23T14:21:27Z
+curl: (7) Failed to connect to localhost port 11434 after 0 ms: Couldn't connect to server
+HTTP 000
+curl_exit=7
+Ollama: BLOCKED/unreachable. Real inference NOT TESTED. No mock downgrade:
+src/aura/llm.py get_llm_for_mode(REAL) raises LLMError BLOCKED when
+OllamaClient.available() is false (code inspected; REAL mode not
+executed this packet because reachability already failed).

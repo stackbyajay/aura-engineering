@@ -1,0 +1,6 @@
+confirm verified; implement now claimable
+status {
+  "practical021:clarify": "verified",
+  "practical021:confirm": "verified",
+  "practical021:implement": "pending"
+}

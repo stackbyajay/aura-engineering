@@ -1,0 +1,26 @@
+after restart implement status=ready attempts=1 assignee=None
+RECOVERY PASS: interrupted task returned to ready
+reclaimed lease_generation=3 attempt=2
+$ gcc -std=c11 -Wall -Wextra -Werror -O2 -o logs/test_spsc_ring src/spsc_ring.c src/test_spsc_ring.c
+exit_code=0
+$ ./logs/test_spsc_ring
+exit_code=0
+PASS reject_non_power_of_two_capacity
+PASS reject_null_storage
+PASS init_capacity_8
+PASS empty_at_init
+PASS pop_empty_fails
+PASS full_capacity_usable
+PASS push_full_fails_no_overwrite
+PASS fifo_order_after_full
+PASS pop_empty_after_drain
+PASS wraparound_interleaved_sequence_100k
+RESULT PASS all tests
+SELF-APPROVAL PASS: maker verify rejected: I01: self-approval forbidden: verifier is the maker principal (alias-resolved)
+final_status {
+  "practical021:clarify": "verified",
+  "practical021:confirm": "verified",
+  "practical021:implement": "verified"
+}
+chain_valid True
+evidence_events ['agent_registered', 'agent_registered', 'agent_registered', 'workflow_submitted', 'claimed', 'completed', 'verified', 'claimed', 'completed', 'verified', 'claimed', 'recovered', 'claimed', 'completed', 'verified']

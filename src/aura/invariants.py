@@ -1783,7 +1783,9 @@ _CONTRACT_KNOWN_KEYS = {
     "dependency_task", "acceptance_criteria", "acceptance",
     "criteria", "requires_real", "real_execution_required",
     "requires_real_execution", "human_approval_required",
-    "mandatory_human_approval", "deps", "dependencies"}
+    "mandatory_human_approval", "confirmation_required",
+    "mandatory_confirmation", "confirmation_gate",
+    "deps", "dependencies"}
 _GENERIC_TASK_TYPES = {"generic", "task", "work", "do_work",
                        "general", "misc", "other", "todo", "job",
                        "activity", "default"}
@@ -1854,7 +1856,8 @@ def _build_task_contract(task_id=None, title=None, task_type=None,
                          operation="submit", deps=(),
                          acceptance_criteria=None,
                          requires_real=None,
-                         human_approval_required=None):
+                         human_approval_required=None,
+                         confirmation_required=None):
     """Build the immutable pre-execution contract from the submit
     declaration. Returns the contract dict; raises InvariantError
     when a deliverable/measurement requirement is hinted or declared
@@ -1950,6 +1953,14 @@ def _build_task_contract(task_id=None, title=None, task_type=None,
     human_approval_norm = _authority(
         "human_approval_required", human_approval_required,
         "mandatory_human_approval")
+    # REV029-001 probe (definition pending, not invented): a
+    # pre-implementation confirmation gate is an authority
+    # requirement of the immutable contract, like human approval.
+    # Declared here it can never be dropped by producer omission;
+    # enforcement is record_confirmation/confirmation_failure.
+    confirmation_norm = _authority(
+        "confirmation_required", confirmation_required,
+        "mandatory_confirmation", "confirmation_gate")
     # REV021-003: contract-declared dependencies must equal the
     # execution dependency list exactly, including when the
     # execution list is empty -- a contract cannot declare
@@ -2033,7 +2044,8 @@ def _build_task_contract(task_id=None, title=None, task_type=None,
     if not required_norm and measurement_norm is None \
             and acceptance_norm is None \
             and not requires_real_norm \
-            and not human_approval_norm and (
+            and not human_approval_norm \
+            and not confirmation_norm and (
                 task_contract is not None
                 or norm_type is not None):
         raise InvariantError(
@@ -2044,13 +2056,19 @@ def _build_task_contract(task_id=None, title=None, task_type=None,
                    "(REV019-002/REV021-003)",
             reason="task_contract_not_substantive",
             operation=operation, task_id=task_id)
-    return {"version": 1, "task_type": norm_type,
+    contract = {"version": 1, "task_type": norm_type,
             "required_outputs": required_norm,
             "measurement": measurement_norm,
             "acceptance_criteria": acceptance_norm,
             "requires_real": requires_real_norm,
             "human_approval_required": human_approval_norm,
             "deps": deps_norm}
+    if confirmation_norm:
+        # Only present when required, so pre-existing persisted
+        # contract hashes (which never declared the gate) remain
+        # byte-identical; absence means not required.
+        contract["confirmation_required"] = True
+    return contract
 
 
 def _effective_contract(task):
@@ -2080,6 +2098,8 @@ def _effective_contract(task):
                 "requires_real": task.get("requires_real", False),
                 "human_approval_required":
                     task.get("human_approval_required", False),
+                "confirmation_required":
+                    task.get("confirmation_required", False),
                 "deps": sorted({str(d).split(":")[-1]
                                 for d in task.get("deps") or []})}, None
     if not isinstance(contract, dict) or not contract:
@@ -2103,12 +2123,17 @@ def _effective_contract(task):
     # without these keys synthesise from mirrors, never drop a
     # declared requirement silently in new contracts).
     for key in ("acceptance_criteria", "requires_real",
-                "human_approval_required"):
+                "human_approval_required", "confirmation_required"):
         if key in contract and task.get(key, False if key !=
                 "acceptance_criteria" else None) != contract[key]:
             return None, ("task_contract_tampered",
                           f"task {key} mirror does not match the "
                           "immutable task contract (REV019-002)")
+    if "confirmation_required" not in contract \
+            and task.get("confirmation_required"):
+        return None, ("task_contract_tampered",
+                      "task confirmation_required mirror is not in "
+                      "the immutable task contract (REV029-001 probe)")
     if "deps" in contract:
         task_deps = sorted({str(d).split(":")[-1]
                             for d in task.get("deps") or []})
@@ -3619,6 +3644,220 @@ def observe_artifact_invalidations(state, artifact_base=None):
     return newly
 
 
+# --- REV029-001 probe: pre-implementation confirmation gate -------
+# Exact REV029-001 definition is pending intake and is NOT invented
+# here. Adversarial probing of the previous convention (a "confirm"
+# dependency task completed with arbitrary output, gated only by a
+# driver-side file-existence check) found: empty/forged/rejected
+# confirmation text and confirmation bound to a different contract
+# hash all authorised implementation, and persisted across restart.
+# The gate below is the class fix: when the immutable contract
+# declares confirmation_required, implementation may be claimed,
+# completed and approved only while a confirmation record exists
+# that is (a) recorded by a registered human/approver principal
+# (privileged registration needs admin authority), (b) explicitly
+# confirmed=True with a non-empty statement, (c) bound to this
+# task's contract hash and the CURRENT criteria hash+version, and
+# (d) not made by the maker/claimer principal (alias-resolved).
+# A criteria change therefore stales every prior confirmation and
+# re-confirmation is required; a file on disk, a confirm-task
+# output, or a boolean asserted by the maker never authorises.
+# Identity is caller-asserted, as everywhere in AURA (verifier_id
+# likewise); what is enforced is registration, role, separation,
+# binding and persistence -- not human authentication.
+
+def _confirmation_required(state, task):
+    contract, integrity = _effective_contract(task)
+    if integrity:
+        return None, integrity
+    return bool((contract or {}).get("confirmation_required")), None
+
+
+def confirmation_failure(state, task, claimer_id=None):
+    """None when the task may proceed; else (reason, message).
+    Tasks whose contract does not declare the gate are unaffected
+    (explicit opt-in, like human_approval_required)."""
+    required, integrity = _confirmation_required(state, task)
+    if integrity:
+        return integrity
+    if not required:
+        return None
+    records = state.get("confirmations")
+    if records is None:
+        records = {}
+    if not isinstance(records, dict):
+        return ("confirmation_malformed",
+                "persisted confirmation records are malformed; "
+                "failing closed (REV029-001 probe)")
+    maker = identity_closure(
+        state, task.get("assignee") or "",
+        task.get("maker_identities") or ()) \
+        if task.get("assignee") else set()
+    if claimer_id is not None:
+        maker = maker | identity_closure(state, claimer_id)
+    saw_stale = False
+    saw_self = False
+    for rec in records.values():
+        if not isinstance(rec, dict) \
+                or rec.get("task_id") != task.get("id"):
+            continue
+        if rec.get("confirmed") is not True \
+                or not isinstance(rec.get("statement"), str) \
+                or not rec["statement"].strip() \
+                or rec.get("statement_hash") != _hash(rec["statement"]) \
+                or rec.get("task_contract_hash") \
+                != task.get("task_contract_hash"):
+            continue
+        if rec.get("criteria_hash") != state.get("criteria_hash") \
+                or rec.get("criteria_version") \
+                != state.get("criteria_version", 1):
+            saw_stale = True
+            continue
+        approver = rec.get("approver")
+        info = state.get("agents", {}).get(
+            _canon(state, approver)) if _identity_ok(approver) else None
+        if not isinstance(info, dict) or info.get("revoked") \
+                or not isinstance(info.get("role"), str) \
+                or info["role"].strip().lower() not in HUMAN_ROLES:
+            continue
+        if identity_closure(state, approver) & maker:
+            saw_self = True
+            continue
+        return None
+    if saw_self and not saw_stale:
+        return ("confirmation_self",
+                "confirmation was made by the maker/claimer "
+                "principal; self-confirmation never authorises "
+                "implementation (REV029-001 probe)")
+    if saw_stale:
+        return ("confirmation_stale",
+                "confirmation is bound to superseded criteria; "
+                "re-confirmation under the current criteria "
+                "hash+version is required before implementation "
+                "(REV029-001 probe)")
+    return ("confirmation_missing",
+            "contract requires confirmation before implementation "
+            "and no valid confirmation record bound to this "
+            "contract hash and current criteria exists "
+            "(REV029-001 probe)")
+
+
+def record_confirmation(state, task_id, approver_id, statement,
+                        confirmed=None,
+                        expected_contract_hash=None,
+                        expected_criteria_hash=None,
+                        expected_criteria_version=None,
+                        decision_id=None):
+    """Record a bound confirmation; raises InvariantError and
+    mutates nothing on any failure. Returns the record."""
+    if not isinstance(task_id, str) or not task_id:
+        raise InvariantError(
+            "I03", f"malformed task id {task_id!r}",
+            reason="confirmation_malformed",
+            operation="record_confirmation")
+    task = state.get("tasks", {}).get(task_id)
+    if task is None:
+        raise InvariantError(
+            "I03", f"unknown task {task_id}",
+            reason="confirmation_malformed",
+            operation="record_confirmation", task_id=task_id)
+    if task.get("status") in TERMINAL:
+        raise InvariantError(
+            "I05", f"task {task_id} is {task.get('status')} "
+                   "(terminal); confirmation cannot authorise it",
+            reason="confirmation_terminal",
+            operation="record_confirmation", task_id=task_id)
+    required, integrity = _confirmation_required(state, task)
+    if integrity:
+        raise InvariantError(
+            "I02", integrity[1], reason=integrity[0],
+            operation="record_confirmation", task_id=task_id)
+    if not required:
+        raise InvariantError(
+            "I01", "task contract does not declare "
+                   "confirmation_required; a confirmation record "
+                   "cannot invent a gate the contract did not "
+                   "declare (REV029-001 probe)",
+            reason="confirmation_not_declared",
+            operation="record_confirmation", task_id=task_id)
+    if confirmed is not True:
+        raise InvariantError(
+            "I01", "confirmation requires confirmed=True exactly; "
+                   "absent/false/rejected confirmation never "
+                   "authorises implementation (REV029-001 probe)",
+            reason="confirmation_not_confirmed",
+            operation="record_confirmation", task_id=task_id)
+    if not isinstance(statement, str) or not statement.strip():
+        raise InvariantError(
+            "I01", "confirmation statement must be non-empty; an "
+                   "empty confirmation never authorises "
+                   "implementation (REV029-001 probe)",
+            reason="confirmation_empty",
+            operation="record_confirmation", task_id=task_id)
+    if not _is_sha256(expected_contract_hash) \
+            or expected_contract_hash.lower() \
+            != (task.get("task_contract_hash") or ""):
+        raise InvariantError(
+            "I02", "confirmation contract-hash binding mismatch: "
+                   "confirmation for a different contract never "
+                   "authorises this task (REV029-001 probe)",
+            reason="confirmation_contract_mismatch",
+            operation="record_confirmation", task_id=task_id)
+    if expected_criteria_hash != state.get("criteria_hash") \
+            or not _is_int(expected_criteria_version) \
+            or expected_criteria_version \
+            != state.get("criteria_version", 1):
+        raise InvariantError(
+            "I09", "confirmation criteria binding mismatch: "
+                   "stale confirmation under superseded criteria "
+                   "never authorises implementation "
+                   "(REV029-001 probe)",
+            reason="confirmation_stale",
+            operation="record_confirmation", task_id=task_id)
+    approver = _registered_role(
+        state, approver_id, HUMAN_ROLES, what="confirmation approver")
+    maker = identity_closure(
+        state, task.get("assignee") or "",
+        task.get("maker_identities") or ()) \
+        if task.get("assignee") else set()
+    if identity_closure(state, approver_id) & maker:
+        raise InvariantError(
+            "I01", "confirmation approver is the maker principal; "
+                   "self-confirmation never authorises "
+                   "implementation (REV029-001 probe)",
+            reason="confirmation_self",
+            operation="record_confirmation", task_id=task_id)
+    if not _identity_ok(decision_id):
+        raise InvariantError(
+            "I02", "confirmation requires a unique decision_id",
+            reason="confirmation_malformed",
+            operation="record_confirmation", task_id=task_id)
+    decision_id = _norm(decision_id)
+    for registry in ("confirmations", "decisions", "human_decisions"):
+        existing = state.get(registry)
+        if existing is not None and not isinstance(existing, dict):
+            raise InvariantError(
+                "I01", f"persisted {registry} records malformed",
+                reason="confirmation_malformed",
+                operation="record_confirmation", task_id=task_id)
+        if decision_id in {_norm(k) for k in (existing or {})}:
+            raise InvariantError(
+                "I02", f"decision_id {decision_id!r} already used; "
+                       "confirmation identity must be unique",
+                reason="confirmation_duplicate",
+                operation="record_confirmation", task_id=task_id)
+    record = {"decision_id": decision_id, "task_id": task_id,
+              "contract_id": task.get("contract_id"),
+              "task_contract_hash": task.get("task_contract_hash"),
+              "criteria_hash": state.get("criteria_hash"),
+              "criteria_version": state.get("criteria_version", 1),
+              "approver": approver, "confirmed": True,
+              "statement": statement,
+              "statement_hash": _hash(statement)}
+    state.setdefault("confirmations", {})[decision_id] = record
+    return copy.deepcopy(record)
+
+
 def accept_task(state, task_id, verifier_id, approve, reason="",
                 expected_task_id=None, expected_contract_id=None,
                 expected_output_hash=None, expected_attempt=None,
@@ -3810,6 +4049,12 @@ def accept_task(state, task_id, verifier_id, approve, reason="",
             raise InvariantError("I01", "human approver must be distinct "
                                          "from the independent reviewer")
     if approve:
+        _conf_failure = confirmation_failure(state, task)
+        if _conf_failure:
+            raise InvariantError(
+                "I01", _conf_failure[1], reason=_conf_failure[0],
+                operation="verify", task_id=task_id,
+                from_status=task.get("status"), to_status="verified")
         if human_approved is False:
             raise InvariantError("I01", "contradictory human-approval flags: "
                                          "human_approved=false cannot approve")
@@ -4077,7 +4322,7 @@ def new_state(budget_limit=0, criteria=None, admin_id="admin"):
     criteria = _validate_criteria(criteria)
     state = {
         "tasks": {}, "agents": {}, "idempotency": {},
-        "decisions": {}, "human_decisions": {},
+        "decisions": {}, "human_decisions": {}, "confirmations": {},
         "budget_limit": budget_limit, "budget_used": 0,
         "criteria": criteria, "criteria_hash": _hash(criteria),
         "criteria_version": 1,
@@ -4098,6 +4343,7 @@ class InvariantMachine:
         self.admin_id = ensure_admin(self.state, admin_id)
         self.state.setdefault("decisions", {})
         self.state.setdefault("human_decisions", {})
+        self.state.setdefault("confirmations", {})
 
     # -- persistence (I07/I08/I09 survive restart) -------------------------
     def to_dict(self):
@@ -4157,14 +4403,17 @@ class InvariantMachine:
                human_approval_required=None, required_outputs=None,
                output_contract=None, measurement=None, title=None,
                task_type=None, outcome=None, task_contract=None,
-               acceptance_criteria=None):
+               acceptance_criteria=None, confirmation_required=None):
         if (requires_real is not None
                 and not isinstance(requires_real, bool)) \
                 or (human_approval_required is not None
                     and not isinstance(human_approval_required,
-                                       bool)):
-            raise InvariantError("I02", "requires_real/human_approval_required"
-                                         " must be boolean")
+                                       bool)) \
+                or (confirmation_required is not None
+                    and not isinstance(confirmation_required, bool)):
+            raise InvariantError(
+                "I02", "requires_real/human_approval_required/"
+                       "confirmation_required must be boolean")
         if not _identity_ok(task_id) or not _identity_ok(role):
             raise InvariantError(
                 "I02", "task_id and role must be non-empty identities "
@@ -4198,12 +4447,15 @@ class InvariantMachine:
             deps=list(deps),
             acceptance_criteria=acceptance_criteria,
             requires_real=requires_real,
-            human_approval_required=human_approval_required)
+            human_approval_required=human_approval_required,
+            confirmation_required=confirmation_required)
         required_outputs = contract["required_outputs"]
         measurement = contract["measurement"]
         requires_real = contract["requires_real"]
         human_approval_required = contract["human_approval_required"]
         acceptance_criteria = contract["acceptance_criteria"]
+        confirmation_required = bool(
+            contract.get("confirmation_required"))
         payload = {"task_id": task_id, "role": role, "deps": list(deps),
                    "requires_real": requires_real,
                    "contract_id": contract_id,
@@ -4213,6 +4465,10 @@ class InvariantMachine:
                    "task_contract": contract,
                    "required_outputs": required_outputs,
                    "measurement": measurement}
+        if confirmation_required:
+            # Only when declared: legacy idempotency payloads
+            # (no gate declared) keep their exact hash.
+            payload["confirmation_required"] = True
         if idempotency_key is not None:
             seen = self.state["idempotency"].get(idempotency_key)
             if seen is not None:
@@ -4238,6 +4494,7 @@ class InvariantMachine:
              "criteria_hash": self.state.get("criteria_hash"),
              "criteria_version": self.state.get("criteria_version", 1),
              "human_approval_required": human_approval_required,
+             "confirmation_required": confirmation_required,
              "requires_real": requires_real,
              "acceptance_criteria": acceptance_criteria,
              "rejected_output_hash": None, "reassessment": None,
@@ -4259,6 +4516,11 @@ class InvariantMachine:
             self.state["idempotency"][idempotency_key] = {
                 "payload_hash": _hash(payload), "task_id": task_id}
         return copy.deepcopy(t)
+
+    def record_confirmation(self, task_id, approver_id, statement,
+                            **binding):
+        return record_confirmation(
+            self.state, task_id, approver_id, statement, **binding)
 
     def claim(self, task_id, agent_id, role, lease_seconds=300,
               reassessment=None):
@@ -4282,6 +4544,12 @@ class InvariantMachine:
                 "I09", "criteria-change reviewer cannot make work under "
                        "the criteria they reviewed (IV-007)")
         self._check_deps(t)
+        _conf = confirmation_failure(self.state, t, claimer_id=agent_id)
+        if _conf:
+            raise InvariantError(
+                "I01", _conf[1], reason=_conf[0], operation="claim",
+                task_id=t.get("id"), from_status=t.get("status"),
+                to_status="running")
         # REV012-001: a corrupted dependency artifact invalidates
         # dependents before work even starts on them.
         for dep_id in t["deps"]:
@@ -4375,6 +4643,12 @@ class InvariantMachine:
         self._check_not_cancelled(t)
         self._validate_completion(t, agent_id, lease_generation)
         self._check_deps(t)
+        _conf = confirmation_failure(self.state, t)
+        if _conf:
+            raise InvariantError(
+                "I01", _conf[1], reason=_conf[0],
+                operation="complete", task_id=t.get("id"),
+                from_status=t.get("status"), to_status="done")
         if t.get("rejected_output_hash") is not None \
                 and _hash(output) == t["rejected_output_hash"]:
             raise InvariantError(
@@ -4711,6 +4985,10 @@ def check_state(state, now=None, artifact_base=None):
                     v.append(("I01", f"{tid} {label} {who!r} is not a "
                                      "registered authorised principal "
                                      "(IV-021)"))
+            _conf = confirmation_failure(state, t)
+            if _conf:
+                v.append(("I01", f"{tid} verified without a current "
+                                 f"bound confirmation: {_conf[1]}"))
             if t.get("human_approval_required"):
                 human = verdict.get("human_approver")
                 if verdict.get("human_approved") is not True or not human \

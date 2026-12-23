@@ -28,7 +28,8 @@ from .invariants import (InvariantError, InvariantMachine, accept_task, _identit
                          _task_is_compilation, _is_inspection_command,
                          _evidence_core_hash,
                          _record_commands as _engine_record_commands,
-                         observe_artifact_invalidations)
+                         observe_artifact_invalidations,
+                         confirmation_failure, record_confirmation)
 
 class EngineError(Exception):
     """IV-AURA-7: carries the invariant code as an attribute when it
@@ -131,6 +132,7 @@ class Engine:
         data.setdefault("criteria_binding",_criteria_binding(data["criteria"],data["criteria_version"]))
         data.setdefault("evidence_anchor",None); data.setdefault("workflow_specs",{})
         data.setdefault("decisions",{}); data.setdefault("human_decisions",{})
+        data.setdefault("confirmations",{})
         data.setdefault("invalidation_events",[])
         # Admin authority bootstrapped only at init (REV010-005).
         try: ensure_admin(data,getattr(self,"_admin_id","admin"))
@@ -143,6 +145,11 @@ class Engine:
             t.setdefault("criteria_hash",data["criteria_hash"])
             t.setdefault("criteria_version",data["criteria_version"])
             t.setdefault("human_approval_required",False)
+            t.setdefault("confirmation_required",
+                         bool((t.get("task_contract") or {}).get(
+                             "confirmation_required"))
+                         if isinstance(t.get("task_contract"),dict)
+                         else False)
             t.setdefault("requires_real",False); t.setdefault("acceptance_criteria",None)
             t.setdefault("stale_criteria",False); t.setdefault("stale_evidence_hashes",[])
             t.setdefault("compatibility_review",None); t.setdefault("chain_evidence",True); t.setdefault("evidence_generation",0)
@@ -356,10 +363,12 @@ class Engine:
         if not entries:
             agents=self.state.get("agents") or {}
             if any(not (isinstance(v,dict) and v.get("role")=="admin") for v in agents.values()) \
-                    or self.state.get("decisions") or self.state.get("human_decisions"):
+                    or self.state.get("decisions") or self.state.get("human_decisions") \
+                    or self.state.get("confirmations"):
                 raise EngineError("state records without evidence chain: forged state (IV-021)")
             return
         registered={}; revoked=set(); chain_decisions={}; chain_human={}
+        chain_confirmations={}
         criteria_events=[]; chain_contract_hashes={}
         for e in entries:
             detail=e.get("detail") or {}
@@ -374,6 +383,10 @@ class Engine:
                 hrec=detail.get("human_decision_record")
                 if isinstance(hrec,dict) and hrec.get("decision_id"):
                     chain_human[hrec["decision_id"]]=hrec
+            elif e.get("event")=="confirmation_recorded":
+                rec=detail.get("confirmation_record")
+                if isinstance(rec,dict) and rec.get("decision_id"):
+                    chain_confirmations[rec["decision_id"]]=rec
             elif e.get("event")=="criteria_changed":
                 criteria_events.append(detail)
             elif e.get("event")=="workflow_submitted":
@@ -404,6 +417,8 @@ class Engine:
             raise EngineError("decision records state/chain mismatch: forged or deleted decision record (IV-021)")
         if (self.state.get("human_decisions") or {})!=chain_human:
             raise EngineError("human-decision records state/chain mismatch: forged or deleted record (IV-021)")
+        if (self.state.get("confirmations") or {})!=chain_confirmations:
+            raise EngineError("confirmation records state/chain mismatch: forged or deleted confirmation (REV029-001 probe)")
         version=self.state.get("criteria_version",1)
         if isinstance(version,int) and version>1:
             if not criteria_events or criteria_events[-1].get("criteria_version")!=version \
@@ -575,7 +590,9 @@ class Engine:
         for s in specs:
             for d in s.get("deps",[]):
                 if d not in known: raise EngineError(f"unknown dependency: {d}")
-            for k in ("requires_real","human_approval_required"):
+            for k in ("requires_real","human_approval_required",
+                      "confirmation_required","mandatory_confirmation",
+                      "confirmation_gate"):
                 if k in s and not isinstance(s[k],bool):
                     raise EngineError(f"spec {k} must be boolean")
         graph={s["id"]:list(s.get("deps",[])) for s in specs}; state={}
@@ -606,6 +623,16 @@ class Engine:
                     "acceptance_criteria (REV021-003)",
                     code="I02",reason="task_contract_conflict",
                     operation="submit_workflow")
+        _conf_values=[sp[k] for k in ("confirmation_required",
+                                      "mandatory_confirmation",
+                                      "confirmation_gate") if k in sp]
+        if _conf_values and any(v is not _conf_values[0]
+                                for v in _conf_values[1:]):
+            raise EngineError(
+                "contradictory confirmation_required declarations "
+                "in spec (REV029-001 probe)",code="I02",
+                reason="task_contract_conflict",
+                operation="submit_workflow")
         req=sp.get("required_outputs", sp.get("output_contract"))
         if "required_outputs" in sp and "output_contract" in sp \
                 and sp["required_outputs"]!=sp["output_contract"]:
@@ -623,14 +650,16 @@ class Engine:
                 acceptance_criteria=sp.get("acceptance_criteria"),
                 requires_real=sp.get("requires_real"),
                 human_approval_required=sp.get(
-                    "human_approval_required"))
+                    "human_approval_required"),
+                confirmation_required=(_conf_values[0]
+                                       if _conf_values else None))
         except InvariantError as e:
             raise _engine_error(e,"submit_workflow") from e
     def _spec_payload(self,workflow_key,specs):
         norm=[]
         for sp in specs:
             _contract=self._spec_contract(sp)
-            norm.append({"id":sp["id"],"title":sp["title"],"role":sp["role"],
+            _entry={"id":sp["id"],"title":sp["title"],"role":sp["role"],
                 "deps":sorted(sp.get("deps",[])),
                 "contract_id":sp.get("contract_id") or workflow_key,
                 "requires_real":_contract["requires_real"],
@@ -638,7 +667,10 @@ class Engine:
                 "acceptance_criteria":_contract["acceptance_criteria"],
                 "task_contract":_contract,
                 "required_outputs":_contract["required_outputs"],
-                "measurement":_contract["measurement"]})
+                "measurement":_contract["measurement"]}
+            if _contract.get("confirmation_required"):
+                _entry["confirmation_required"]=True
+            norm.append(_entry)
         return sorted(norm,key=lambda x:x["id"])
     def submit_workflow(self,workflow_key,specs,agent_id="orchestrator"):
         """Idempotent: same key+same requirements returns existing;
@@ -669,7 +701,10 @@ class Engine:
                             "acceptance_criteria":t.get("acceptance_criteria"),
                             "task_contract":t.get("task_contract") or {"version":1,"task_type":t.get("task_type"),"required_outputs":t.get("required_outputs"),"measurement":t.get("measurement"),"acceptance_criteria":t.get("acceptance_criteria"),"requires_real":t.get("requires_real",False),"human_approval_required":t.get("human_approval_required",False),"deps":sorted(d.split(":",1)[1] for d in t["deps"])},
                             "required_outputs":t.get("required_outputs"),
-                            "measurement":t.get("measurement")})
+                            "measurement":t.get("measurement"),
+                            **({"confirmation_required":True}
+                               if t.get("confirmation_required")
+                               else {})})
                     seen=_hash(sorted(legacy,key=lambda x:x["id"]))
                     self.state["workflow_specs"][workflow_key]=seen
                 if seen!=payload_hash:
@@ -695,6 +730,7 @@ class Engine:
                     "criteria_hash":self.state.get("criteria_hash"),
                     "criteria_version":self.state.get("criteria_version",1),
                     "human_approval_required":_contract["human_approval_required"],
+                    "confirmation_required":bool(_contract.get("confirmation_required")),
                     "requires_real":_contract["requires_real"],
                     "acceptance_criteria":_contract["acceptance_criteria"],
                     "stale_criteria":False,"stale_evidence_hashes":[],
@@ -742,6 +778,36 @@ class Engine:
                               "reason":_t.get("invalidated_reason")})
             return newly
         return self._locked(fn)
+    def record_confirmation(self,task_id,approver_id,statement,
+                            confirmed=None,expected_contract_hash=None,
+                            expected_criteria_hash=None,
+                            expected_criteria_version=None,
+                            decision_id=None):
+        """REV029-001 probe class fix: record a confirmation bound
+        to the task contract hash + current criteria, by a
+        registered human/approver distinct from the maker, in the
+        anchored chain in the same transaction. A confirmation
+        file or confirm-task output alone never authorises a
+        confirmation_required task; claim/complete/verify check
+        this record. Simulated approvers must be labelled as such
+        in the statement and are not human approval."""
+        self._require_task_id(task_id,"record_confirmation")
+        def fn():
+            try:
+                record=record_confirmation(
+                    self.state,task_id,approver_id,statement,
+                    confirmed=confirmed,
+                    expected_contract_hash=expected_contract_hash,
+                    expected_criteria_hash=expected_criteria_hash,
+                    expected_criteria_version=expected_criteria_version,
+                    decision_id=decision_id or uuid.uuid4().hex)
+            except InvariantError as e:
+                raise _engine_error(e,"record_confirmation") from e
+            self._append("confirmation_recorded",record["approver"],
+                         task_id,{"confirmation_record":
+                                  copy.deepcopy(record)})
+            return copy.deepcopy(record)
+        return self._locked(fn)
     def claim(self,task_id,agent_id,role,lease_seconds=300,reassessment=None):
         self._require_task_id(task_id,"claim")
         self._observe_invalidations()
@@ -767,6 +833,8 @@ class Engine:
                         failure=artifact_failure(_item,self.artifact_base)
                         if failure: break
                 if failure: raise EngineError(f"dependency {d} artifact invalidated: {failure}",code="I02",reason="dependency_artifact_invalidated",operation="claim",task_id=task_id,from_status=t["status"],to_status="running")
+            _conf=confirmation_failure(self.state,t,claimer_id=agent_id)
+            if _conf: raise EngineError(_conf[1],code="I01",reason=_conf[0],operation="claim",task_id=task_id,from_status=t["status"],to_status="running")
             status=t["status"]; expired=False
             if status=="running" and t.get("lease_expires") is not None and isinstance(t["lease_expires"],(int,float)) and math.isfinite(t["lease_expires"]) and t["lease_expires"]<time.time():
                 status="ready"; expired=True
@@ -827,6 +895,8 @@ class Engine:
             for d in t["deps"]:
                 if self.state["tasks"][d]["status"]!="verified":
                     raise EngineError(f"dependency not verified: {d}")
+            _conf=confirmation_failure(self.state,t)
+            if _conf: raise EngineError(_conf[1],code="I01",reason=_conf[0],operation="complete",task_id=task_id,from_status=t["status"],to_status="done")
             if t.get("rejected_output_hash") is not None and _hash(output)==t["rejected_output_hash"]:
                 raise EngineError("I06: resubmitted output is identical to rejected output (IV-002)", code="I06")
             probe=dict(t,output_hash=_hash(output),completed_lease_generation=t.get("lease_generation"))

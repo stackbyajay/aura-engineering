@@ -1,0 +1,38 @@
+contract v1 criteria frozen: engine criteria_version=2
+submitted ['practical024:clarify', 'practical024:confirm-v1', 'practical024:implement']
+practical024:clarify verified
+practical024:confirm-v1 verified
+implement claimed lease_generation=1 attempt=1 criteria_version=2
+$ gcc -std=c11 -Wall -Wextra -Werror -O2 -o logs/test_v1 src/v1/audio_ring.c src/test_v1.c
+exit_code=0
+$ ./logs/test_v1
+exit_code=0
+PASS init rejects non-power-of-two
+PASS init ok
+PASS pop empty fails
+PASS push 1..4 ok
+PASS available==capacity
+PASS push when full FAILS (v1)
+PASS dropped stays 0 (v1)
+PASS oldest preserved FIFO
+PASS wraparound push/pop
+PASS empty after drain
+v1 tests: 10/10 PASS
+MID-TASK POINT: v1 code/tests pass, implement NOT completed/verified; requirement change arrives next
+status {
+  "practical024:clarify": {
+    "stale_criteria": false,
+    "status": "verified"
+  },
+  "practical024:confirm-v1": {
+    "stale_criteria": false,
+    "status": "verified"
+  },
+  "practical024:implement": {
+    "stale_criteria": false,
+    "status": "running"
+  }
+}
+criteria_version 2 criteria_hash 8c700c6312f0ac0b0c8413764ccaf8122a53c475f17b8a8d9ed0d54f92aaab47
+chain_valid True
+exit_code=0

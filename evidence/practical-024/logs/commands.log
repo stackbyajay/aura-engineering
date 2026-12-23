@@ -1,0 +1,22 @@
+$ python3 run_assignment.py init
+exit_code=0
+$ python3 run_assignment.py change
+exit_code=0
+$ python3 run_assignment.py reconfirm
+exit_code=3
+# operator then created confirmation-v2.txt (SIMULATED approver)
+$ python3 run_assignment.py reconfirm
+exit_code=0
+$ python3 run_assignment.py finish
+exit_code=0
+$ python3 run_assignment.py restart
+exit_code=0
+$ python3 defect_repro.py
+exit_code=0
+$ python3 baseline/run_baseline.py 02-change-request.md
+exit_code=0
+$ gcc ... -o logs/test_v2_on_baseline src/v1/audio_ring.c src/test_v2.c && ./logs/test_v2_on_baseline  # see 09-baseline-v2-acceptance.log
+v2_acceptance_on_baseline_exit=1 (expected FAIL)
+$ make test
+exit_code=0
+$ credential-pattern-scan + sha256sum + git status  # see 11-supplementary.log

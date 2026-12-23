@@ -1,0 +1,47 @@
+date_utc=2026-12-23T13:33:34Z
+engineering-framework-v1.1
+baefcbf91b56a42ada6852cc8683734e3d33aea1
+?? evidence/practical-021/
+Python 3.12.3
+gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0
+$ curl -sS -m 3 http://localhost:11434/api/tags
+curl: (7) Failed to connect to localhost port 11434 after 0 ms: Couldn't connect to server
+
+HTTP 000
+curl_exit=7
+$ PYTHONPATH=../../src python3 -c OllamaClient.available + REAL mode
+ollama_available= False
+REAL mode: BLOCKED: REAL mode requires Ollama at localhost:11434; no mock downgrade
+python_exit=0
+$ PYTHONPATH=../../src python3 -m aura doctor
+PASS python 3.12.3
+doctor_exit=0
+$ PYTHONPATH=../../src AURA_STATE=state/cli-tasks.json python3 -m aura submit "Make a low-latency audio ring buffer."
+{
+  "id": "ecae1285728a",
+  "objective": "Make a low-latency audio ring buffer.",
+  "stages": [
+    "understand",
+    "research",
+    "architecture",
+    "implement",
+    "integrate",
+    "verify",
+    "release",
+    "retrospective"
+  ],
+  "roles": [
+    "product",
+    "research",
+    "engineering",
+    "verification"
+  ],
+  "acceptance": [
+    "tests pass",
+    "independent review",
+    "docs"
+  ],
+  "status": "planned",
+  "created": 1798032814
+}
+submit_exit=0

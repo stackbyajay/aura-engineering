@@ -1,0 +1,50 @@
+Packet028 failing-before evidence (2026-12-23, branch
+engineering-framework-v1.1, before this packet's fixes)
+
+REV028-001 C tests missing from packet:
+  git status showed evidence/PRACTICAL-021.md, PRACTICAL-024.md,
+  evidence/practical-021/ and evidence/practical-024/ all
+  untracked (??), so a branch/archive packet omitted
+  src/test_spsc_ring.c, src/test_v1.c and src/test_v2.c.
+  .gitignore "state/" also silently ignored
+  evidence/practical-*/state/state.json.
+  Sources existed locally and passed:
+    gcc -std=c11 -Wall -Wextra -Werror -O2 (all three) exit 0
+    test_spsc_ring exit 0 (RESULT PASS all tests)
+    test_v1 exit 0 (10/10 PASS), test_v2 exit 0 (13/13 PASS)
+
+REV029-001 "confirmation" (exact definition unavailable, parent
+label only; NOT invented, closure NOT claimed). Adversarial probe
+of the old convention (clarify -> confirm -> implement dependency
+tasks, driver file-existence check), real Engine, temp state:
+  1  implement before confirm verified
+     => BLOCKED dependency not verified (already fail-closed)
+  1b implement with no confirm task declared => running
+     (gate was opt-in by workflow shape only, nothing in contract)
+  2  confirm completed via Engine with empty output, no file
+     => implement claim running (BYPASS)
+  3a forged confirmation text "CONFIRMED by Ajay (forged)"
+     => implement claim running (BYPASS)
+  3b empty confirmation => implement claim running (BYPASS)
+  3c "REJECTED do not implement" => implement claim running (BYPASS)
+  4  confirmation bound to a different contract hash (0*64)
+     => implement claim running (BYPASS)
+  5  engineer claims confirm task / confirmer claims implement
+     => BLOCKED registered-role mismatch (already fail-closed)
+  6  criteria change after confirm verified, no re-confirm
+     => BLOCKED dependency not verified: confirm done+stale
+        (already fail-closed; same while implement running)
+  7  restart after forged confirmation
+     => implement claim running (forgery persisted)
+  7b state.json tamper confirm=verified, restart
+     => BLOCKED persisted-state invariant violations
+        (already fail-closed)
+
+Fix: immutable-contract confirmation_required gate enforced at
+claim/complete/approve by a chain-anchored confirmation record
+(registered human/approver, confirmed=True, non-empty statement,
+contract-hash + current criteria hash/version binding, maker
+separation, unique decision id). See
+tests/engineering/test_packet028_confirmation.py.
+Simulated approver remains labelled simulated; real Ollama
+NOT TESTED (curl localhost:11434 exit 7, unreachable).

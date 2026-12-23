@@ -1,4 +1,9 @@
 __pycache__/
 .env
-state/
+/state/
 *.pyc
+# Practical evidence: compiled test binaries and lock files are
+# rebuilt/recreated, never packet evidence (REV028-001). Evidence
+# state/ records ARE packet evidence and must stay trackable.
+evidence/practical-*/logs/test_*
+evidence/practical-*/state/state.lock

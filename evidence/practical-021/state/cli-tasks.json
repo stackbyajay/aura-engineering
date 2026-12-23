@@ -1,0 +1,29 @@
+[
+  {
+    "id": "ecae1285728a",
+    "objective": "Make a low-latency audio ring buffer.",
+    "stages": [
+      "understand",
+      "research",
+      "architecture",
+      "implement",
+      "integrate",
+      "verify",
+      "release",
+      "retrospective"
+    ],
+    "roles": [
+      "product",
+      "research",
+      "engineering",
+      "verification"
+    ],
+    "acceptance": [
+      "tests pass",
+      "independent review",
+      "docs"
+    ],
+    "status": "planned",
+    "created": 1798032814
+  }
+]

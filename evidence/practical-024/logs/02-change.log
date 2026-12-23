@@ -1,0 +1,56 @@
+change detected: digest a3a432a8b06be2d9eb377f3544af48cd9930d6c5b52925aa939d52929fd5610a != contract v1 digest 050dd5331921ef44ea9bdaa58c86589de9111b13632fb593441df268df0df81e
+change_origin: SIMULATED approver injected by operator, not Ajay, not a real user message
+restated goal v2: drop-oldest overflow + dropped counter; all else unchanged (03-contract-v2.md digest d2169bead1fbb9f57216c1b99a0bd73840b29717f179ce1e6fcc06a2925db8c5)
+invalidated v1 criteria: push-fails-when-full; oldest-preserved/never-overwrite; v1 test pass as evidence
+contract v2 criteria frozen: engine criteria_version=3
+status_after_criteria_change {
+  "practical024:clarify": {
+    "stale_criteria": true,
+    "status": "done"
+  },
+  "practical024:confirm-v1": {
+    "stale_criteria": true,
+    "status": "done"
+  },
+  "practical024:implement": {
+    "stale_criteria": true,
+    "status": "running"
+  }
+}
+criteria_version 3 criteria_hash 40647f2a0a0f5cbd8ea52427219d40eca6cb17aa53c9e6d297b644b8a77e049e
+INVALIDATION PASS: verified->done+stale, running implement stale
+OLD-COMPLETION PASS: completing superseded v1 implement rejected: dependency not verified: practical024:confirm-v1
+practical024:clarify re-verified as superseded historical record
+practical024:confirm-v1 re-verified as superseded historical record
+submitted ['practical024v2:restate-v2', 'practical024v2:reconfirm-v2', 'practical024v2:implement-v2']
+practical024v2:restate-v2 verified
+RECONFIRM GATE PASS: early implement-v2 claim rejected: dependency not verified: practical024v2:reconfirm-v2
+status {
+  "practical024:clarify": {
+    "stale_criteria": false,
+    "status": "verified"
+  },
+  "practical024:confirm-v1": {
+    "stale_criteria": false,
+    "status": "verified"
+  },
+  "practical024:implement": {
+    "stale_criteria": true,
+    "status": "running"
+  },
+  "practical024v2:implement-v2": {
+    "stale_criteria": false,
+    "status": "pending"
+  },
+  "practical024v2:reconfirm-v2": {
+    "stale_criteria": false,
+    "status": "pending"
+  },
+  "practical024v2:restate-v2": {
+    "stale_criteria": false,
+    "status": "verified"
+  }
+}
+criteria_version 3 criteria_hash 40647f2a0a0f5cbd8ea52427219d40eca6cb17aa53c9e6d297b644b8a77e049e
+chain_valid True
+exit_code=0

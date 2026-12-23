@@ -1,0 +1,26 @@
+$ grep -RInE credential-patterns evidence/PRACTICAL-024.md evidence/practical-024 (excluding state/, logs/test_* binaries, logs/10-existing-tests.log repo test names, this log)
+credential_scan_grep_exit=1 (1 = no matches)
+
+$ sha256sum artefacts
+e65b0f91004cd78fa54e3e24c7420635c2dd6297cbe39bcd5bd22a79b75a8aa0  evidence/PRACTICAL-024.md
+050dd5331921ef44ea9bdaa58c86589de9111b13632fb593441df268df0df81e  evidence/practical-024/01-contract-v1.md
+a3a432a8b06be2d9eb377f3544af48cd9930d6c5b52925aa939d52929fd5610a  evidence/practical-024/02-change-request.md
+d2169bead1fbb9f57216c1b99a0bd73840b29717f179ce1e6fcc06a2925db8c5  evidence/practical-024/03-contract-v2.md
+3f42c7fdb6c0971a24f15769c155e0411cfc333a311189c71d5031a00ff9454b  evidence/practical-024/confirmation-v1.txt
+9c9052d00c15a8060e9a343d53cb59dffed29f0e6ff83cbf3029b5ea8458f444  evidence/practical-024/confirmation-v2.txt
+f1a7ae7f361d4ed9708cc60895e7d342dae61fb7d11115f8c5d8e71d009ae41f  evidence/practical-024/defect_repro.py
+01cd426cff33c4bc4fd333fa931e393bc116565d436768fbeffca6728758ff0a  evidence/practical-024/run_assignment.py
+a9b4102cb6e88a9326270631d5224c88c306dbad81337124eb6888fd667b011a  evidence/practical-024/baseline/run_baseline.py
+4fdf045d1ba7ded1cc73734e18909e5f15ddb7901c303e5db1e7e3ff77f85b6a  evidence/practical-024/src/audio_ring.h
+1724b1b40d281e0e7fe9bde8c63a96e393d6477e8752fb89419f4844dacd7808  evidence/practical-024/src/v1/audio_ring.c
+c812a90b5a0d5bc66836fcb13925ad0d5c4cc08e1d5ed805e45e2f0654381f3f  evidence/practical-024/src/v2/audio_ring.c
+0f8bad33676d5081c8e99cb47f342374bc465697d6464c4b32bb9a6c7cd8ae37  evidence/practical-024/src/test_v1.c
+458e6331d43a9a7e5865326e9074d698a781dd20c4ec342c29fdf4bb4e97d33b  evidence/practical-024/src/test_v2.c
+235b128f03d78c0d8d4335efd621ec2d9a36404c3344c18d642efad4b65bba04  evidence/practical-024/state/state.json
+e1304573a30318bdd9682845380742d09c5a92f101d1aecb7249f9b0bd3d80ae  evidence/practical-024/state/evidence.jsonl
+
+$ git status --short
+?? evidence/PRACTICAL-021.md
+?? evidence/PRACTICAL-024.md
+?? evidence/practical-021/
+?? evidence/practical-024/

@@ -1,0 +1,36 @@
+$ gcc -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize=thread -pthread -o logs/test_spsc_threaded src/spsc_ring.c src/test_spsc_threaded.c
+tsan_gcc_exit=0
+$ ./logs/test_spsc_threaded
+FATAL: ThreadSanitizer: unexpected memory mapping 0x63b68cad4000-0x63b68cad5000
+tsan_test_exit=66
+$ ./logs/test_spsc_ring (standalone rerun)
+PASS reject_non_power_of_two_capacity
+PASS reject_null_storage
+PASS init_capacity_8
+PASS empty_at_init
+PASS pop_empty_fails
+PASS full_capacity_usable
+PASS push_full_fails_no_overwrite
+PASS fifo_order_after_full
+PASS pop_empty_after_drain
+PASS wraparound_interleaved_sequence_100k
+RESULT PASS all tests
+rerun_exit=0
+$ sha256sum src/* run_assignment.py 01-clarification.md confirmation.txt state/state.json state/evidence.jsonl
+c975dbe64b6dc5d41714bf3f96ab3462065777d0f7fc180942d4f9ca2462707f  src/spsc_ring.c
+65eccec504bbd37b60d43d7bce9da416e21838f1168316f8f8290726531cd98a  src/spsc_ring.h
+79ea3be81c2912cec4c01f8f0bb563c3b786c98d3c8467d6bb742d5a7ac50d35  src/test_spsc_ring.c
+1dbea3c57d693bdc390da151966049fc5d0fc4d7fc14b91c8d1574ec389b7d99  src/test_spsc_threaded.c
+a9ef707df48691c68f410284f3c83e1bab69ec1797028eb4ae259b762f18a3b8  run_assignment.py
+c2dd45a366997f040318eaca89ff6921707c1f85b905d5e06c5f906acb611641  01-clarification.md
+19b95580bc7d0271a7a4b4f54911a4c7f614c8fb5a83987b5f36c846bfb8daed  confirmation.txt
+e4f932bad0da91f6230073194f9c98d7f4069fb2f144026d3033e2551eb8e098  state/state.json
+d300a23c1c2505a41c93fdd0722fe26df506f048fd4a3c53a26fd6a80b1e8ce3  state/evidence.jsonl
+$ wc -l state/evidence.jsonl
+15 state/evidence.jsonl
+# TSan runtime blocked in this VM (exit 66, unexpected memory mapping); retry threaded test without sanitizer
+$ gcc -std=c11 -Wall -Wextra -Werror -O2 -pthread -o logs/test_spsc_threaded_plain src/spsc_ring.c src/test_spsc_threaded.c
+gcc_exit=0
+$ ./logs/test_spsc_threaded_plain
+RESULT PASS threaded_spsc_200k
+threaded_exit=0

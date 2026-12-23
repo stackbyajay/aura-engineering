@@ -1,0 +1,4 @@
+in-process statuses after criteria change: {'w:clarify': 'done', 'w:confirm': 'done', 'w:implement': 'running'}
+Engine has cancel wrapper: False
+DEFECT REPRODUCED: fresh Engine load rejected: persisted state violates invariants on load: [('I03', 'w:confirm active but dep w:clarify not verified'), ('I03', 'w:implement active but dep w:confirm not verified')]
+exit_code=0

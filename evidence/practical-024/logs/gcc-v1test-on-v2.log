@@ -1,0 +1,4 @@
+$ gcc -std=c11 -Wall -Wextra -Werror -O2 -o logs/test_v1_on_v2 src/v2/audio_ring.c src/test_v1.c
+exit_code=0
+--- stdout ---
+--- stderr ---
