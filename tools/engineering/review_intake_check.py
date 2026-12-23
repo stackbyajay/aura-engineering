@@ -225,9 +225,9 @@ CANONICAL_INTAKE_PINS = {
 # baseline + anchor) cannot update these.
 CANONICAL_REGISTRY_PINS = {
     "registry_anchor.json":
-        "dd8a3045650409e1147856629997ebf9f63c61710b097d2a65c1e6ff81498760",
+        "4859068cc7fd5eb8754e446802ecf26bb1cbc8885353b861bc946ff63442122d",
     "REGISTRY.md":
-        "6ace169b0a8cfa7264ed7f6717840db9ff37599f4ebcc054a2e931e5ab665da0",
+        "7c96bc5c383292b2a162c4d1a7be18cfb12b893243a71c96cd8b30552495414d",
 }
 
 # REV024-001 canonical history-note pins: ordered sha256 of each
@@ -265,6 +265,8 @@ CANONICAL_HISTORY_NOTE_PINS = (
     "b8a3f3a881404480e2053cfa487e5b272dc5ee8e272fc82cfdcf00a9ca7e5eb1",  # GOV-EVIDENCE-032 sync note
     "cc14bf3bbf7fecd69ffa7f791f1ddb4f8c92b0493e151df803ef2082bba5e033",  # GOV-EVIDENCE-033 sync note
     "9fd09030d015d7f7a2cd4ca4c62d826b8fb570b212b45026a080125e243b022d",  # GOV-EVIDENCE-034 sync note
+    # MUSE-EXEC-036 lane C registry sync note.
+    "18c4532d0688999cc1c5ede72c5ba964e491d1085c56e56e9a63d3160742b080",
 )
 
 # REV026-003 label-registered findings pending reviewer intake:
@@ -297,10 +299,10 @@ LABEL_REGISTERED_PENDING_INTAKE = {
     "REV033-001": "bab62587ce39b93cde8a2c37c3728022504204f0d170ff42a01449821b291e21",
     # GOV-EVIDENCE-033: REV034-001 exact definition supplied by
     # parent, durable intake receipt pending.
-    "REV034-001": "584c28adcea3591919cd1e021ce45f0e1ec97f80a69a893d2ff28011beeaaad3",
+    "REV034-001": "4a255325fe10e439a4821c2cf6fde960dae4b9e9bd497f24a864fe1b90edc7a7",
     # GOV-EVIDENCE-034: REV035-001 label only, exact definition
     # not supplied; REV034-001 residuals recorded.
-    "REV035-001": "000c7d1ca7bbf05a9257451c60999181a6d94e871bb41c2b1df2ec11685a07ec",
+    "REV035-001": "0137035b3010a76e5188acd038fb052799132ee5990ffef9570c20f17c5bc3f2",
 }
 
 
