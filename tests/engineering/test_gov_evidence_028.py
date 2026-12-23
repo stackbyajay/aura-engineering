@@ -221,7 +221,7 @@ class Rev028001FixtureAudit(unittest.TestCase):
         # Counts at GOV-EVIDENCE-028; coordinator sync updates
         # these deliberately with the registry.
         self.assertEqual((len(refs), len(aura), len(kri)),
-                         (204, 131, 73))
+                         (208, 134, 74))
         for fid, ref in aura:
             target = ROOT / ref["path"]
             self.assertTrue(target.is_file(), (fid, ref))
@@ -232,7 +232,7 @@ class Rev028001FixtureAudit(unittest.TestCase):
                     (fid, ref))
         with_refs = sum(bool(f.get("fixture_refs"))
                         for f in self.registry["findings"])
-        self.assertEqual(with_refs, 132)
+        self.assertEqual(with_refs, 134)
         self.assertEqual(
             len(self.registry["findings"]) - with_refs, 2)
 

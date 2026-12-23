@@ -2158,6 +2158,42 @@
    "fixture_refs": [],
    "source": "OBS027 parent label (exact definition pending)",
    "disposition_reason": "OPEN: exact OBS027/GOV-REV-027 definitions must be supplied via reviews/intake before closure can be claimed; packet026 instead fixes adjacent bypasses of packet025 fixes reproduced independently in both repos"
+  },
+  {
+   "id": "REV029-001",
+   "definition": "AURA practical confirmation accepts explicit rejection (exact GOV-REV-029 definition; durable reviewer intake receipt still pending) - driver checks confirmation-file existence without affirmative consent; empty file proceeds and a 'REJECTED - do not implement' file resulted in verified implementation; required structured approval with authorised identity, explicit decision and current contract digest, rejecting empty/negative/stale/unauthorised; fixed: engine confirmation gate (packet028) plus all practical drivers 021/024/027 use structured JSON validator src/aura/confirmation_file.py with record_confirmation wiring, 27 rejection cases/gate tests in tests/engineering/test_rev029_drivers.py, failing-before evidence/rev029-drivers-failing-before.txt; simulated approver only, human authentication NOT established; coordinator sync GOV-EVIDENCE-029 registers finding, closure not claimed pending independent re-score",
+   "severity": "P1",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_rev029_drivers.py (AURA), test_packet028_confirmation.py (AURA), REV029-001",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_rev029_drivers.py"
+    },
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_packet028_confirmation.py"
+    }
+   ],
+   "source": "GOV-REV-029 exact definition (durable intake receipt pending)"
+  },
+  {
+   "id": "REV030-001",
+   "definition": "dependency detection (label only; exact GOV-REV-030 definition unavailable and not invented, severity provisional pending exact definition) - class probe fixed both repos: KRI gate had no task-graph dependency check (added DEP001), AURA F28 narrow, AURA Engine alias/malformed deps silently dropped/reinterpreted, import detection dynamic/subdir gaps both repos; tests KRI tests/engineering/test_dep_detection.py (7) and AURA tests/engineering/test_dep_detection.py (10 new), failing-before evidence/dep-detection-failing-before.txt both repos; coordinator sync GOV-EVIDENCE-029 registers label finding, exact definition and durable intake still pending, closure NOT claimed",
+   "severity": "P1",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_dep_detection.py (KRI), test_dep_detection.py (AURA), REV030-001",
+   "fixture_refs": [
+    {
+     "repo": "KRI",
+     "path": "tests/engineering/test_dep_detection.py"
+    },
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_dep_detection.py"
+    }
+   ],
+   "source": "GOV-REV-030 parent label 'dependency detection' (exact definition pending); REV030 label only (pending intake)"
   }
  ],
  "superseded_history": [
@@ -2378,6 +2414,7 @@
   "GOV-EVIDENCE-026 (AURA side): REV024-001/002 + REV025-001 + REV026-001/003 registered individually FIXED_PENDING_VERIFICATION from labels only (exact reviewer definitions unavailable, not invented; label definitions pinned in review_intake_check LABEL_REGISTERED_PENDING_INTAKE pending reviewer intake; aggregate REV024/REV025 placeholders preserved in superseded_history; REV023 remains DEFINITION_PENDING/OPEN). History notes digest-pinned append-only and baseline record hashes verified (REV024-001). Coordinator cross-repo (KRI) sync pending.",
   "GOV-EVIDENCE-025 coordinator registry sync (REV026-003): diverged KRI/AURA registries (130 findings each; KRI-only REV026-002, AURA-only REV026-001) merged into one canonical byte-identical registry, 131 findings; REV024-001/002, REV025-001, REV026-003 union definitions preserving both reproduced behaviours, severity the higher of the two provisional severities; exact GOV-REV-024/025/026 definitions unavailable, labels only, not invented, closure not claimed, REVIEW PENDING; history_notes keep shared prefix plus both KRI-side and AURA-side notes plus this sync note, append-only pins updated deliberately in both checkers; REV024/REV025 aggregates preserved in superseded_history (union).",
   "GOV-EVIDENCE-026 coordinator registry sync: REV027 aggregate registered OPEN/DEFINITION_PENDING from parent label OBS027 (exact definitions unavailable in any accessible source, not invented, closure not claimed); adjacent-bypass fixes to packet025 label fixes landed KRI 4151b55 and AURA 5030f3d with permanent regression tests; AURA label pin expanded to full-record digest; canonical registry 132 findings byte-identical KRI/AURA; REVIEW PENDING",
-  "GOV-EVIDENCE-027 coordinator registry sync: REV028-001 missing tests and REV028-002 registry prose registered individually FIXED_PENDING_VERIFICATION from parent labels (exact GOV-REV-028 definitions unavailable, not invented, closure not claimed), REV026-003 regeneration canonical byte-identical both repos, AURA fixture_refs added for ref-less findings, canonical registry 134 findings byte-identical KRI/AURA, pins updated deliberately in both checkers; practical focus KRI benchmark 8->16 real ASoC patches deterministic (checkpatch/apply/build BLOCKED/NOT TESTED for new 8) and AURA PRACTICAL-027 graded assignment (real Ollama BLOCKED); REVIEW PENDING"
+  "GOV-EVIDENCE-027 coordinator registry sync: REV028-001 missing tests and REV028-002 registry prose registered individually FIXED_PENDING_VERIFICATION from parent labels (exact GOV-REV-028 definitions unavailable, not invented, closure not claimed), REV026-003 regeneration canonical byte-identical both repos, AURA fixture_refs added for ref-less findings, canonical registry 134 findings byte-identical KRI/AURA, pins updated deliberately in both checkers; practical focus KRI benchmark 8->16 real ASoC patches deterministic (checkpatch/apply/build BLOCKED/NOT TESTED for new 8) and AURA PRACTICAL-027 graded assignment (real Ollama BLOCKED); REVIEW PENDING",
+  "GOV-EVIDENCE-029 coordinator registry sync: REV029-001 exact GOV-REV-029 confirmation-rejection finding (P1) and REV030-001 label-only dependency detection registered individually FIXED_PENDING_VERIFICATION (REV029 durable intake receipt pending, simulated approver only, human authentication NOT established; REV030 exact definition unavailable, not invented, closure NOT claimed), canonical registry 136 findings byte-identical KRI/AURA, pins updated deliberately in both checkers; REVIEW PENDING, practical NOT QUALIFIED, not merged/deployed"
  ]
 }

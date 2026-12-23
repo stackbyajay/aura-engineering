@@ -61,8 +61,10 @@ CANONICAL_MD_SOURCE_LINE = (
     'GOV-EVIDENCE-026 adjacent-bypass fixes and REV027/OBS027 '
     'DEFINITION_PENDING (132 findings) + GOV-EVIDENCE-027 label-only '
     'REV028-001/002 missing-tests/registry-prose and REV026-003 '
-    'regeneration (134 findings, byte-identical KRI/AURA, exact '
-    'definitions pending reviewer intake, closure not claimed). '
+    'regeneration (134 findings) + GOV-EVIDENCE-029 exact REV029-001 '
+    'confirmation-rejection and label-only REV030-001 dependency '
+    'detection (136 findings, byte-identical KRI/AURA, durable intake '
+    'pending, REV030 exact definition pending, closure not claimed). '
     'Status FIXED_PENDING_VERIFICATION until independent re-score; '
     'OPEN = fix not yet present/verified or definition pending.')
 CANONICAL_MD_SUPERSEDED_HEADING = (
