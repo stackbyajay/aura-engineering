@@ -295,6 +295,89 @@ except InvariantError as e:
         (e.code, e.reason, e.operation)
     assert "work" not in m.state["tasks"]
 """},
+    {"id": "M13-REV018-001-intake-pin",
+     "file": "tools/engineering/review_intake_check.py",
+     "old": '        if digest is not None and digest != pin["report_sha256"]:',
+     "new": '        if False and digest is not None and digest != pin["report_sha256"]:',
+     "probe": """
+import hashlib, json, pathlib
+from review_intake_check import check
+root = pathlib.Path(".")
+(root / "reviews/findings").mkdir(parents=True)
+d = root / "reviews/intake/GOV-REV-016"; d.mkdir(parents=True)
+report = "REV016-001 (P0): substituted\\nREV016-002 (P0): x\\n" \\
+    "REV016-003 (P0): x\\nREV016-004 (P1): x\\n"
+(d / "report.md").write_text(report)
+mir = [{"id": f"MIR-00{i}", "mandatory": True, "enabled": True}
+       for i in range(1, 6)]
+(d / "intake.json").write_text(json.dumps(
+    {"review_id": "GOV-REV-016", "score": 78, "report": "report.md",
+     "report_sha256": hashlib.sha256(report.encode()).hexdigest(),
+     "findings": [{"id": f"REV016-00{i}",
+                   "severity": "P1" if i == 4 else "P0",
+                   "definition": "substituted"} for i in range(1, 5)],
+     "mandatory_independent_review_requirements": mir}))
+(root / "reviews/findings/registry.json").write_text(json.dumps(
+    {"findings": [{"id": f"REV016-00{i}"} for i in range(1, 5)]}))
+failures = check(root)
+assert any("coordinated report+digest" in f for f in failures), \\
+    "PROBE_ASSERT:M13-REV018-001-intake-pin"
+"""},
+    {"id": "M14-REV018-002-mandatory-minimum",
+     "file": "tools/engineering/review_intake_check.py",
+     "old": "    missing = [r for r in CANONICAL_MANDATORY_REQUIREMENTS\n"
+            "               if r not in seen]",
+     "new": "    missing = []",
+     "probe": """
+import hashlib, json, pathlib
+from review_intake_check import check
+root = pathlib.Path(".")
+(root / "reviews/findings").mkdir(parents=True)
+d = root / "reviews/intake/GOV-REV-016"; d.mkdir(parents=True)
+report = "REV016-001 (P0): x\\n"
+(d / "report.md").write_text(report)
+(d / "intake.json").write_text(json.dumps(
+    {"review_id": "GOV-REV-016", "score": 78, "report": "report.md",
+     "report_sha256": hashlib.sha256(report.encode()).hexdigest(),
+     "findings": [{"id": "REV016-001", "severity": "P0",
+                   "definition": "x"}],
+     "mandatory_independent_review_requirements":
+         [{"id": "MIR-001", "mandatory": True, "enabled": True}]}))
+(root / "reviews/findings/registry.json").write_text(json.dumps(
+    {"findings": [{"id": "REV016-001"}]}))
+failures = check(root)
+assert any("cannot be" in f and "emptied or weakened" in f
+           for f in failures), \\
+    "PROBE_ASSERT:M14-REV018-002-mandatory-minimum"
+"""},
+    {"id": "M15-REV018-003-path-containment",
+     "file": "tools/engineering/review_intake_check.py",
+     "old": "            if path.is_symlink() or not path.is_file() \\\n"
+            "                    or not _contained(path, review_dir.resolve()):",
+     "new": "            if False:",
+     "probe": """
+import hashlib, json, pathlib
+from review_intake_check import check
+root = pathlib.Path(".")
+(root / "reviews/findings").mkdir(parents=True)
+d = root / "reviews/intake/GOV-REV-016"; d.mkdir(parents=True)
+report = "REV016-001 (P0): x\\n"
+outside = root / "outside.md"; outside.write_text(report)
+(d / "report.md").symlink_to(outside.resolve())
+mir = [{"id": f"MIR-00{i}", "mandatory": True, "enabled": True}
+       for i in range(1, 6)]
+(d / "intake.json").write_text(json.dumps(
+    {"review_id": "GOV-REV-016", "score": 78, "report": "report.md",
+     "report_sha256": hashlib.sha256(report.encode()).hexdigest(),
+     "findings": [{"id": "REV016-001", "severity": "P0",
+                   "definition": "x"}],
+     "mandatory_independent_review_requirements": mir}))
+(root / "reviews/findings/registry.json").write_text(json.dumps(
+    {"findings": [{"id": "REV016-001"}]}))
+failures = check(root)
+assert any("symlink" in f for f in failures), \\
+    "PROBE_ASSERT:M15-REV018-003-path-containment"
+"""},
 ]
 
 

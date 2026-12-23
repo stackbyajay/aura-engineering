@@ -106,6 +106,13 @@ def _artifact_content_failure(parsed, _depth=0):
 STATUSES = {"PASS","FAIL","ERROR","BLOCKED","SKIPPED","NOT_TESTED","TIMED_OUT","CANCELLED","UNVERIFIED","NOT_APPLICABLE"}
 FRAMEWORK_VERSION = "1.1.0"
 GO_VERDICTS = ("GO", "PASS", "COMPLETE")
+# REV018-002 canonical minimum mandatory independent-review
+# requirements; must stay identical to
+# review_intake_check.CANONICAL_MANDATORY_REQUIREMENTS (sync is
+# asserted by test_gov_evidence_018; the gate may not import the
+# intake checker -- dependency_check gate independence).
+CANONICAL_MANDATORY_REQUIREMENTS = (
+    "MIR-001", "MIR-002", "MIR-003", "MIR-004", "MIR-005")
 
 def validate(m, base_dir=None):
     """Return list of (code, message) violations."""
@@ -131,6 +138,76 @@ def validate(m, base_dir=None):
                 if not isinstance(it, dict):
                     v.append(("DEF002", f"{key}[{i}] must be an object"))
     if v: return v
+
+    # ---- REV018-002 mandatory independent review cannot be
+    # neutralised: explicitly disabling it (review_required=false
+    # or any canonical-key variant, non-bool included) is a
+    # violation whatever the verdict/review state; a declared
+    # mandatory-requirements list must carry the canonical minimum
+    # MIR-001..MIR-005, each mandatory and enabled -- emptied,
+    # omitted-from-list or weakened requirements fail closed.
+    _disable_keys = {"review_required", "independent_review_required",
+                     "mandatory_independent_review",
+                     "independent_review_mandatory",
+                     "mandatory_review", "review_mandatory"}
+    def _scan_disable(node, where, depth=0):
+        # explicit disabling anywhere in the manifest structure,
+        # not only at the top level / review section
+        if depth > 20:
+            return
+        if isinstance(node, dict):
+            for _k, _val in node.items():
+                if _canon_key(_k) in _disable_keys and _val is not True:
+                    v.append(("REV018-002",
+                              f"{where} {_k}={_val!r} explicitly "
+                              "disables mandatory independent "
+                              "review; not accepted"))
+                _scan_disable(_val, where, depth + 1)
+        elif isinstance(node, list):
+            for _item in node:
+                _scan_disable(_item, where, depth + 1)
+    _scan_disable(m, "manifest")
+    for _k, _val in review.items():
+        if _canon_key(_k) in {"required", "mandatory", "enabled"} \
+                and _val is not True:
+            v.append(("REV018-002",
+                      f"review {_k}={_val!r} explicitly disables "
+                      "mandatory independent review; not accepted"))
+    if "mandatory_independent_review_requirements" in m:
+        _reqs = m["mandatory_independent_review_requirements"]
+        if not isinstance(_reqs, list) or not _reqs:
+            v.append(("REV018-002",
+                      "mandatory_independent_review_requirements "
+                      "emptied/disabled; canonical minimum "
+                      f"{list(CANONICAL_MANDATORY_REQUIREMENTS)} "
+                      "cannot be neutralised"))
+        else:
+            _seen = {}
+            for _e in _reqs:
+                if not isinstance(_e, dict) \
+                        or not isinstance(_e.get("id"), str):
+                    v.append(("REV018-002",
+                              "mandatory requirement entries must be "
+                              "objects with a string id"))
+                    continue
+                if _e["id"] in _seen:
+                    v.append(("REV018-002",
+                              f"duplicate mandatory requirement "
+                              f"{_e['id']}"))
+                _seen[_e["id"]] = _e
+                if _e.get("mandatory") is not True \
+                        or _e.get("enabled") is not True:
+                    v.append(("REV018-002",
+                              f"mandatory independent-review "
+                              f"requirement {_e['id']} disabled/"
+                              "weakened; not accepted"))
+            _missing = [r for r in CANONICAL_MANDATORY_REQUIREMENTS
+                        if r not in _seen]
+            if _missing:
+                v.append(("REV018-002",
+                          f"mandatory independent-review "
+                          f"requirements {_missing} missing; "
+                          "canonical minimum cannot be weakened"))
 
     # ---- REV009/IV hardening: unicode identity + type confusion ----
     # IV-001: NFKC + zero-width stripping for every identity field, so a

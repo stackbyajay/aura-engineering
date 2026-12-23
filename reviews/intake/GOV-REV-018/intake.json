@@ -1,0 +1,50 @@
+{
+ "findings": [
+  {
+   "definition": "review-intake authenticity and canonical definition substitution. Independently reproduced: both intake checkers accepted coordinated substitution of reviewer report, finding definitions and digests, and accepted downgrading a P0 finding to P1. AURA accepted an arbitrary replacement finding definition.",
+   "id": "REV018-001",
+   "severity": "P0"
+  },
+  {
+   "definition": "mandatory independent-review requirements can be neutralised. AURA accepted explicitly disabling mandatory independent-review requirements.",
+   "id": "REV018-002",
+   "severity": "P0"
+  },
+  {
+   "definition": "intake path containment and malformed-record handling.",
+   "id": "REV018-003",
+   "severity": "P1"
+  }
+ ],
+ "mandatory_independent_review_requirements": [
+  {
+   "enabled": true,
+   "id": "MIR-001",
+   "mandatory": true
+  },
+  {
+   "enabled": true,
+   "id": "MIR-002",
+   "mandatory": true
+  },
+  {
+   "enabled": true,
+   "id": "MIR-003",
+   "mandatory": true
+  },
+  {
+   "enabled": true,
+   "id": "MIR-004",
+   "mandatory": true
+  },
+  {
+   "enabled": true,
+   "id": "MIR-005",
+   "mandatory": true
+  }
+ ],
+ "report": "report.md",
+ "report_sha256": "453cc6816240289369d4fd7fc100a3e4a29fb3ea63bdd6b015b655e77d4e5353",
+ "review_id": "GOV-REV-018",
+ "score": 77
+}

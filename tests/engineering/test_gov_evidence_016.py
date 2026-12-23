@@ -398,26 +398,40 @@ class Rev016004ReviewIntake(unittest.TestCase):
         self.assertIn("engineering-check: dependency-check "
                       "review-intake-check", makefile)
 
+    # REV018-001: synthetic roots must carry the canonical pinned
+    # intake records (invented definitions are now rejected), so
+    # the fixture copies the real reviews/intake tree.
+    _EXACT = (["REV016-00%d" % i for i in range(1, 5)]
+              + ["REV017-00%d" % i for i in range(1, 4)]
+              + ["REV018-00%d" % i for i in range(1, 4)])
+
     def _root(self, d, registry_ids, intake_findings=None,
-              report_text=None, digest=None):
+              report_text=None, digest=None, drop=()):
+        import shutil
         p = pathlib.Path(d)
         (p / "reviews/findings").mkdir(parents=True)
-        (p / "reviews/intake/GOV-REV-016").mkdir(parents=True)
-        report = report_text or "".join(
-            f"{fid} ({sev}): x\n"
-            for fid, sev in (intake_findings
-                             or [("REV016-001", "P0")]))
-        (p / "reviews/intake/GOV-REV-016/report.md").write_text(report)
-        (p / "reviews/intake/GOV-REV-016/intake.json").write_text(
-            json.dumps({
-                "review_id": "GOV-REV-016", "report": "report.md",
-                "report_sha256": digest or hashlib.sha256(
-                    report.encode()).hexdigest(),
-                "findings": [{"id": fid, "severity": sev,
-                              "definition": "x"}
-                             for fid, sev in (intake_findings
-                                              or [("REV016-001",
-                                                   "P0")])]}))
+        shutil.copytree(ROOT / "reviews/intake",
+                        p / "reviews/intake")
+        for rev in drop:
+            shutil.rmtree(p / "reviews/intake" / rev)
+        if intake_findings is not None or report_text is not None \
+                or digest is not None:
+            intake_path = (p / "reviews/intake/GOV-REV-016"
+                           / "intake.json")
+            intake = json.loads(intake_path.read_text())
+            if intake_findings is not None:
+                canon = {f["id"]: f for f in intake["findings"]}
+                intake["findings"] = [
+                    dict(canon[fid], severity=sev)
+                    for fid, sev in intake_findings]
+            if report_text is not None:
+                (intake_path.parent / "report.md").write_text(
+                    report_text)
+                intake["report_sha256"] = hashlib.sha256(
+                    report_text.encode()).hexdigest()
+            if digest is not None:
+                intake["report_sha256"] = digest
+            intake_path.write_text(json.dumps(intake))
         (p / "reviews/findings/registry.json").write_text(json.dumps(
             {"findings": [{"id": rid} for rid in registry_ids]}))
         return p
@@ -425,39 +439,43 @@ class Rev016004ReviewIntake(unittest.TestCase):
     def test_rev016_004_gate_fails_without_intake(self):
         # registry REV finding with no intake record
         with tempfile.TemporaryDirectory() as d:
-            root = self._root(d, ["REV016-001", "REV017-001"])
+            root = self._root(d, self._EXACT, drop=("GOV-REV-017",))
             failures = intake_check(root)
             self.assertTrue(any("REV017-001" in f and "lacks" in f
                                 for f in failures), failures)
         # aggregate placeholder without intake
         with tempfile.TemporaryDirectory() as d:
-            root = self._root(d, ["REV016-001", "REV017"])
+            root = self._root(
+                d, [r for r in self._EXACT
+                    if not r.startswith("REV017")] + ["REV017"],
+                drop=("GOV-REV-017",))
             self.assertTrue(any("REV017" in f
                                 for f in intake_check(root)))
         # inventory does not match registry REV ids (partial sync)
         with tempfile.TemporaryDirectory() as d:
             root = self._root(
-                d, ["REV016-001"],
+                d, ["REV016-001"] + [r for r in self._EXACT
+                                     if not r.startswith("REV016")],
                 intake_findings=[("REV016-001", "P0"),
                                  ("REV016-002", "P0")])
             self.assertTrue(any("does not match" in f
                                 for f in intake_check(root)))
         # stored report digest mismatch / report missing finding
         with tempfile.TemporaryDirectory() as d:
-            root = self._root(d, ["REV016-001"], digest="0" * 64)
+            root = self._root(d, self._EXACT, digest="0" * 64)
             self.assertTrue(any("digest" in f
                                 for f in intake_check(root)))
         with tempfile.TemporaryDirectory() as d:
-            root = self._root(d, ["REV016-001"],
+            root = self._root(d, self._EXACT,
                               report_text="nothing here\n")
             self.assertTrue(any("does not carry" in f
                                 for f in intake_check(root)))
         # positive controls: exact sync and aggregate-pending sync
         with tempfile.TemporaryDirectory() as d:
-            root = self._root(d, ["REV016-001", "REV015-001"])
+            root = self._root(d, self._EXACT + ["REV015-001"])
             self.assertEqual(intake_check(root), [])
         with tempfile.TemporaryDirectory() as d:
-            root = self._root(d, ["REV016"])
+            root = self._root(d, ["REV016", "REV017", "REV018"])
             self.assertEqual(intake_check(root), [])
         # CLI exit codes
         r = subprocess.run(

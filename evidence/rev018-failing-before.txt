@@ -1,0 +1,27 @@
+POSITIVE unmodified copy: ACCEPTED (failures=[])
+REV018-001 coordinated report+definition+digest substitution: ACCEPTED (failures=[])
+REV018-001 arbitrary replacement definition: ACCEPTED (failures=[])
+REV018-001 P0->P1 downgrade (coordinated): ACCEPTED (failures=[])
+REV018-002 intake independent_review_required=false + requirements=[]: ACCEPTED (failures=[])
+REV018-002 mandatory-requirements section stripped + digest updated: ACCEPTED (failures=[])
+REV018-002 quality_gate review_required=false (GO, review completed): [('DEF003', 'PASS evidence E1 not bound to acceptance criteria'), ('NEW002', 'completed/GO review missing review id'), ('REV009-002', 'PASS evidence E1 is a failed/not-tested execution: success=None is not boolean true'), ('REV009-005', 'GO manifest does not declare current evidence generation; decisions are unbound'), ('REV010-002', 'contradictory/incomplete evidence E1 cannot coexist with GO: success=None is not boolean true'), ('REV010-004', 'GO/completed review without a unique decision_id; decision identity is mandatory')]
+REV018-002 quality_gate review_required=false + review pending + CONDITIONAL GO: [('REV009-002', 'PASS evidence E1 is a failed/not-tested execution: success=None is not boolean true')]
+REV018-003 report=../../outside.md: rejected: ['GOV-REV-017: report must be a plain filename in the intake directory']
+REV018-003 report=<absolute path>: rejected: ['GOV-REV-017: report must be a plain filename in the intake directory']
+REV018-003 report.md symlink escaping intake dir: ACCEPTED (failures=[])
+REV018-003 intake dir symlink escaping reviews/intake: ACCEPTED (failures=[])
+REV018-003 intake.json symlink escaping intake dir: ACCEPTED (failures=[])
+REV018-003 duplicate JSON keys (severity P0,P3): rejected: ['REV017-001: stored reviewer report does not carry this finding id/severity; inventory and report disagree']
+REV018-003 review_id wrong type (int): CRASH TypeError: expected string or bytes-like object, got 'int'
+REV018-003 finding id wrong type (int): CRASH TypeError: expected string or bytes-like object, got 'int'
+REV018-003 missing score field: ACCEPTED (failures=[])
+REV018-003 score wrong type (str): ACCEPTED (failures=[])
+REV018-003 empty intake.json: rejected: ['/tmp/tmpe915kkqt/reviews/intake/GOV-REV-017/intake.json: malformed intake.json: Expecting value: line 1 column 1 (char 0)', 'registry finding REV017-001 lacks a review intake record (REV016-004)', 'registry finding REV017-002 lacks a review intake record (REV016-004)']
+REV018-003 non-JSON intake.json: rejected: ['/tmp/tmp3gk9l7p4/reviews/intake/GOV-REV-017/intake.json: malformed intake.json: Expecting value: line 1 column 1 (char 0)', 'registry finding REV017-001 lacks a review intake record (REV016-004)', 'registry finding REV017-002 lacks a review intake record (REV016-004)']
+REV018-003 findings wrong type (dict): rejected: ['GOV-REV-017: findings inventory must be a non-empty list', "GOV-REV-017: intake inventory [] does not match registry REV ids ['REV017-001', 'REV017-002', 'REV017-003']", 'registry finding REV017-001 lacks a review intake record (REV016-004)']
+REV018-003 unknown top-level field: ACCEPTED (failures=[])
+REV018-003 registry finding id wrong type (int): CRASH TypeError: expected string or bytes-like object, got 'int'
+POSITIVE good(): ACCEPTED (no violations)
+REV018-002 quality_gate good()+review_required=false: ACCEPTED (no violations)
+REV018-002 quality_gate good()+review_required=false+requirements=[]: ACCEPTED (no violations)
+REV018-003 duplicate JSON keys coordinated (severity P0,P1; P1 in report): ACCEPTED (failures=[])
