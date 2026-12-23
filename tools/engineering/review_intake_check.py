@@ -97,6 +97,13 @@ CANONICAL_INTAKE_PINS = {
             "REV018-002": ("P0", "e9d32c4a707be56e4aa2ad43bbc506abe6a1bf429020a30001555370368e6aaa"),
             "REV018-003": ("P1", "0d476d77338433f727fb0332a76b3ab6fc2f55a91ad1db87c7f5fdafbcb1e9bf"),
         }},
+    "GOV-REV-019": {"score": 79,
+        "report_sha256": "39bfe1df663a336397078c57c61d625cec991d7b82eefa37eef6683194677a01",
+        "findings": {
+            "REV019-001": ("P1", "f20742bc0357b201cd33e3f1b578f632d1f64d2c4c9b2324fd2abba4d19ad629"),
+            "REV019-002": ("P0", "74a52d898d1ba057a6b00a56b0f52cb0d2c533cde4db0616f39f82838e7fd218"),
+            "REV019-003": ("P0", "478afa1eeaf9ecde30fc9e75e86cb9380c1a77f624328a7f5685aaec7382be13"),
+        }},
 }
 
 _INTAKE_KEYS = {"review_id", "score", "report", "report_sha256",

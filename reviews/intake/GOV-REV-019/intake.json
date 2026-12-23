@@ -1,0 +1,50 @@
+{
+ "findings": [
+  {
+   "definition": "negative-probe qualification without established rejection \u2014 KRI validation block returned no violations for missing rejection result/reason/operation, NOT TESTED with unchanged snapshots, contradictory rejected=True, and changed task state outside the five tracked fields. Full end-to-end gate bypass remains to be confirmed against complete source. Also: KRI protected-state helper covers only five fields (task-status and evidence-anchor changes, identical conflicting aliases and blank protected fields accepted by helper).",
+   "id": "REV019-001",
+   "severity": "P1"
+  },
+  {
+   "definition": "immutable contract excludes critical acceptance and authority fields \u2014 AURA contract hash covers only version/task_type/required_outputs/measurement; materially different acceptance criteria produce the same normalised contract, and real-execution and mandatory human-approval requirements are omitted. Unknown qualification-critical fields must fail closed. Also: generic tasks without substantive contracts accepted.",
+   "id": "REV019-002",
+   "severity": "P0"
+  },
+  {
+   "definition": "wrong dependency can satisfy a source-task contract \u2014 AURA quality-gate predicate accepts any digest from the aggregated dependency set; digest from unrelated dependency B accepted in isolated execution, unknown digest and no declaration correctly rejected. Also: source_task not declared as a dependency accepted by source-binding helper.",
+   "id": "REV019-003",
+   "severity": "P0"
+  }
+ ],
+ "mandatory_independent_review_requirements": [
+  {
+   "enabled": true,
+   "id": "MIR-001",
+   "mandatory": true
+  },
+  {
+   "enabled": true,
+   "id": "MIR-002",
+   "mandatory": true
+  },
+  {
+   "enabled": true,
+   "id": "MIR-003",
+   "mandatory": true
+  },
+  {
+   "enabled": true,
+   "id": "MIR-004",
+   "mandatory": true
+  },
+  {
+   "enabled": true,
+   "id": "MIR-005",
+   "mandatory": true
+  }
+ ],
+ "report": "report.md",
+ "report_sha256": "39bfe1df663a336397078c57c61d625cec991d7b82eefa37eef6683194677a01",
+ "review_id": "GOV-REV-019",
+ "score": 79
+}
