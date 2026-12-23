@@ -63,6 +63,42 @@ rewriting the confirmation file to match a changed contract all
 raise ``ConfirmationBlocked``; the driver exits 3 BLOCKED with
 no state advance.  The approver remains SIMULATED (not Ajay);
 human authentication is NOT established by any of this.
+
+Packet032 approval-binding probe (parent named REV033-001 but
+supplied no exact definition; none is invented here and closure
+is NOT claimed): the chain above bound the confirmation to the
+contract document and the driver-supplied criteria, but not to
+the agent's restatement that preceded approval, nor to the
+criteria actually frozen in engine state.  Reproduced in temp
+copies at 4e43e7d (evidence/approval-binding-failing-before.txt):
+restate, then change the contract document and confirm with the
+updated contract digest, and confirmation succeeded in all three
+drivers (021/027 confirm, 024 reconfirm-v2) -- implementation
+was authorised against a contract that was never restated;
+weakening the driver criteria constant after restatement (021/
+027) or the engine global criteria (027, confirmation recorded
+under the weakened criteria, then a traceback) likewise passed
+the gate.  The confirmation therefore now also carries
+``restatement_digest`` -- the canonical hash of the verified
+clarify/restate task output, which itself records
+``restated_goal``, ``acceptance_criteria``, ``contract_digest``
+and ``criteria_digest`` -- and every gate (confirm via
+``validate_restatement_binding``/``record_from_file``, and
+claim/complete/verify/restart via
+``revalidate_recorded_confirmation``) revalidates the triple
+binding restatement digest + contract digest + criteria digest
+against the verified, chain-anchored restatement output and
+against the criteria frozen in engine state (global criteria
+when set, else the implement task's acceptance criteria, which
+must be a subset of the approved criteria).  Any mismatch --
+contract or criteria changed after restatement, confirmation
+rewritten to match, restatement output tampered, task/global
+criteria diverged -- raises ``ConfirmationBlocked``; the driver
+exits 3 BLOCKED with no state advance, and a fresh restatement
+plus fresh approval is required.  This is a digest binding, not
+a semantic check that restated prose faithfully paraphrases the
+contract document; that judgement remains the (simulated)
+approver's, and human authentication is NOT established.
 """
 import hashlib
 import json
@@ -70,9 +106,13 @@ import pathlib
 
 APPROVER = "simulated-approver"
 HUMAN_ROLES = {"human", "approver"}
+# Packet032 approval-binding probe tag.  REV033-001 was named by
+# the parent task with no exact definition supplied; do not
+# present this tag as that finding or as its closure.
+BINDING_TAG = "packet032 approval-binding"
 _KEYS = {"decision", "approver", "simulated", "statement",
          "task_id", "contract_file", "contract_digest",
-         "criteria_digest", "decision_id"}
+         "criteria_digest", "restatement_digest", "decision_id"}
 
 
 class ConfirmationBlocked(Exception):
@@ -95,6 +135,23 @@ def criteria_digest(criteria):
     ).hexdigest()
 
 
+def _canonical_hash(obj):
+    """Same hashing as aura.invariants._hash (stdlib only here)."""
+    return hashlib.sha256(
+        json.dumps(obj, sort_keys=True).encode()).hexdigest()
+
+
+def restatement_digest(output):
+    """Digest binding a confirmation to one exact restatement.
+
+    The canonical hash of the clarify/restate task output (the
+    same value the engine stores as that task's ``output_hash``),
+    so approving a restatement approves its exact restated goal,
+    acceptance criteria, contract digest and criteria digest.
+    """
+    return _canonical_hash(output)
+
+
 def _strict_object(pairs):
     obj = {}
     for key, value in pairs:
@@ -106,12 +163,21 @@ def _strict_object(pairs):
 
 def load_confirmation(path, *, task_id, contract_path, criteria,
                       decision_id, approver=APPROVER,
-                      maker_ids=(), verifier_ids=()):
+                      maker_ids=(), verifier_ids=(),
+                      expected_restatement_digest=None):
     """Validate a confirmation file against the current contract.
 
     Pure file check: touches no engine state, so a driver can run
-    it before creating/advancing any state.  Returns the parsed
-    confirmation dict; raises ConfirmationBlocked otherwise.
+    it before creating/advancing any state.  ``restatement_
+    digest`` must be present and well-formed (a confirmation
+    minted before the approval-binding fix, bound to no
+    restatement, never authorises); when the driver supplies
+    ``expected_restatement_digest`` -- recomputed from the
+    restatement it would record for the current contract and
+    criteria -- the file must match it exactly, so a contract or
+    criteria change after restatement blocks here even before
+    engine state is read.  Returns the parsed confirmation dict;
+    raises ConfirmationBlocked otherwise.
     """
     path = pathlib.Path(path)
     contract_path = pathlib.Path(contract_path)
@@ -201,22 +267,145 @@ def load_confirmation(path, *, task_id, contract_path, criteria,
                  f"BLOCKED: confirmation decision_id is "
                  f"{data['decision_id']!r}, not the expected "
                  f"{decision_id!r} for this gate")
+    digest = data["restatement_digest"]
+    if not isinstance(digest, str) or len(digest) != 64 \
+            or any(c not in "0123456789abcdef" for c in digest):
+        _blocked("restatement_mismatch",
+                 "BLOCKED: confirmation restatement_digest is "
+                 "missing/malformed; a confirmation bound to no "
+                 "restated requirements never authorises "
+                 "implementation", tag=BINDING_TAG)
+    if expected_restatement_digest is not None \
+            and digest != expected_restatement_digest:
+        _blocked("restatement_mismatch",
+                 "BLOCKED: confirmation restatement_digest does "
+                 "not match the restatement of the current "
+                 "contract+criteria; the contract or criteria "
+                 "changed after restatement (or the confirmation "
+                 "approves a different restatement) -- a fresh "
+                 "restatement and fresh approval are required",
+                 tag=BINDING_TAG)
     return data
 
 
+def _validate_criteria_state(state, task_id, criteria):
+    """Driver criteria vs criteria frozen in engine state.
+
+    The criteria a confirmation approves must be exactly the
+    engine global criteria when those are set (024/027), else
+    exactly the implement task's acceptance criteria (021), and
+    the implement task's own acceptance criteria must be drawn
+    from the approved criteria -- a driver constant, task state
+    and contract document that have diverged from each other
+    never authorise implementation.
+    """
+    tasks = state.get("tasks") or {}
+    task = tasks.get(task_id)
+    if not isinstance(task, dict):
+        _blocked("confirmation_malformed",
+                 f"BLOCKED: implement task {task_id!r} not in "
+                 "engine state", tag=BINDING_TAG)
+    task_criteria = task.get("acceptance_criteria")
+    if not isinstance(task_criteria, list) or not task_criteria \
+            or not all(isinstance(c, str) and c.strip()
+                       for c in task_criteria):
+        _blocked("criteria_mismatch",
+                 f"BLOCKED: implement task {task_id!r} has no "
+                 "substantive acceptance criteria in engine "
+                 "state", tag=BINDING_TAG)
+    if not set(task_criteria) <= set(criteria):
+        _blocked("criteria_mismatch",
+                 "BLOCKED: implement task acceptance criteria in "
+                 "engine state diverge from the criteria being "
+                 "approved; fresh restatement and approval under "
+                 "one criteria set are required", tag=BINDING_TAG)
+    global_criteria = state.get("criteria")
+    if global_criteria:
+        if list(criteria) != list(global_criteria) \
+                or state.get("criteria_hash") \
+                != criteria_digest(criteria):
+            _blocked("criteria_mismatch",
+                     "BLOCKED: criteria being approved diverge "
+                     "from the criteria frozen in engine state "
+                     "(global criteria changed after restatement "
+                     "or driver criteria weakened); fresh "
+                     "restatement and approval are required",
+                     tag=BINDING_TAG)
+    elif list(criteria) != list(task_criteria):
+        _blocked("criteria_mismatch",
+                 "BLOCKED: criteria being approved diverge from "
+                 "the implement task acceptance criteria frozen "
+                 "in engine state; fresh restatement and "
+                 "approval are required", tag=BINDING_TAG)
+
+
+def _validate_restatement(state, *, restatement_task_id,
+                          contract_digest_value,
+                          criteria_digest_value,
+                          expected_restatement_digest):
+    """Verified restatement output vs the approved triple digest."""
+    tasks = state.get("tasks") or {}
+    task = tasks.get(restatement_task_id)
+    if not isinstance(task, dict) \
+            or task.get("status") != "verified":
+        _blocked("restatement_mismatch",
+                 f"BLOCKED: restatement task "
+                 f"{restatement_task_id!r} is not verified in "
+                 "engine state; approval must follow a verified "
+                 "restatement of requirements", tag=BINDING_TAG)
+    output = task.get("output")
+    if not isinstance(output, dict) \
+            or task.get("output_hash") != _canonical_hash(output) \
+            or task.get("output_hash") \
+            != expected_restatement_digest:
+        _blocked("restatement_mismatch",
+                 "BLOCKED: recorded restatement does not match "
+                 "the restatement_digest being approved (the "
+                 "restatement was changed/tampered after it was "
+                 "verified, or the confirmation approves a "
+                 "different restatement); a fresh restatement "
+                 "and fresh approval are required",
+                 tag=BINDING_TAG)
+    goal = output.get("restated_goal")
+    if not isinstance(goal, str) or not goal.strip() \
+            or output.get("contract_digest") \
+            != contract_digest_value \
+            or output.get("criteria_digest") \
+            != criteria_digest_value \
+            or not isinstance(output.get("acceptance_criteria"),
+                              list) \
+            or criteria_digest(output["acceptance_criteria"]) \
+            != criteria_digest_value:
+        _blocked("restatement_mismatch",
+                 "BLOCKED: restated requirements/acceptance "
+                 "criteria do not match the contract+criteria "
+                 "being approved (contract or criteria changed "
+                 "after restatement); a fresh restatement and "
+                 "fresh approval are required", tag=BINDING_TAG)
+    return output
+
+
 def record_from_file(engine, path, *, task_id, contract_path,
-                     criteria, decision_id, approver=APPROVER,
-                     maker_ids=(), verifier_ids=()):
+                     criteria, decision_id, restatement_task_id,
+                     approver=APPROVER, maker_ids=(),
+                     verifier_ids=(), evidence_path=None):
     """Validate the file, then record it in the engine gate.
 
-    The file check runs first and touches no state.  The approver
-    must then be a registered, non-revoked human/approver in
-    engine state, and ``Engine.record_confirmation`` binds the
-    record to the task contract hash + current criteria
-    hash+version in the anchored chain.  Returns
-    ``(confirmation_dict, engine_record)``; raises
-    ConfirmationBlocked (no confirmation recorded, confirm task
-    not completed by the caller) on any failure.
+    The file check runs first and touches no state.  Before
+    anything is recorded, the approval-binding triple is checked
+    against live engine state: the verified restatement task's
+    anchored output must hash to the confirmation's
+    ``restatement_digest`` and record exactly the current
+    contract digest + criteria digest being approved, and those
+    criteria must equal the criteria frozen in engine state.
+    The approver must then be a registered, non-revoked
+    human/approver in engine state, and
+    ``Engine.record_confirmation`` binds the record to the task
+    contract hash + current criteria hash+version in the
+    anchored chain.  Returns ``(confirmation_dict,
+    engine_record)``; raises ConfirmationBlocked (no
+    confirmation recorded, confirm task not completed by the
+    caller) on any failure.
     """
     data = load_confirmation(
         path, task_id=task_id, contract_path=contract_path,
@@ -224,6 +413,18 @@ def record_from_file(engine, path, *, task_id, contract_path,
         approver=approver, maker_ids=maker_ids,
         verifier_ids=verifier_ids)
     status = engine.status()
+    _validate_criteria_state(status, task_id, criteria)
+    _validate_restatement(
+        status, restatement_task_id=restatement_task_id,
+        contract_digest_value=data["contract_digest"],
+        criteria_digest_value=data["criteria_digest"],
+        expected_restatement_digest=data["restatement_digest"])
+    if evidence_path is not None:
+        _check_chain_anchor(
+            evidence_path, None, decision_id, None, None,
+            restatement_task_id=restatement_task_id,
+            restatement_digest_value=data["restatement_digest"],
+            tag=BINDING_TAG)
     info = (status.get("agents") or {}).get(approver)
     if not isinstance(info, dict) or info.get("revoked") \
             or str(info.get("role", "")).strip().lower() \
@@ -253,13 +454,7 @@ def record_from_file(engine, path, *, task_id, contract_path,
     return data, record
 
 
-def _canonical_hash(obj):
-    """Same hashing as aura.invariants._hash (stdlib only here)."""
-    return hashlib.sha256(
-        json.dumps(obj, sort_keys=True).encode()).hexdigest()
-
-
-def _load_state(state):
+def _load_state(state, tag="REV031-001"):
     """State dict from a dict or a state.json path, read-only.
 
     Reading the file directly (never constructing Engine, whose
@@ -273,32 +468,35 @@ def _load_state(state):
         _blocked("confirmation_missing",
                  "BLOCKED: no recorded confirmation (engine "
                  f"state {path.name} absent); implementation "
-                 "not authorised", tag="REV031-001")
+                 "not authorised", tag=tag)
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, ValueError) as exc:
         _blocked("confirmation_malformed",
                  f"BLOCKED: engine state {path.name} unreadable "
                  f"({exc}); recorded confirmation cannot be "
-                 "revalidated", tag="REV031-001")
+                 "revalidated", tag=tag)
     if not isinstance(data, dict):
         _blocked("confirmation_malformed",
                  f"BLOCKED: engine state {path.name} is not an "
                  "object; recorded confirmation cannot be "
-                 "revalidated", tag="REV031-001")
+                 "revalidated", tag=tag)
     return data
 
 
 def _check_chain_anchor(evidence_path, recorded, decision_id,
-                        confirm_task_id, output_hash):
+                        confirm_task_id, output_hash,
+                        restatement_task_id=None,
+                        restatement_digest_value=None,
+                        tag="REV031-001"):
     path = pathlib.Path(evidence_path)
     if not path.is_file():
         _blocked("confirmation_missing",
                  "BLOCKED: evidence chain absent; recorded "
-                 "confirmation cannot be anchored",
-                 tag="REV031-001")
+                 "confirmation cannot be anchored", tag=tag)
     chain_record = None
     chain_output_hash = None
+    chain_restatement_hash = None
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
         for line in lines:
@@ -316,47 +514,113 @@ def _check_chain_anchor(evidence_path, recorded, decision_id,
             elif event.get("event") == "completed" \
                     and event.get("task_id") == confirm_task_id:
                 chain_output_hash = detail.get("output_hash")
+            elif event.get("event") == "completed" \
+                    and restatement_task_id is not None \
+                    and event.get("task_id") \
+                    == restatement_task_id:
+                chain_restatement_hash = detail.get("output_hash")
     except (OSError, UnicodeDecodeError, ValueError) as exc:
         _blocked("confirmation_malformed",
                  f"BLOCKED: evidence chain unreadable ({exc}); "
                  "recorded confirmation cannot be anchored",
-                 tag="REV031-001")
-    if chain_record != recorded:
+                 tag=tag)
+    if recorded is not None and chain_record != recorded:
         _blocked("confirmation_stale",
                  "BLOCKED: recorded confirmation does not match "
                  "the confirmation anchored in the evidence "
-                 "chain", tag="REV031-001")
-    if chain_output_hash != output_hash:
+                 "chain", tag=tag)
+    if confirm_task_id is not None \
+            and chain_output_hash != output_hash:
         _blocked("confirmation_stale",
                  "BLOCKED: confirm task output does not match "
                  "the output hash anchored in the evidence "
                  "chain; tampered anchored digests never "
-                 "authorise implementation", tag="REV031-001")
+                 "authorise implementation", tag=tag)
+    if restatement_task_id is not None \
+            and chain_restatement_hash \
+            != restatement_digest_value:
+        _blocked("restatement_mismatch",
+                 "BLOCKED: restatement output does not match "
+                 "the output hash anchored in the evidence "
+                 "chain; a tampered restatement (hash "
+                 "recomputed in state) never authorises "
+                 "implementation", tag=BINDING_TAG)
+
+
+def validate_restatement_binding(
+        state, confirmation_path, *, task_id,
+        restatement_task_id, contract_path, criteria,
+        decision_id, approver=APPROVER, maker_ids=(),
+        verifier_ids=(), evidence_path=None,
+        expected_restatement_digest=None):
+    """Pre-approval binding check, read-only (packet032).
+
+    Drivers run this before constructing ``Engine`` in the
+    confirm phase, so a restatement/contract/criteria mismatch
+    exits 3 BLOCKED with state bytes unchanged (no lease
+    recovery, no confirmation recorded, confirm task not
+    advanced): the confirmation file must validate against the
+    current contract+criteria, those criteria must equal the
+    criteria frozen in engine state, and the verified,
+    chain-anchored restatement output must hash to the
+    confirmation's ``restatement_digest`` while recording
+    exactly the contract+criteria digests being approved.
+    ``record_from_file`` repeats the state checks against live
+    engine status before recording.  Returns the confirmation
+    dict.
+    """
+    data = load_confirmation(
+        confirmation_path, task_id=task_id,
+        contract_path=contract_path, criteria=criteria,
+        decision_id=decision_id, approver=approver,
+        maker_ids=maker_ids, verifier_ids=verifier_ids,
+        expected_restatement_digest=expected_restatement_digest)
+    data_state = _load_state(state, tag=BINDING_TAG)
+    _validate_criteria_state(data_state, task_id, criteria)
+    _validate_restatement(
+        data_state, restatement_task_id=restatement_task_id,
+        contract_digest_value=data["contract_digest"],
+        criteria_digest_value=data["criteria_digest"],
+        expected_restatement_digest=data["restatement_digest"])
+    if evidence_path is not None:
+        _check_chain_anchor(
+            evidence_path, None, decision_id, None, None,
+            restatement_task_id=restatement_task_id,
+            restatement_digest_value=data["restatement_digest"],
+            tag=BINDING_TAG)
+    return data
 
 
 def revalidate_recorded_confirmation(
         state, confirmation_path, *, task_id, confirm_task_id,
-        contract_path, criteria, decision_id, approver=APPROVER,
-        maker_ids=(), verifier_ids=(), evidence_path=None):
-    """Freeze check: current contract+criteria vs the recorded
-    confirmation (REV031-001 exact).
+        restatement_task_id, contract_path, criteria,
+        decision_id, approver=APPROVER, maker_ids=(),
+        verifier_ids=(), evidence_path=None):
+    """Freeze + approval-binding check (REV031-001 + packet032).
 
     ``state`` is the engine state dict or the state.json path
     (read-only; call before constructing Engine so a blocked
     restart/claim advances no state, and again immediately
     before every claim/complete/verify).  When ``evidence_path``
-    is given, the recorded confirmation and the confirm task's
-    anchored output hash must also match the evidence chain
+    is given, the recorded confirmation, the confirm task's
+    anchored output hash and the restatement task's anchored
+    output hash must also match the evidence chain
     (``confirmation_recorded`` / ``completed`` events), so
-    tampering with the state output and recomputing its hash
+    tampering with a state output and recomputing its hash
     still blocks.  Raises
     ConfirmationBlocked -- driver exits 3 BLOCKED, no state
     advance -- when the contract file was modified or deleted
     after confirmation, the criteria changed, the recorded
     confirmation or its anchored confirm-task output is missing/
-    tampered, or the confirmation file no longer matches the
+    tampered, the confirmation file no longer matches the
     recorded approval (including rewriting it to match a changed
-    contract).  Returns the validated confirmation dict.
+    contract), or the restatement/criteria binding no longer
+    holds: the verified restatement output must still hash to
+    the approved ``restatement_digest`` (recorded in both the
+    confirmation file and the confirm task's anchored output)
+    and record exactly the current contract+criteria digests,
+    and those criteria must still equal the criteria frozen in
+    engine state.  Returns the validated confirmation dict.
     """
     contract_path = pathlib.Path(contract_path)
     if not contract_path.is_file():
@@ -429,10 +693,26 @@ def revalidate_recorded_confirmation(
                  "rewriting the confirmation to match a changed "
                  "contract never authorises implementation",
                  tag="REV031-001")
+    if output.get("restatement_digest") \
+            != data["restatement_digest"]:
+        _blocked("restatement_mismatch",
+                 "BLOCKED: confirmation file restatement_digest "
+                 "does not match the restatement recorded at "
+                 "confirmation; rewriting the confirmation to "
+                 "approve a different restatement never "
+                 "authorises implementation", tag=BINDING_TAG)
+    _validate_criteria_state(data_state, task_id, criteria)
+    _validate_restatement(
+        data_state, restatement_task_id=restatement_task_id,
+        contract_digest_value=current_digest,
+        criteria_digest_value=current_criteria,
+        expected_restatement_digest=data["restatement_digest"])
     if evidence_path is not None:
-        _check_chain_anchor(evidence_path, recorded, decision_id,
-                            confirm_task_id,
-                            confirm_task.get("output_hash"))
+        _check_chain_anchor(
+            evidence_path, recorded, decision_id,
+            confirm_task_id, confirm_task.get("output_hash"),
+            restatement_task_id=restatement_task_id,
+            restatement_digest_value=data["restatement_digest"])
     task = tasks.get(task_id)
     if recorded.get("confirmed") is not True \
             or recorded.get("task_id") != task_id \

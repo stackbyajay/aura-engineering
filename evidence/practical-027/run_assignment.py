@@ -31,6 +31,14 @@ REV031-001: crash-claim/finish first revalidate the current
 confirmation (before Engine construction, so a blocked restart
 advances no state), and again before claim/complete/verify;
 contract modified/deleted after confirmation exits 3 BLOCKED.
+Packet032 approval-binding: the confirmation also binds the
+verified clarify restatement digest + the criteria frozen in
+engine state; changing the contract or criteria after
+restatement and confirming with updated digests exits 3
+BLOCKED (fresh restatement + approval required), as does any
+restatement/criteria divergence at claim/complete/verify/
+restart.  (REV033-001 named without exact definition; closure
+not claimed.)
 Agent identities are operated by one operator: simulated
 distinct agents, not independent human/LLM review. No Ollama
 call is made (unreachable, BLOCKED; no mock substituted).
@@ -46,8 +54,10 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "src"))
 from aura.confirmation_file import (  # noqa: E402
-    ConfirmationBlocked, load_confirmation, record_from_file,
-    revalidate_recorded_confirmation)
+    ConfirmationBlocked, criteria_digest, load_confirmation,
+    record_from_file, restatement_digest,
+    revalidate_recorded_confirmation,
+    validate_restatement_binding)
 from aura.engine import Engine, EngineError, acceptance_binding  # noqa: E402
 
 STATE = HERE / "state" / "state.json"
@@ -98,11 +108,50 @@ def _confirm_kwargs():
                 verifier_ids=("agent-verifier",))
 
 
+def clarify_output():
+    """Exact restatement the clarify task records (packet032).
+
+    Deterministic in the current contract bytes + criteria, so
+    the confirm gate can recompute its digest.
+    """
+    contract = HERE / "02-contract.md"
+    def _safe(name):
+        path = HERE / name
+        return hashlib.sha256(
+            path.read_bytes() if path.is_file() else b""
+        ).hexdigest()
+    return {
+        "request_digest": _safe("00-request.md"),
+        "clarification_digest": _safe("01-clarification.md"),
+        "answers_origin": "SIMULATED approver, not Ajay",
+        "contract_digest": hashlib.sha256(
+            contract.read_bytes() if contract.is_file() else b""
+        ).hexdigest(),
+        "restated_goal":
+            "streaming parser, quarantine malformed "
+            "with line+reason, >10% exit 2",
+        "acceptance_criteria": list(CRITERIA),
+        "criteria_digest": criteria_digest(CRITERIA),
+    }
+
+
+def _expected_restatement():
+    return restatement_digest(clarify_output())
+
+
+def _load_gate():
+    return load_confirmation(
+        HERE / "confirmation.txt",
+        expected_restatement_digest=_expected_restatement(),
+        **_confirm_kwargs())
+
+
 def revalidate():
-    """REV031-001 freeze check; raises ConfirmationBlocked."""
+    """REV031-001 freeze + packet032 binding check."""
     return revalidate_recorded_confirmation(
         STATE, HERE / "confirmation.txt",
         confirm_task_id="practical027:confirm",
+        restatement_task_id="practical027:clarify",
         evidence_path=EVID, **_confirm_kwargs())
 
 
@@ -170,17 +219,7 @@ def phase_init():
     print("submitted", eng.submit_workflow(
         "practical027", SPECS, agent_id="agent-orchestrator"))
     complete_verify(eng, "practical027:clarify", "agent-product",
-                    "product", {
-                        "request_digest": digest("00-request.md"),
-                        "clarification_digest":
-                            digest("01-clarification.md"),
-                        "answers_origin":
-                            "SIMULATED approver, not Ajay",
-                        "contract_digest": digest("02-contract.md"),
-                        "restated_goal":
-                            "streaming parser, quarantine malformed "
-                            "with line+reason, >10% exit 2",
-                    })
+                    "product", clarify_output())
     try:
         eng.claim("practical027:implement", "agent-engineer",
                   "engineering")
@@ -193,10 +232,16 @@ def phase_init():
 
 
 def phase_confirm():
-    # Validate the file before touching engine state at all.
+    # Validate file + restatement/criteria binding read-only
+    # before constructing Engine: a contract/criteria change
+    # after restatement blocks with no state advance (packet032).
     try:
-        load_confirmation(HERE / "confirmation.txt",
-                          **_confirm_kwargs())
+        validate_restatement_binding(
+            STATE, HERE / "confirmation.txt",
+            restatement_task_id="practical027:clarify",
+            evidence_path=EVID,
+            expected_restatement_digest=_expected_restatement(),
+            **_confirm_kwargs())
     except ConfirmationBlocked as e:
         print(e)
         return 3
@@ -206,7 +251,9 @@ def phase_confirm():
         # any empty/REJECTED/stale/unauthorised/malformed file
         # blocks here, before the confirm task advances.
         data, record = record_from_file(
-            eng, HERE / "confirmation.txt", **_confirm_kwargs())
+            eng, HERE / "confirmation.txt",
+            restatement_task_id="practical027:clarify",
+            evidence_path=EVID, **_confirm_kwargs())
     except ConfirmationBlocked as e:
         print(e)
         return 3
@@ -227,11 +274,11 @@ def phase_confirm():
                             "SIMULATED approver file, not Ajay",
                         "contract_digest": data["contract_digest"],
                         "criteria_digest": data["criteria_digest"],
+                        "restatement_digest":
+                            data["restatement_digest"],
                         "decision_id": data["decision_id"],
                     },
-                        gate=lambda: load_confirmation(
-                            HERE / "confirmation.txt",
-                            **_confirm_kwargs()))
+                        gate=_load_gate)
     except ConfirmationBlocked as e:
         print(e)
         return 3

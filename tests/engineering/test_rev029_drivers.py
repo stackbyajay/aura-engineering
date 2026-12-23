@@ -80,6 +80,12 @@ def mutations(valid):
          variant(contract_digest="0" * 64)),
         ("stale criteria digest",
          variant(criteria_digest="0" * 64)),
+        ("missing restatement digest",
+         without("restatement_digest")),
+        ("wrong restatement digest",
+         variant(restatement_digest="0" * 64)),
+        ("malformed restatement digest",
+         variant(restatement_digest="not-a-digest")),
         ("wrong decision_id", variant(decision_id="replayed-1")),
         ("duplicate keys",
          '{"decision": "REJECTED", "decision": "APPROVED"}'),
@@ -348,6 +354,8 @@ class TrackedFixtures(unittest.TestCase):
                 self.assertEqual(data["approver"],
                                  "simulated-approver")
                 self.assertIs(data["simulated"], True)
+                self.assertRegex(data["restatement_digest"],
+                                 r"^[0-9a-f]{64}$")
 
 
 if __name__ == "__main__":

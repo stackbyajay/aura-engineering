@@ -1,0 +1,74 @@
+Packet032 approval-binding class probe -- failing-before evidence
+Base: HEAD 4e43e7d (branch engineering-framework-v1.1), temp copies of
+evidence/practical-021|024|027 + src/aura only; tracked evidence untouched.
+Parent named REV033-001 with NO exact definition supplied: none invented,
+closure NOT claimed. Approver SIMULATED (simulated-approver, not Ajay);
+human authentication NOT established.
+
+Question: is the agent's restated requirements / acceptance criteria
+digest bound to the contract document that gets approved?
+
+BYPASSES REPRODUCED (pre-fix)
+(a1) 021 init (clarify restates fail-on-full, clarification_digest
+     c2dd45a3...) -> edit 01-clarification.md overflow answer to
+     DROP-OLDEST -> update confirmation.txt contract_digest ->
+     confirm exit 0, confirm verified. Approved contract was never
+     restated; no check compared confirmation to clarify output.
+(a2) 027 init -> weaken 02-contract.md exit-2 threshold text ->
+     update confirmation contract_digest -> confirm exit 0.
+(a3) 024 init, change (restate-v2 verified, contract_v2_digest
+     d2169bea...) -> edit 03-contract-v2.md DROP-OLDEST back to
+     FAIL-ON-FULL -> update confirmation-v2 contract_digest ->
+     reconfirm exit 0, reconfirm-v2 verified.
+(d3) 021 contract-doc acceptance criteria weakened pre-confirmation
+     ("Unit tests: NOT required") + updated contract_digest ->
+     confirm exit 0, crash-claim claimed (-9), finish exit 0,
+     implement verified against the weakened contract document.
+(b1) 021 init -> weaken driver implement criteria ("unit tests
+     optional") + update confirmation criteria_digest -> confirm
+     exit 0, while state implement acceptance_criteria still strict.
+(b2) 027 init -> weaken driver CRITERIA AC1 + update confirmation
+     criteria_digest -> confirm exit 0, while engine global
+     criteria still strict AC1.
+(b3) 027 init -> Engine.change_criteria(["weakened: anything
+     passes"]) -> confirm recorded the confirmation in the engine
+     gate under weakened criteria_version 3, then crashed with
+     EngineError traceback (exit 1, state advanced).
+(e)  021 confirmation statement approving a different goal passed
+     if it contained SIMULATED / not Ajay (statement unbound;
+     residual semantic limitation, see fix notes).
+
+ALREADY FAIL-CLOSED PRE-FIX (controls)
+(c1) 021 approve -> mutate contract -> crash-claim exit 3 (REV031).
+(c3) 024 approve v2 -> swap contract-v2 content for v1 + update
+     confirmation -> finish exit 3 (REV031 anchored digest).
+(d2) 027 approve -> edit driver CRITERIA + confirmation
+     criteria_digest -> crash-claim exit 3 (REV031).
+(c2) 021 approve -> tamper clarify restated_goal in state +
+     recompute output_hash -> crash-claim exit 1 Engine traceback
+     (fail-closed, but not BLOCKED exit 3 / no-advance contract).
+(c4) Same restatement tamper pre-confirmation -> confirm exit 1
+     traceback.
+(d1) 021 approve -> tamper state implement acceptance_criteria ->
+     crash-claim exit 1 traceback.
+
+FIX (this packet)
+Confirmation carries restatement_digest = canonical hash of the
+verified clarify/restate output (restated_goal + acceptance_criteria
++ contract_digest + criteria_digest). Triple binding revalidated
+read-only before Engine construction at confirm/reconfirm, in
+record_from_file, and at claim/complete/verify/restart
+(revalidate_recorded_confirmation), against the verified
+chain-anchored restatement and criteria frozen in engine state
+(global criteria when set, else implement task criteria; task
+criteria must be a subset of approved criteria). Mismatch ->
+exit 3 BLOCKED, state bytes unchanged, fresh restatement + fresh
+approval required. Regression:
+tests/engineering/test_packet032_approval_binding.py (12 tests).
+Post-fix rerun of the same probe: (a1)(a2)(a3)(b1)(b2)(b3)(d3)
+exit 3 BLOCKED with no confirmation recorded; (c2)(c4)(d1) now
+exit 3 BLOCKED; (c1)(c3)(d2) unchanged exit 3. (e) statement prose
+remains free text: the digest fields bind the approval record to
+the exact restatement, but semantic fidelity of statement/restated
+prose to the contract document is NOT mechanically checked
+(simulated approver judgement; human auth NOT established).

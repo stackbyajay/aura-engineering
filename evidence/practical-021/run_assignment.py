@@ -21,6 +21,13 @@ REV031-001: crash-claim/finish first revalidate the current
 confirmation (before Engine construction, so a blocked restart
 advances no state), and again before reclaim/complete/verify;
 contract modified/deleted after confirmation exits 3 BLOCKED.
+Packet032 approval-binding: the confirmation also binds the
+verified clarify restatement digest; changing the contract or
+criteria after restatement and confirming with updated digests
+exits 3 BLOCKED (fresh restatement + approval required), as
+does any restatement/criteria divergence at claim/complete/
+verify/restart.  (REV033-001 named without exact definition;
+closure not claimed.)
 Agent identities are operated by this one operator: simulated distinct
 agents, not independent LLM/human review. No Ollama call is made here.
 """
@@ -30,9 +37,12 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "src"))
 from aura.confirmation_file import (ConfirmationBlocked,
+                                    criteria_digest,
                                     load_confirmation,
                                     record_from_file,
-                                    revalidate_recorded_confirmation)
+                                    restatement_digest,
+                                    revalidate_recorded_confirmation,
+                                    validate_restatement_binding)
 from aura.engine import Engine, EngineError, acceptance_binding
 
 STATE = HERE / "state" / "state.json"
@@ -65,11 +75,49 @@ def _confirm_kwargs():
                 maker_ids=("agent-engineer", "agent-product"),
                 verifier_ids=("agent-verifier",))
 
+def clarify_output():
+    """The exact restatement the clarify task records.
+
+    Deterministic in the current contract bytes + criteria, so
+    the confirm gate can recompute its digest: a contract or
+    criteria change after restatement changes this digest and
+    blocks against the confirmation/state anchor (packet032).
+    """
+    contract = HERE / "01-clarification.md"
+    digest = hashlib.sha256(
+        contract.read_bytes() if contract.is_file() else b""
+    ).hexdigest()
+    criteria = SPECS[2]["acceptance_criteria"]
+    return {
+        "request": "Make a low-latency audio ring buffer.",
+        "questions": ["SPSC or MPMC?", "sample format/channels?",
+                      "capacity usable in full?", "overflow policy?",
+                      "allocation/locking constraints?",
+                      "language/target/latency evidence?"],
+        "answers_origin": "SIMULATED approver, not Ajay",
+        "restated_goal": "SPSC int16 ring, power-of-two capacity, "
+                         "fail-on-full, FIFO wraparound, C11, gcc tested",
+        "acceptance_criteria": list(criteria),
+        "contract_digest": digest,
+        "criteria_digest": criteria_digest(criteria),
+        "clarification_digest": digest,
+    }
+
+def _expected_restatement():
+    return restatement_digest(clarify_output())
+
+def _load_gate():
+    return load_confirmation(
+        HERE / "confirmation.txt",
+        expected_restatement_digest=_expected_restatement(),
+        **_confirm_kwargs())
+
 def revalidate():
-    """REV031-001 freeze check; raises ConfirmationBlocked."""
+    """REV031-001 freeze + packet032 binding check."""
     return revalidate_recorded_confirmation(
         STATE, HERE / "confirmation.txt",
-        confirm_task_id=f"{WF}:confirm", evidence_path=EVID,
+        confirm_task_id=f"{WF}:confirm",
+        restatement_task_id=f"{WF}:clarify", evidence_path=EVID,
         **_confirm_kwargs())
 
 def show(label, obj):
@@ -87,19 +135,10 @@ def phase_init():
                        authority="admin")
     ids = eng.submit_workflow(WF, SPECS, agent_id="agent-orchestrator")
     show("submitted", ids)
-    clar = (HERE / "01-clarification.md").read_bytes()
     c = eng.claim(f"{WF}:clarify", "agent-product", "product")
-    done = eng.complete(f"{WF}:clarify", "agent-product", {
-        "request": "Make a low-latency audio ring buffer.",
-        "questions": ["SPSC or MPMC?", "sample format/channels?",
-                      "capacity usable in full?", "overflow policy?",
-                      "allocation/locking constraints?",
-                      "language/target/latency evidence?"],
-        "answers_origin": "SIMULATED approver, not Ajay",
-        "restated_goal": "SPSC int16 ring, power-of-two capacity, "
-                         "fail-on-full, FIFO wraparound, C11, gcc tested",
-        "clarification_digest": hashlib.sha256(clar).hexdigest(),
-    }, lease_generation=c["lease_generation"])
+    done = eng.complete(f"{WF}:clarify", "agent-product",
+                        clarify_output(),
+                        lease_generation=c["lease_generation"])
     eng.verify(f"{WF}:clarify", "agent-verifier", True,
                "questions, simulated answers and restated goal recorded",
                **acceptance_binding(done))
@@ -115,10 +154,15 @@ def phase_init():
     return 0
 
 def phase_confirm():
-    # Validate the file before touching engine state at all.
+    # Validate file + restatement/criteria binding read-only
+    # before constructing Engine: a contract/criteria change
+    # after restatement blocks with no state advance (packet032).
     try:
-        load_confirmation(HERE / "confirmation.txt",
-                          **_confirm_kwargs())
+        validate_restatement_binding(
+            STATE, HERE / "confirmation.txt",
+            restatement_task_id=f"{WF}:clarify", evidence_path=EVID,
+            expected_restatement_digest=_expected_restatement(),
+            **_confirm_kwargs())
     except ConfirmationBlocked as e:
         print(e)
         return 3
@@ -128,7 +172,9 @@ def phase_confirm():
         # any empty/REJECTED/stale/unauthorised/malformed file
         # blocks here, before the confirm task advances.
         data, record = record_from_file(
-            eng, HERE / "confirmation.txt", **_confirm_kwargs())
+            eng, HERE / "confirmation.txt",
+            restatement_task_id=f"{WF}:clarify",
+            evidence_path=EVID, **_confirm_kwargs())
     except ConfirmationBlocked as e:
         print(e)
         return 3
@@ -138,11 +184,9 @@ def phase_confirm():
         # REV031-001: contract must not change between recording
         # the confirmation and claiming/completing/verifying the
         # confirm task that anchors its approved digests.
-        load_confirmation(HERE / "confirmation.txt",
-                          **_confirm_kwargs())
+        _load_gate()
         c = eng.claim(f"{WF}:confirm", "agent-product", "product")
-        load_confirmation(HERE / "confirmation.txt",
-                          **_confirm_kwargs())
+        _load_gate()
     except ConfirmationBlocked as e:
         print(e)
         return 3
@@ -153,12 +197,12 @@ def phase_confirm():
         "simulated": True,
         "contract_digest": data["contract_digest"],
         "criteria_digest": data["criteria_digest"],
+        "restatement_digest": data["restatement_digest"],
         "decision_id": data["decision_id"],
         "confirmation_origin": "SIMULATED approver file, not Ajay",
     }, lease_generation=c["lease_generation"])
     try:
-        load_confirmation(HERE / "confirmation.txt",
-                          **_confirm_kwargs())
+        _load_gate()
     except ConfirmationBlocked as e:
         print(e)
         return 3

@@ -7,5 +7,6 @@
   "contract_file": "03-contract-v2.md",
   "contract_digest": "d2169bead1fbb9f57216c1b99a0bd73840b29717f179ce1e6fcc06a2925db8c5",
   "criteria_digest": "40647f2a0a0f5cbd8ea52427219d40eca6cb17aa53c9e6d297b644b8a77e049e",
+  "restatement_digest": "908db20d91b5d8b4e708a6ed322006e0440f176e26b66ccfaff3cbc7c0a74f05",
   "decision_id": "practical024-confirmation-v2"
 }

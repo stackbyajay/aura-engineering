@@ -37,7 +37,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
 from aura.confirmation_file import (  # noqa: E402
     ConfirmationBlocked, criteria_digest, load_confirmation,
-    revalidate_recorded_confirmation)
+    restatement_digest, revalidate_recorded_confirmation)
 
 
 def canonical_hash(obj):
@@ -243,6 +243,13 @@ class HelperUnit(unittest.TestCase):
         self.contract = self.dir / "contract.md"
         self.contract.write_text("approved contract\n")
         self.criteria = ["criterion one", "criterion two"]
+        self.restatement = {
+            "restated_goal": "approved goal",
+            "acceptance_criteria": list(self.criteria),
+            "contract_digest": hashlib.sha256(
+                self.contract.read_bytes()).hexdigest(),
+            "criteria_digest": criteria_digest(self.criteria),
+        }
         self.confirmation = {
             "decision": "APPROVED",
             "approver": "simulated-approver",
@@ -253,6 +260,8 @@ class HelperUnit(unittest.TestCase):
             "contract_digest": hashlib.sha256(
                 self.contract.read_bytes()).hexdigest(),
             "criteria_digest": criteria_digest(self.criteria),
+            "restatement_digest":
+                restatement_digest(self.restatement),
             "decision_id": "decision-1",
         }
         self.conf_path = self.dir / "confirmation.txt"
@@ -266,6 +275,8 @@ class HelperUnit(unittest.TestCase):
                 self.confirmation["contract_digest"],
             "criteria_digest":
                 self.confirmation["criteria_digest"],
+            "restatement_digest":
+                self.confirmation["restatement_digest"],
             "decision_id": "decision-1",
         }
         self.record = {
@@ -282,11 +293,19 @@ class HelperUnit(unittest.TestCase):
                 self.confirmation["statement"]),
         }
         self.state = {
+            "criteria": list(self.criteria),
             "criteria_hash": canonical_hash(self.criteria),
             "criteria_version": 2,
             "confirmations": {"decision-1": dict(self.record)},
             "tasks": {
-                "wf:implement": {"task_contract_hash": "a" * 64},
+                "wf:implement": {
+                    "task_contract_hash": "a" * 64,
+                    "acceptance_criteria": list(self.criteria)},
+                "wf:clarify": {
+                    "status": "verified",
+                    "output": self.restatement,
+                    "output_hash":
+                        restatement_digest(self.restatement)},
                 "wf:confirm": {
                     "output": output,
                     "output_hash": canonical_hash(output)},
@@ -298,11 +317,15 @@ class HelperUnit(unittest.TestCase):
              "detail": {"confirmation_record": self.record}},
             {"event": "completed", "task_id": "wf:confirm",
              "detail": {"output_hash": canonical_hash(output)}},
+            {"event": "completed", "task_id": "wf:clarify",
+             "detail": {"output_hash":
+                        restatement_digest(self.restatement)}},
         ]) + "\n")
 
     def revalidate(self, **over):
         kwargs = dict(
             task_id="wf:implement", confirm_task_id="wf:confirm",
+            restatement_task_id="wf:clarify",
             contract_path=self.contract, criteria=self.criteria,
             decision_id="decision-1",
             maker_ids=("agent-engineer",),

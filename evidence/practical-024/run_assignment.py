@@ -38,6 +38,14 @@ entry; v2: finish + restart; before Engine construction so a
 blocked restart advances no state), and again before claim/
 complete/verify; contract modified/deleted after confirmation
 exits 3 BLOCKED with no state advance.
+Packet032 approval-binding: each confirmation also binds the
+verified clarify/restate-v2 restatement digest + the criteria
+frozen in engine state; changing a contract or criteria after
+restatement and confirming/reconfirming with updated digests
+exits 3 BLOCKED (fresh restatement + approval required), as
+does any restatement/criteria divergence at claim/complete/
+verify/restart.  (REV033-001 named without exact definition;
+closure not claimed.)
 Agent identities are operated by one operator: simulated distinct
 agents, not independent human/LLM review. No Ollama call is made.
 Old implement lease is 86400s so its superseded running/stale state
@@ -49,9 +57,12 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "src"))
 from aura.confirmation_file import (ConfirmationBlocked,
+                                    criteria_digest,
                                     load_confirmation,
                                     record_from_file,
-                                    revalidate_recorded_confirmation)
+                                    restatement_digest,
+                                    revalidate_recorded_confirmation,
+                                    validate_restatement_binding)
 from aura.engine import Engine, EngineError, acceptance_binding
 
 STATE = HERE / "state" / "state.json"
@@ -113,18 +124,72 @@ def _v2_kwargs():
                 maker_ids=("agent-engineer", "agent-product"),
                 verifier_ids=("agent-verifier",))
 
+def _contract_digest(name):
+    contract = HERE / name
+    return hashlib.sha256(
+        contract.read_bytes() if contract.is_file() else b""
+    ).hexdigest()
+
+def clarify_v1_output():
+    """Exact v1 restatement the clarify task records (packet032)."""
+    return {
+        "request": "Add a small audio sample ring buffer utility in C11.",
+        "questions": ["sample format/channels?", "capacity constraints?",
+                      "overflow policy?", "threading model?",
+                      "allocation after init?", "completion evidence?"],
+        "answers_origin": "SIMULATED approver, not Ajay",
+        "restated_goal": "int16 ring, pow2 capacity, FAIL-ON-FULL, "
+                         "caller-serialised, C11, gcc/unit-test evidence",
+        "restated_goal_v1": "int16 ring, pow2 capacity, FAIL-ON-FULL, "
+                            "caller-serialised, C11, gcc/unit-test evidence",
+        "acceptance_criteria": list(V1_CRITERIA),
+        "contract_digest": _contract_digest("01-contract-v1.md"),
+        "criteria_digest": criteria_digest(V1_CRITERIA),
+        "contract_v1_digest": _contract_digest("01-contract-v1.md"),
+    }
+
+def restate_v2_output():
+    """Exact v2 restatement the restate-v2 task records."""
+    return {
+        "change_digest": _contract_digest("02-change-request.md"),
+        "change_origin": "SIMULATED approver, not Ajay",
+        "restated_goal": "drop-oldest + dropped counter, else unchanged",
+        "restated_goal_v2": "drop-oldest + dropped counter, else unchanged",
+        "acceptance_criteria": list(V2_CRITERIA),
+        "contract_digest": _contract_digest("03-contract-v2.md"),
+        "criteria_digest": criteria_digest(V2_CRITERIA),
+        "contract_v2_digest": _contract_digest("03-contract-v2.md"),
+        "invalidated_v1_criteria": ["push fails when full",
+                                    "oldest preserved/never overwrite",
+                                    "v1 test pass as completion evidence"],
+    }
+
+def _load_gate_v1():
+    return load_confirmation(
+        HERE / "confirmation-v1.txt",
+        expected_restatement_digest=restatement_digest(
+            clarify_v1_output()), **_v1_kwargs())
+
+def _load_gate_v2():
+    return load_confirmation(
+        HERE / "confirmation-v2.txt",
+        expected_restatement_digest=restatement_digest(
+            restate_v2_output()), **_v2_kwargs())
+
 def revalidate_v1():
-    """REV031-001 freeze check (v1); raises ConfirmationBlocked."""
+    """REV031-001 freeze + packet032 binding check (v1)."""
     return revalidate_recorded_confirmation(
         STATE, HERE / "confirmation-v1.txt",
         confirm_task_id="practical024:confirm-v1",
+        restatement_task_id="practical024:clarify",
         evidence_path=EVID, **_v1_kwargs())
 
 def revalidate_v2():
-    """REV031-001 freeze check (v2); raises ConfirmationBlocked."""
+    """REV031-001 freeze + packet032 binding check (v2)."""
     return revalidate_recorded_confirmation(
         STATE, HERE / "confirmation-v2.txt",
         confirm_task_id="practical024v2:reconfirm-v2",
+        restatement_task_id="practical024v2:restate-v2",
         evidence_path=EVID, **_v2_kwargs())
 
 def digest(name):
@@ -175,6 +240,7 @@ def confirmation_output(data):
         "simulated": True,
         "contract_digest": data["contract_digest"],
         "criteria_digest": data["criteria_digest"],
+        "restatement_digest": data["restatement_digest"],
         "decision_id": data["decision_id"],
         "confirmation_origin": "SIMULATED approver file, not Ajay",
     }
@@ -184,8 +250,7 @@ def phase_init():
     # creating/advancing any state; empty/REJECTED/stale/
     # unauthorised/malformed exits 3 with no state advance.
     try:
-        load_confirmation(HERE / "confirmation-v1.txt",
-                          **_v1_kwargs())
+        _load_gate_v1()
     except ConfirmationBlocked as e:
         print(e)
         return 3
@@ -205,21 +270,15 @@ def phase_init():
     print(f"contract v1 criteria frozen: engine criteria_version={ver}")
     print("submitted", eng.submit_workflow("practical024", SPECS_V1,
                                            agent_id="agent-orchestrator"))
-    complete_verify(eng, "practical024:clarify", "agent-product", "product", {
-        "request": "Add a small audio sample ring buffer utility in C11.",
-        "questions": ["sample format/channels?", "capacity constraints?",
-                      "overflow policy?", "threading model?",
-                      "allocation after init?", "completion evidence?"],
-        "answers_origin": "SIMULATED approver, not Ajay",
-        "restated_goal_v1": "int16 ring, pow2 capacity, FAIL-ON-FULL, "
-                            "caller-serialised, C11, gcc/unit-test evidence",
-        "contract_v1_digest": digest("01-contract-v1.md"),
-    })
+    complete_verify(eng, "practical024:clarify", "agent-product",
+                    "product", clarify_v1_output())
     try:
         # Record in the engine gate before confirm-v1 advances;
         # re-validates the file against current state.
         data, record = record_from_file(
-            eng, HERE / "confirmation-v1.txt", **_v1_kwargs())
+            eng, HERE / "confirmation-v1.txt",
+            restatement_task_id="practical024:clarify",
+            evidence_path=EVID, **_v1_kwargs())
     except ConfirmationBlocked as e:
         print(e)
         return 3
@@ -233,8 +292,7 @@ def phase_init():
         complete_verify(
             eng, "practical024:confirm-v1", "agent-product",
             "product", confirmation_output(data),
-            gate=lambda: load_confirmation(
-                HERE / "confirmation-v1.txt", **_v1_kwargs()))
+            gate=_load_gate_v1)
         revalidate_v1()
     except ConfirmationBlocked as e:
         print(e)
@@ -326,15 +384,7 @@ def phase_change():
     print("submitted", eng.submit_workflow("practical024v2", SPECS_V2,
                                            agent_id="agent-orchestrator"))
     complete_verify(eng, "practical024v2:restate-v2", "agent-product",
-                    "product", {
-        "change_digest": digest("02-change-request.md"),
-        "change_origin": "SIMULATED approver, not Ajay",
-        "restated_goal_v2": "drop-oldest + dropped counter, else unchanged",
-        "contract_v2_digest": digest("03-contract-v2.md"),
-        "invalidated_v1_criteria": ["push fails when full",
-                                    "oldest preserved/never overwrite",
-                                    "v1 test pass as completion evidence"],
-    })
+                    "product", restate_v2_output())
     try:
         eng.claim("practical024v2:implement-v2", "agent-engineer",
                   "engineering")
@@ -348,10 +398,17 @@ def phase_change():
     return 0
 
 def phase_reconfirm():
-    # Validate the file before touching engine state at all.
+    # Validate file + restatement/criteria binding read-only
+    # before constructing Engine: a contract/criteria change
+    # after restate-v2 blocks with no state advance (packet032).
     try:
-        load_confirmation(HERE / "confirmation-v2.txt",
-                          **_v2_kwargs())
+        validate_restatement_binding(
+            STATE, HERE / "confirmation-v2.txt",
+            restatement_task_id="practical024v2:restate-v2",
+            evidence_path=EVID,
+            expected_restatement_digest=restatement_digest(
+                restate_v2_output()),
+            **_v2_kwargs())
     except ConfirmationBlocked as e:
         print(e)
         return 3
@@ -361,7 +418,9 @@ def phase_reconfirm():
         # empty/REJECTED/stale-v1/unauthorised/malformed blocks
         # here, before reconfirm-v2 advances.
         data, record = record_from_file(
-            eng, HERE / "confirmation-v2.txt", **_v2_kwargs())
+            eng, HERE / "confirmation-v2.txt",
+            restatement_task_id="practical024v2:restate-v2",
+            evidence_path=EVID, **_v2_kwargs())
     except ConfirmationBlocked as e:
         print(e)
         return 3
@@ -374,8 +433,7 @@ def phase_reconfirm():
         complete_verify(
             eng, "practical024v2:reconfirm-v2", "agent-product",
             "product", confirmation_output(data),
-            gate=lambda: load_confirmation(
-                HERE / "confirmation-v2.txt", **_v2_kwargs()))
+            gate=_load_gate_v2)
     except ConfirmationBlocked as e:
         print(e)
         return 3
