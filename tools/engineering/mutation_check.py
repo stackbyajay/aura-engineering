@@ -167,6 +167,78 @@ m = {"commit": "c1", "verdict": "CONDITIONAL GO", "implementer": "muse",
 codes = {c for c, _ in validate(m)}
 assert "F18" in codes, "PROBE_ASSERT:M8-F18-gate-mock-real"
 """},
+    {"id": "M9-REV016-004-intake-coverage",
+     "file": "tools/engineering/review_intake_check.py",
+     "old": "            if rid not in covered:",
+     "new": "            if False and rid not in covered:",
+     "probe": """
+import hashlib, json, pathlib
+from review_intake_check import check
+root = pathlib.Path(".")
+(root / "reviews/findings").mkdir(parents=True)
+(root / "reviews/intake/GOV-REV-016").mkdir(parents=True)
+report = "REV016-001 (P0): x\\n"
+(root / "reviews/intake/GOV-REV-016/report.md").write_text(report)
+(root / "reviews/intake/GOV-REV-016/intake.json").write_text(json.dumps(
+    {"review_id": "GOV-REV-016", "report": "report.md",
+     "report_sha256": hashlib.sha256(report.encode()).hexdigest(),
+     "findings": [{"id": "REV016-001", "severity": "P0",
+                   "definition": "x"}]}))
+(root / "reviews/findings/registry.json").write_text(json.dumps(
+    {"findings": [{"id": "REV016-001"}, {"id": "REV017-001"}]}))
+failures = check(root)
+assert any("REV017-001" in f and "lacks" in f for f in failures), \
+    "PROBE_ASSERT:M9-REV016-004-intake-coverage"
+"""},
+    {"id": "M10-REV016-002-argv-mandatory",
+     "file": "src/aura/invariants.py",
+     "old": '        missing.append("argv (exact executed command argv)")',
+     "new": '        pass  # argv optional (mutant)',
+     "probe": INV_PROBE_HEAD + """
+import hashlib, pathlib, tempfile
+def sha(p): return hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest()
+with tempfile.TemporaryDirectory() as d:
+    p = pathlib.Path(d)
+    (p / "Image").write_bytes(b"kernel-image-bytes")
+    (p / "config").write_text("CONFIG_ARM64=y\\n")
+    prov = {"kernel_revision": "abc1234def5678",
+            "config_path": str(p / "config"),
+            "config_sha256": sha(p / "config"), "arch": "arm64",
+            "toolchain": "aarch64-linux-gnu-gcc",
+            "output_artifact": {"path": str(p / "Image"),
+                                "sha256": sha(p / "Image")}}
+    m = InvariantMachine(new_state(criteria=["c"]))
+    m.artifact_base = d
+    m.register_agent("ver", role="verifier", authority="admin")
+    m.register_agent("maker", role="dev")
+    m.submit("kernel-build", "dev", requires_real=True)
+    c = m.claim("kernel-build", "maker", "dev")
+    m.complete("kernel-build", "maker", {"v": 1},
+               evidence=[{"result": "PASS", "dependency_mode": "real",
+                          "command": "make ARCH=arm64 Image",
+                          "exit_code": 0, "success": True,
+                          "provider": "ollama",
+                          "kernel_provenance": prov}],
+               lease_generation=c["lease_generation"])
+    t = m.state["tasks"]["kernel-build"]
+    bind = dict(expected_task_id=t["id"],
+                expected_contract_id=t["contract_id"],
+                expected_output_hash=t["output_hash"],
+                expected_attempt=t["attempts"],
+                expected_lease_generation=t["completed_lease_generation"],
+                expected_criteria_hash=m.state["criteria_hash"],
+                expected_criteria_version=m.state["criteria_version"],
+                expected_evidence_generation=t["evidence_generation"],
+                decision_id="mutation-probe-m10")
+    try:
+        m.verify("kernel-build", "ver", True, **bind)
+        raise AssertionError("PROBE_ASSERT:M10-REV016-002-argv-mandatory")
+    except InvariantError as e:
+        assert (e.code, e.reason, e.operation) == \
+            ("I10", "kernel_provenance_incomplete", "verify"), \
+            (e.code, e.reason, e.operation)
+        assert m.state["tasks"]["kernel-build"]["status"] == "done"
+"""},
 ]
 
 

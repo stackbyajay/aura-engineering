@@ -1063,13 +1063,21 @@ def validate(m, base_dir=None):
         if _cur: _segs.append(_cur)
         _out=[]
         for _seg in _segs:
-            _argv=list(_seg)
+            _argv=list(_seg); _makeflags=[]
             while _argv and (("=" in _argv[0] and not _argv[0].startswith("=")
                     and _argv[0].split("=",1)[0].replace("_","").isalnum())
                     or os.path.basename(_argv[0]) in ("sudo","command","env","nice")):
+                # REV016-001: MAKEFLAGS/MFLAGS in the environment is
+                # part of the executed make invocation (-n/-t/-q
+                # there is a dry run), never stripped away.
+                if _argv[0].upper().startswith(("MAKEFLAGS=","MFLAGS=")):
+                    _makeflags.append(_argv[0])
                 _argv.pop(0)
                 while _argv and _argv[0].startswith("-"): _argv.pop(0)
-            if _argv: _out.append(_argv)
+            if _argv:
+                if _makeflags and os.path.basename(_argv[0]).lower() in ("make","gmake","kbuild"):
+                    _argv=_argv[:1]+_makeflags+_argv[1:]
+                _out.append(_argv)
         return _out
     def _noop(_cmd):
         _segs=_segments(_cmd)
@@ -1086,44 +1094,114 @@ def validate(m, base_dir=None):
                 continue
             return False
         return True
+    def _makeflags_dry(_val):
+        # REV016-001: MAKEFLAGS/MFLAGS -n/-t/-q in any spelling
+        for _tok in str(_val).replace(","," ").split():
+            _low=_tok.lower()
+            if _low.startswith("--"):
+                if len(_low[2:].split("=",1)[0])>=3 and any(_o.startswith(_low[2:].split("=",1)[0]) for _o in ("dry-run","just-print","recon","touch","question","print-data-base")): return True
+            elif "=" in _tok: continue
+            elif _low.startswith("-") and len(_low)>1:
+                _cl=_low[1:].rstrip("0123456789"); _cut=len(_cl)
+                for _i,_ch in enumerate(_cl):
+                    if _ch in "cfoi": _cut=_i; break
+                if any(_ch in _cl[:_cut] for _ch in "ntqp"): return True
+            elif _low.isalpha() and any(_ch in _low for _ch in "ntq"): return True
+        return False
+    _CONFIG_T=("defconfig","oldconfig","menuconfig","nconfig","xconfig","gconfig","allnoconfig","allyesconfig","allmodconfig","tinyconfig","randconfig","savedefconfig","localmodconfig","olddefconfig","syncconfig","listnewconfig","alldefconfig","localyesconfig","mod2yesconfig","yes2modconfig","config","test","check","clean","mrproper","help","install","docs","htmldocs","tags","cscope","kernelversion","kernelrelease","image_name","printvars","kernel_name","utsrelease")
+    def _make_parse(_argv):
+        # (targets, vars, tree, dry) REV015-002/REV016-001: optional-arg
+        # -j/-l never swallow the next flag; argument-taking short
+        # flags consume only their token rest (-Clinux-next is not -n);
+        # abbreviated long dry options (--dry/--quest) are dry;
+        # --assume-old=<target> for every target compiles nothing.
+        _targets=[]; _vars={}; _tree=False; _dry=False; _old=[]; _i=1
+        while _i<len(_argv):
+            _a=_argv[_i]
+            if _a=="--": _targets.extend(_x.lower() for _x in _argv[_i+1:]); break
+            if _a in ("-C","--directory") and _i+1<len(_argv):
+                _tree=_tree or "linux" in _argv[_i+1].lower() or "kernel" in _argv[_i+1].lower(); _i+=2; continue
+            if _a.startswith("--directory="):
+                _tree=_tree or "linux" in _a.split("=",1)[1].lower() or "kernel" in _a.split("=",1)[1].lower()
+            elif _a in ("-f","--file","--makefile","-W","--what-if","--new-file","--assume-new","-I","--include-dir","--eval"):
+                _i+=2; continue
+            elif _a in ("-o","--old-file","--assume-old"):
+                if _i+1<len(_argv): _old.append(_argv[_i+1].lower())
+                _i+=2; continue
+            elif _a.startswith("--"):
+                _name=_a[2:].split("=",1)[0].lower()
+                if len(_name)>=3 and any(_o.startswith(_name) for _o in ("dry-run","just-print","recon","touch","question","print-data-base")): _dry=True
+                elif len(_name)>=3 and ("old-file".startswith(_name) or "assume-old".startswith(_name)):
+                    if "=" in _a: _old.append(_a.split("=",1)[1].lower())
+                    elif _i+1<len(_argv): _old.append(_argv[_i+1].lower()); _i+=1
+            elif _a.startswith("-") and len(_a)>1 and _a[1].isalpha():
+                _flags=_a[1:]; _j=0
+                while _j<len(_flags):
+                    _ch=_flags[_j]
+                    if _ch in "ntqp": _dry=True; _j+=1
+                    elif _ch in "CfoWI":
+                        if _ch=="C":
+                            _rest=_flags[_j+1:]
+                            if _rest: _tree=_tree or "linux" in _rest.lower() or "kernel" in _rest.lower()
+                            elif _i+1<len(_argv): _tree=_tree or "linux" in _argv[_i+1].lower() or "kernel" in _argv[_i+1].lower(); _i+=1
+                        elif _ch=="o":
+                            _rest=_flags[_j+1:]
+                            if _rest: _old.append(_rest.lower())
+                            elif _i+1<len(_argv): _old.append(_argv[_i+1].lower()); _i+=1
+                        elif _j==len(_flags)-1 and _i+1<len(_argv): _i+=1
+                        break
+                    elif _ch in "jl":
+                        if any(_c in _flags[_j+1:] for _c in "ntqp"): _dry=True
+                        break
+                    elif _ch=="O": break
+                    else: _j+=1
+            elif "=" in _a and _a.split("=",1)[0].replace("_","").isalnum() and not _a.startswith("="):
+                _vars[_a.split("=",1)[0].upper()]=_a.split("=",1)[1]
+                if _a.split("=",1)[0].upper() in ("MAKEFLAGS","MFLAGS") and _makeflags_dry(_a.split("=",1)[1]): _dry=True
+            else: _targets.append(_a.lower())
+            _i+=1
+        if _old and _targets and all(os.path.basename(_t) in {os.path.basename(_o) for _o in _old} or _t in _old for _t in _targets): _dry=True
+        return _targets,_vars,_tree,_dry
     def _kernel_cmd(_cmd):
         if _noop(_cmd): return False
         _tree=False
         for _argv in _segments(_cmd):
             _prog=os.path.basename(_argv[0]).lower()
             if _prog=="cd" and len(_argv)>1:
-                _tree="linux" in _argv[1].lower() or "kernel" in _argv[1].lower()
-                continue
-            if _prog=="kbuild": return True
-            if _prog not in ("make","gmake"): continue
-            _targets=[]; _vars={}; _seg_tree=_tree; _i=1
-            while _i<len(_argv):
-                _a=_argv[_i]
-                if _a=="-C" and _i+1<len(_argv):
-                    _seg_tree=_seg_tree or "linux" in _argv[_i+1].lower() or "kernel" in _argv[_i+1].lower()
-                    _i+=2; continue
-                if _a.startswith("-C") and len(_a)>2:
-                    _seg_tree=_seg_tree or "linux" in _a[2:].lower() or "kernel" in _a[2:].lower()
-                elif _a.startswith("-"): pass
-                elif "=" in _a and _a.split("=",1)[0].replace("_","").isalnum():
-                    _vars[_a.split("=",1)[0].upper()]=_a.split("=",1)[1]
-                else: _targets.append(_a.lower())
-                _i+=1
-            _kt=[_t for _t in _targets if _t in ("image","bzimage","zimage","vmlinux","modules","dtbs","defconfig","oldconfig","all","dtb","uimage","fitimage")
-                 or _t.endswith((".ko",".dtb",".img")) or (_seg_tree and _t.endswith(".o"))]
-            if _kt and not set(_targets)<={"test","check","clean","mrproper","help","install","docs","htmldocs","tags","cscope"}:
-                if set(_kt)=={"all"} and not (_seg_tree or "ARCH" in _vars or "CROSS_COMPILE" in _vars):
-                    continue
+                _tree="linux" in _argv[1].lower() or "kernel" in _argv[1].lower(); continue
+            if _prog not in ("make","gmake","kbuild"): continue
+            _targets,_vars,_seg_tree,_dry=_make_parse(_argv)
+            _seg_tree=_seg_tree or _tree or _prog=="kbuild"
+            if _dry: continue
+            if _targets and all(_t in _CONFIG_T or _t.endswith("defconfig") for _t in _targets): continue
+            _kt=[_t for _t in _targets if _t in ("image","bzimage","zimage","vmlinux","modules","dtbs","all","dtb","uimage","fitimage") or _t.endswith((".ko",".dtb",".img")) or (_seg_tree and _t.endswith(".o"))]
+            if _kt:
+                if set(_kt)=={"all"} and not (_seg_tree or "ARCH" in _vars or "CROSS_COMPILE" in _vars): continue
                 return True
-            if _seg_tree and (not _targets or set(_targets)<={"all"}):
-                return True
+            if _seg_tree and (not _targets or set(_targets)<={"all"}): return True
+        return False
+    def _is_compilation(*_texts):
+        for _t in _texts:
+            if not isinstance(_t,str): continue
+            _f=_ud.normalize("NFKC",_t).translate(_ZW)
+            _tok=set("".join(c if c.isalnum() else " " for c in _f).lower().split())
+            if _tok&{"compilation","compile","compiled"}: return True
+        return False
+    def _inspection_cmd(_cmd):
+        for _argv in _segments(_cmd):
+            _prog=os.path.basename(_argv[0]).lower(); _args=[_a.lower() for _a in _argv[1:]]
+            if _prog in ("make","gmake","kbuild"):
+                _targets,_vars,_tree,_dry=_make_parse(_argv)
+                if _dry or (_targets and all(_t in _CONFIG_T or _t.endswith("defconfig") for _t in _targets)): return True
+            if (_prog in ("gcc","clang","cc","g++","clang++") or _prog.endswith(("-gcc","-clang","-cc"))) and any(_a in ("-fsyntax-only","-e","--version","-v") for _a in _args): return True
+            if _prog=="ninja" and any(_a=="-t" or _a.startswith("--tool") for _a in _args): return True
         return False
     def _is_kernel_build(*_texts):
         for _t in _texts:
             if not isinstance(_t,str): continue
             _f=_ud.normalize("NFKC",_t).translate(_ZW)
             _tok=set("".join(c if c.isalnum() else " " for c in _f).lower().split())
-            if {"kernel","build"}<=_tok or "kernelbuild" in _tok or "kbuild" in _tok: return True
+            if {"kernel","build"}<=_tok or "kernelbuild" in _tok or "kbuild" in _tok or ("kernel" in _tok and _tok&{"compilation","compile","compiled"}): return True
         return False
     for _c in claims:
         if _c.get("status")!="PASS": continue
@@ -1133,6 +1211,8 @@ def validate(m, base_dir=None):
             v.append(("REV013-005",f"claim {_c.get('id')} real requirement met only by a generic no-op command"))
         if _is_kernel_build(_c.get("kind"),_c.get("id"),_c.get("title"),m.get("task_type"),m.get("kind"),m.get("task_id")) and not any(_kernel_cmd(_cmd) for _cmd in _cmds):
             v.append(("REV013-005",f"kernel-build claim {_c.get('id')} requires a relevant kernel-build command, generic command does not qualify"))
+        if _is_compilation(_c.get("kind"),_c.get("id"),_c.get("title"),m.get("task_type"),m.get("kind"),m.get("task_id")) and any(_inspection_cmd(_cmd) for _cmd in _cmds) and not any(_kernel_cmd(_cmd) for _cmd in _cmds):
+            v.append(("REV016-001",f"compilation claim {_c.get('id')} is supported only by a configuration/inspection command (defconfig/oldconfig/make -q/-t/-n/-fsyntax-only): nothing was compiled"))
 
     # Artifact identity (REV012-001/002 + IV-017): canonical keys,
     # alternate digest/path forms, deep nesting, bare paths, exact
@@ -1381,35 +1461,22 @@ def validate(m, base_dir=None):
                 v.append(("REV015-001",f"claimed {_metric}={_val} != trusted recomputation {sorted(set(_recomputed))} from source bytes"))
     # 002 kernel provenance
     def _kernel_analysis(_cmd):
-        _segs=_segments(_cmd); _tree=False; _best=(False,False,False,None,{})
+        # REV015-002/REV016-001/002 (mirror of invariants): relevant
+        # compilation only; dry/touch/question/config/inspection
+        # never qualifies, incl. MAKEFLAGS and abbreviated long opts.
+        _segs=_segments(_cmd); _tree=False; _best=(False,False,False,None,{},[])
         for _argv in _segs:
             _prog=os.path.basename(_argv[0]).lower()
             if _prog=="cd" and len(_argv)>1:
                 _tree="linux" in _argv[1].lower() or "kernel" in _argv[1].lower(); continue
             if _prog not in ("make","gmake","kbuild"): continue
-            _targets=[]; _vars={}; _seg_tree=_tree or _prog=="kbuild"; _dry=False; _i=1
-            while _i<len(_argv):
-                _a=_argv[_i]
-                if _a=="-C" and _i+1<len(_argv):
-                    _seg_tree=_seg_tree or "linux" in _argv[_i+1].lower() or "kernel" in _argv[_i+1].lower(); _i+=2; continue
-                if _a.startswith("-C") and len(_a)>2:
-                    _seg_tree=_seg_tree or "linux" in _a[2:].lower() or "kernel" in _a[2:].lower()
-                elif _a in ("-f","--file","--makefile","-o","-W","-I","-j","-l"):
-                    _i+=2; continue
-                elif _a.startswith("--"):
-                    if _a[2:].split("=",1)[0].lower() in ("dry-run","just-print","recon","touch","question"): _dry=True
-                elif _a.startswith("-") and len(_a)>1 and _a[1].isalpha():
-                    if any(_f in _a[1:].rstrip("0123456789") for _f in "ntq"): _dry=True
-                elif "=" in _a and _a.split("=",1)[0].replace("_","").isalnum():
-                    _vars[_a.split("=",1)[0].upper()]=_a.split("=",1)[1]
-                    if _a.split("=",1)[0].upper() in ("MAKEFLAGS","MFLAGS") and _re.search(r"(^|\s)-[a-z]*n[a-z]*(\s|$)|--dry-run",_a.split("=",1)[1]): _dry=True
-                else: _targets.append(_a.lower())
-                _i+=1
-            _config=bool(_targets) and all(_t in ("defconfig","oldconfig","menuconfig","nconfig","xconfig","gconfig","allnoconfig","allyesconfig","allmodconfig","tinyconfig","randconfig","savedefconfig","localmodconfig","olddefconfig","syncconfig","test","check","clean","mrproper","help","install","docs","tags","cscope") or _t.endswith("_defconfig") for _t in _targets)
+            _targets,_vars,_seg_tree,_dry=_make_parse(_argv)
+            _seg_tree=_seg_tree or _tree or _prog=="kbuild"
+            _config=bool(_targets) and all(_t in _CONFIG_T or _t.endswith("defconfig") for _t in _targets)
             _kt=[_t for _t in _targets if _t in ("image","bzimage","zimage","vmlinux","modules","dtbs","all","dtb","uimage","fitimage") or _t.endswith((".ko",".dtb",".img")) or (_seg_tree and _t.endswith(".o"))]
             _rel=bool(_kt and not _config and not (set(_kt)=={"all"} and not (_seg_tree or "ARCH" in _vars or "CROSS_COMPILE" in _vars))) or (_seg_tree and (not _targets or set(_targets)<={"all"}))
-            if _rel and not _dry: return (True,False,False,_argv,_vars)
-            if (_rel or _config or _dry) and (_best[3] is None or (_rel and not _best[0])): _best=(_rel,_dry,_config,_argv,_vars)
+            if _rel and not _dry: return (True,False,False,_argv,_vars,_targets)
+            if (_rel or _config or _dry) and (_best[3] is None or (_rel and not _best[0])): _best=(_rel,_dry,_config,_argv,_vars,_targets)
         return _best
     for _c in claims:
         if _c.get("status")!="PASS": continue
@@ -1419,8 +1486,12 @@ def validate(m, base_dir=None):
         _analyses=[_kernel_analysis(_cmd) for _cmd in _cmds]
         _qual=[_a for _a in _analyses if _a[0] and not _a[1] and not _a[2]]
         if not _qual:
-            if any(_a[1] for _a in _analyses): v.append(("REV015-002",f"kernel-build claim {_c.get('id')} command is a dry run (-n/--dry-run): nothing was compiled"))
-            elif any(_a[2] for _a in _analyses): v.append(("REV015-002",f"kernel-build claim {_c.get('id')} command is configuration-only (defconfig/oldconfig): no compilation ran"))
+            if any(_a[1] for _a in _analyses):
+                v.append(("REV015-002",f"kernel-build claim {_c.get('id')} command is a dry run/touch/question (-n/-t/-q/--dry-run, incl. MAKEFLAGS): nothing was compiled"))
+                v.append(("REV016-001",f"kernel-build claim {_c.get('id')} command is a dry run/touch/question (-n/-t/-q/--dry-run, incl. MAKEFLAGS): nothing was compiled"))
+            elif any(_a[2] for _a in _analyses):
+                v.append(("REV015-002",f"kernel-build claim {_c.get('id')} command is configuration/inspection-only (defconfig/oldconfig/kernelversion): no compilation ran"))
+                v.append(("REV016-001",f"kernel-build claim {_c.get('id')} command is configuration/inspection-only (defconfig/oldconfig/kernelversion): no compilation ran"))
             continue
         _fields={}
         _aliases={"kernel_revision":"revision","kernel_commit":"revision","revision":"revision","git_revision":"revision","kernel_version":"revision","config_path":"config_path","kernel_config_path":"config_path","config_sha256":"config_sha256","kernel_config_sha256":"config_sha256","config_name":"config_name","defconfig":"config_name","config":"config","kernel_config":"config","arch":"arch","architecture":"arch","target_arch":"arch","toolchain":"toolchain","compiler":"toolchain","cross_compile":"toolchain","argv":"argv","command_argv":"argv","output_artifact":"output_artifact","image_path":"output_path","vmlinux_path":"output_path","output_path":"output_path","image_sha256":"output_sha256","vmlinux_sha256":"output_sha256","output_sha256":"output_sha256"}
@@ -1445,21 +1516,37 @@ def validate(m, base_dir=None):
         if not _is_sha(_fields.get("config_sha256")): _missing.append("config sha256")
         elif _fields.get("config_path"):
             _data=_file_data(str(_fields["config_path"]))
-            if _data is None or _hl.sha256(_data).hexdigest()!=_fields["config_sha256"].lower(): v.append(("REV015-002","declared kernel config file does not match its provenance sha256"))
-        elif not (isinstance(_fields.get("config_name"),str) and _fields["config_name"].strip()): _missing.append("config name/path")
+            if _data is None or _hl.sha256(_data).hexdigest()!=_fields["config_sha256"].lower():
+                v.append(("REV015-002","declared kernel config file does not match its provenance sha256"))
+                v.append(("REV016-002","declared kernel config file does not match its provenance sha256"))
+        else: _missing.append("config file (existing config_path with matching sha256)")
         _arch=_fields.get("arch") or _qual[0][4].get("ARCH")
         if not isinstance(_arch,str) or _arch.strip().lower() in _place: _missing.append("arch")
         _tc=_fields.get("toolchain") or _qual[0][4].get("CROSS_COMPILE") or _qual[0][4].get("CC")
         if not isinstance(_tc,str) or _tc.strip().lower() in _place: _missing.append("toolchain")
+        if isinstance(_fields.get("arch"),str) and _qual[0][4].get("ARCH") and _fields["arch"].strip().lower()!=_qual[0][4]["ARCH"].strip().lower():
+            v.append(("REV016-002",f"provenance arch {_fields['arch']!r} contradicts executed command ARCH={_qual[0][4]['ARCH']!r}: fabricated provenance"))
+        if isinstance(_fields.get("toolchain"),str) and _qual[0][4].get("CROSS_COMPILE"):
+            _tcb=os.path.basename(_fields["toolchain"].strip()); _cross=_qual[0][4]["CROSS_COMPILE"]
+            if not (_tcb.startswith(_cross) or _cross.startswith(_tcb)):
+                v.append(("REV016-002",f"provenance toolchain {_fields['toolchain']!r} contradicts executed command CROSS_COMPILE={_cross!r}: fabricated provenance"))
+        _defcfg=[_t for _t in _qual[0][5] if _t.endswith("defconfig")]
+        if _defcfg and isinstance(_fields.get("config_name"),str) and _fields["config_name"].strip() and _fields["config_name"].strip().lower() not in _defcfg:
+            v.append(("REV016-002",f"provenance config {_fields['config_name']!r} contradicts executed defconfig target {_defcfg}: fabricated provenance"))
         _argv=_fields.get("argv")
+        if _argv is None: _missing.append("argv (exact executed command argv)")
         if _argv is not None:
             if not isinstance(_argv,list) or not _argv or any(not isinstance(_a,str) or not _a.strip() for _a in _argv):
                 v.append(("REV015-002","provenance argv must be a non-empty list of strings"))
             else:
                 _aa=_kernel_analysis(" ".join(_argv))
-                if _aa[1]: v.append(("REV015-002","provenance argv is a dry run"))
-                elif _aa[2] or not _aa[0]: v.append(("REV015-002","provenance argv is not a kernel compilation"))
-                elif tuple(_argv) not in {tuple(_a[3]) for _a in _qual if _a[3]}: v.append(("REV015-002","provenance argv does not match the executed kernel-build command argv"))
+                if tuple(_argv) in {tuple(_a[3]) for _a in _qual if _a[3]}: pass
+                elif _aa[1]:
+                    v.append(("REV015-002","provenance argv is a dry run")); v.append(("REV016-001","provenance argv is a dry run/touch/question"))
+                elif _aa[2] or not _aa[0]:
+                    v.append(("REV015-002","provenance argv is not a kernel compilation")); v.append(("REV016-001","provenance argv is configuration/inspection-only, not a kernel compilation"))
+                elif tuple(_argv) not in {tuple(_a[3]) for _a in _qual if _a[3]}:
+                    v.append(("REV015-002","provenance argv does not match the executed kernel-build command argv")); v.append(("REV016-002","provenance argv does not match the executed kernel-build command argv: fabricated provenance"))
         _out_cands=[]
         _oa=_fields.get("output_artifact")
         if isinstance(_oa,dict) and (_oa.get("path") or _oa.get("artifact_path")): _out_cands.append((_oa.get("path") or _oa.get("artifact_path"),_oa.get("sha256") or _oa.get("artifact_sha256")))
@@ -1468,15 +1555,37 @@ def validate(m, base_dir=None):
             for _pre,_path,_d,_data in _declared_files(_rec):
                 if _is_self_pre(_pre): _out_cands.append((_path,_d))
         _out_ok=False
+        _img_targets=[_t for _t in _qual[0][5] if _t in ("image","bzimage","zimage","vmlinux","uimage","fitimage")]
         for _path,_d in _out_cands:
             if not isinstance(_path,str) or not _is_sha(_d): continue
             _base=os.path.basename(_path).lower()
             if not (_base in ("image","bzimage","zimage","vmlinux","uimage","fitimage") or _base.endswith((".ko",".dtb",".img")) or "image" in _base or "vmlinux" in _base): continue
+            if _img_targets and _base not in _img_targets: continue
+            if not _img_targets and ("modules" in _qual[0][5] or "dtbs" in _qual[0][5] or "dtb" in _qual[0][5]) and not (("modules" in _qual[0][5] and _base.endswith(".ko")) or ({"dtbs","dtb"}&set(_qual[0][5]) and _base.endswith(".dtb"))): continue
             if _is_sha(_fields.get("config_sha256")) and _d.lower()==_fields["config_sha256"].lower(): continue
             _data=_file_data(_path)
             if _data and _hl.sha256(_data).hexdigest()==_d.lower(): _out_ok=True; break
         if not _out_ok: _missing.append("output artifact (built Image/vmlinux/modules file with matching sha256)")
-        if _missing: v.append(("REV015-002",f"kernel-build claim {_c.get('id')} lacks trusted execution provenance: "+ ", ".join(_missing)+" (kernel revision/config/arch/toolchain/argv/output artifact required)"))
+        if _missing:
+            v.append(("REV015-002",f"kernel-build claim {_c.get('id')} lacks trusted execution provenance: "+ ", ".join(_missing)+" (kernel revision/config/arch/toolchain/argv/output artifact required)"))
+            v.append(("REV016-002",f"kernel-build claim {_c.get('id')} lacks trusted execution provenance: "+ ", ".join(_missing)+" (declared make vmlinux without independently established execution and existing digest-bound output artifact never PASSes)"))
+    # REV016-003 source change between completion and verification:
+    # a declared source must be digest-bound so the validator can
+    # re-hash it now; a plain source path (or a source digest that
+    # no longer matches the file) means the analysis may describe
+    # a source that no longer exists and never PASSes.
+    if GO or any(_c.get("status")=="PASS" for _c in claims):
+        for _rec in [_output_rec]+list(evidence):
+            for _cont in _walk(_rec):
+                if _cont is None: continue
+                for _k,_val in _cont.items():
+                    if _canon_key(_k) in ("source","input","source_file","input_file","upstream_file") and isinstance(_val,str) and _val.strip():
+                        _bound=any(_is_src_pre(_pre) and _is_sha(_d) for _pre,_path,_d,_data in _declared_files(_rec))
+                        if not _bound:
+                            v.append(("REV016-003",f"declared source {_val!r} carries no digest binding: source change between completion and verification cannot invalidate the analysis; source_path+source_sha256 required"))
+            for _pre,_path,_d,_data in _declared_files(_rec):
+                if _is_src_pre(_pre) and (_data is None or _hl.sha256(_data).hexdigest()!=_d):
+                    v.append(("REV016-003",f"source {_path!r} changed since completion: declared {_pre}_sha256 does not match the current source bytes; analysis invalidated, fresh review required"))
     # 003 summary contract
     if _summary and (GO or any(_c.get("status")=="PASS" for _c in claims)):
         _contract=None

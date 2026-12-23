@@ -23,6 +23,9 @@ from .invariants import (InvariantError, InvariantMachine, accept_task, _identit
                          _kernel_provenance_failure,
                          _validate_required_outputs,
                          _validate_measurement_spec,
+                         _source_snapshot, _source_change_failure,
+                         _task_is_compilation, _is_inspection_command,
+                         _record_commands as _engine_record_commands,
                          observe_artifact_invalidations)
 
 class EngineError(Exception):
@@ -144,6 +147,7 @@ class Engine:
             t.setdefault("required_outputs",None); t.setdefault("measurement",None)
             t.setdefault("invalidation_generation",0); t.setdefault("stale_artifact",False)
             t.setdefault("invalidated_reason",None)
+            t.setdefault("source_snapshot",None); t.setdefault("invalidated_source_snapshot",None)
         return data
     def _load(self):
         if not self.state_path.exists():
@@ -641,6 +645,7 @@ class Engine:
                     "measurement":Engine._spec_contract(sp)[1],
                     "invalidation_generation":0,"stale_artifact":False,
                     "invalidated_reason":None,
+                    "source_snapshot":None,"invalidated_source_snapshot":None,
                     "compatibility_review":None,"rejected_output_hash":None,
                     "reassessment":None}
             self.state["workflows"][workflow_key]=ids
@@ -716,6 +721,7 @@ class Engine:
             t["maker_identities"]=sorted(identity_closure(self.state,agent_id))
             t["lease_generation"]=t.get("lease_generation",0)+1
             t["completed_lease_generation"]=None; t["compatibility_review"]=None
+            t["source_snapshot"]=None; t["invalidated_source_snapshot"]=None
             t["criteria_hash"]=self.state.get("criteria_hash")
             t["criteria_version"]=self.state.get("criteria_version",1)
             t["lease_expires"]=time.time()+lease_seconds
@@ -761,6 +767,9 @@ class Engine:
                 # REV012-001/002 artifact identity at complete
                 validate_task_artifacts(self.state,t,output=output,evidence=stamped,artifact_base=self.artifact_base)
             except InvariantError as e: raise _engine_error(e) from e
+            # REV016-003: completion-time source snapshot, server-stamped
+            t["source_snapshot"]=_source_snapshot(self.state,t,output,stamped,self.artifact_base)
+            t["invalidated_source_snapshot"]=None
             t["output"]=copy.deepcopy(output); t["output_hash"]=probe["output_hash"]
             t["completed_lease_generation"]=t.get("lease_generation")
             t["evidence"]=stamped; t["evidence_generation"]=t.get("evidence_generation",0)+1
@@ -906,7 +915,9 @@ class Engine:
                 + embedded)
             if pf:
                 reasons.append(pf)
-            if _task_is_kernel_build(t):
+            _scf=_source_change_failure(self.state,t,self.artifact_base)
+            if _scf: reasons.append(_scf[1])
+            if _task_is_kernel_build(t) or (_task_is_compilation(t) and any(_is_inspection_command(c) for e in (t.get("evidence") or []) if isinstance(e,dict) for c in _engine_record_commands(e))):
                 _kf=_kernel_provenance_failure(
                     self.state,t,t.get("evidence") or [],
                     self.artifact_base)

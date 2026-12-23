@@ -589,7 +589,56 @@ def _task_is_kernel_build(task):
         tokens = set("".join(c if c.isalnum() else " "
                              for c in folded).lower().split())
         if {"kernel", "build"} <= tokens or "kernelbuild" in tokens \
-                or "kbuild" in tokens:
+                or "kbuild" in tokens or (
+                    "kernel" in tokens and tokens & {
+                        "compilation", "compile", "compiled"}):
+            return True
+    return False
+
+
+def _task_is_compilation(task):
+    texts = [task.get(k) for k in ("id", "title", "role", "contract_id",
+                                   "kind", "task_type", "type")]
+    out = task.get("output")
+    if isinstance(out, dict):
+        texts += [out.get(k) for k in ("kind", "task_type", "type", "task")]
+    for text in texts:
+        if not isinstance(text, str):
+            continue
+        folded = unicodedata.normalize("NFKC", text).translate(_ZERO_WIDTH)
+        tokens = set("".join(c if c.isalnum() else " "
+                             for c in folded).lower().split())
+        if tokens & {"compilation", "compile", "compiled"}:
+            return True
+        if "kernel" in tokens and tokens & {"build", "compilation",
+                                            "compile"}:
+            return True
+    return False
+
+
+def _is_inspection_command(command):
+    """REV016-001: configuration/inspection commands never qualify
+    as completed compilation, whatever the claim is called."""
+    rel, dry, cfg = _kernel_command_analysis(command)[:3]
+    if dry or cfg:
+        return True
+    if isinstance(command, (list, tuple)):
+        segments = [[str(a) for a in command]] if command else []
+    else:
+        segments = [_segment_argv(seg)
+                    for seg in _shell_segments(command)]
+    for argv in segments:
+        if not argv:
+            continue
+        prog = os.path.basename(argv[0]).lower()
+        args = [a.lower() for a in argv[1:]]
+        if prog in ("gcc", "clang", "cc", "g++", "clang++") or \
+                prog.endswith(("-gcc", "-clang", "-cc")):
+            if any(a in ("-fsyntax-only", "-e", "--version", "-v")
+                   for a in args):
+                return True
+        if prog == "ninja" and any(
+                a == "-t" or a.startswith("--tool") for a in args):
             return True
     return False
 
@@ -602,9 +651,15 @@ _CONFIG_TARGETS = {"defconfig", "oldconfig", "menuconfig", "nconfig",
                    "xconfig", "gconfig", "allnoconfig", "allyesconfig",
                    "allmodconfig", "tinyconfig", "randconfig",
                    "savedefconfig", "localmodconfig", "olddefconfig",
-                   "syncconfig", "listnewconfig"}
+                   "syncconfig", "listnewconfig", "alldefconfig",
+                   "localyesconfig", "mod2yesconfig", "yes2modconfig",
+                   "config"}
 _NON_BUILD_TARGETS = {"test", "check", "clean", "mrproper", "help",
-                      "install", "docs", "htmldocs", "tags", "cscope"}
+                      "install", "docs", "htmldocs", "tags", "cscope",
+                      # REV016-001 inspection targets: print kernel
+                      # identity/database, compile nothing.
+                      "kernelversion", "kernelrelease", "image_name",
+                      "printvars", "kernel_name", "utsrelease"}
 
 
 def _path_has_kernel_context(path):
@@ -614,62 +669,151 @@ def _path_has_kernel_context(path):
         "linux" in str(path).lower()
 
 
+def _makeflags_dry(value):
+    """REV016-001: MAKEFLAGS/MFLAGS carrying -n/-t/-q (short cluster,
+    bare cluster or long form) is a dry-run/touch/question run,
+    however it is spelled: -q, -jnq, q, --question, --touch."""
+    for token in str(value).replace(",", " ").split():
+        low = token.lower()
+        if low.startswith("--"):
+            if low[2:].split("=", 1)[0] in (
+                    "dry-run", "just-print", "recon", "touch",
+                    "question", "print-data-base"):
+                return True
+        elif "=" in token:
+            continue  # variable assignment, not a flag cluster
+        elif low.startswith("-") and len(low) > 1:
+            cluster = low[1:].rstrip("0123456789")
+            # argument-taking letters consume the rest of the token
+            cut = len(cluster)
+            for i, ch in enumerate(cluster):
+                if ch in "cfoi":
+                    cut = i
+                    break
+            if any(ch in cluster[:cut] for ch in "ntqp"):
+                return True
+        elif low.isalpha() and any(ch in low for ch in "ntq"):
+            return True  # bare MAKEFLAGS cluster, e.g. MAKEFLAGS=q
+    return False
+
+
 def _make_argv_analysis(argv):
-    """Parse one make/kbuild argv (REV015-002): targets, variables,
-    tree context and dry-run/no-op flags. -n/--dry-run/--just-print/
-    --recon (incl. combined short flags and MAKEFLAGS) print recipes
-    without executing them; -t touches, -q questions -- none is a
-    completed compilation."""
+    """Parse one make/kbuild argv (REV015-002/REV016-001): targets,
+    variables, tree context and dry-run/no-op flags. -n/--dry-run/
+    --just-print/--recon print recipes without executing them;
+    -t/--touch touches, -q/--question questions, -p prints the
+    database -- none is a completed compilation. Optional-argument
+    flags (-j/--jobs, -l/--load-average, -O/--output-sync) never
+    consume the next token, so `make -j -q Image` cannot swallow
+    the -q; argument-taking short flags consume only the rest of
+    their own token, so `-Clinux-next` is not a -n run."""
     targets, variables, seg_tree, dry_run = [], {}, False, False
+    assume_old = []
+    _dry_long = ("dry-run", "just-print", "recon", "touch",
+                 "question", "print-data-base")
     i = 1
     while i < len(argv):
         arg = argv[i]
-        if arg == "-C" and i + 1 < len(argv):
+        if arg == "--":
+            targets.extend(a.lower() for a in argv[i + 1:])
+            break
+        if arg in ("-C", "--directory") and i + 1 < len(argv):
             seg_tree = seg_tree or _path_has_kernel_context(argv[i + 1])
             i += 2
             continue
-        if arg.startswith("-C") and len(arg) > 2:
-            seg_tree = seg_tree or _path_has_kernel_context(arg[2:])
-        elif arg in ("-f", "--file", "--makefile", "-o", "--old-file",
-                     "-W", "--what-if", "-I", "--include-dir",
-                     "-j", "--jobs", "-l", "--load-average"):
+        if arg.startswith("--directory="):
+            seg_tree = seg_tree or _path_has_kernel_context(
+                arg.split("=", 1)[1])
+        elif arg in ("-f", "--file", "--makefile", "-W", "--what-if",
+                     "--new-file", "--assume-new", "-I",
+                     "--include-dir", "--eval"):
+            i += 2  # required-argument option consumes its value
+            continue
+        elif arg in ("-o", "--old-file", "--assume-old"):
+            # REV016-001: --assume-old=<target> pretends the target
+            # is old, so make rebuilds nothing for it.
+            if i + 1 < len(argv):
+                assume_old.append(argv[i + 1].lower())
             i += 2
             continue
         elif arg.startswith("--"):
             name = arg[2:].split("=", 1)[0].lower()
-            if name in ("dry-run", "just-print", "recon", "touch",
-                        "question"):
+            # GNU getopt_long accepts unambiguous abbreviations
+            # (--dry, --quest, --tou): prefix of a dry option is dry.
+            if len(name) >= 3 and any(
+                    opt.startswith(name) for opt in _dry_long):
                 dry_run = True
+            elif name in ("old-file", "assume-old") or (
+                    len(name) >= 3 and ("old-file".startswith(name)
+                                        or "assume-old".startswith(name))):
+                if "=" in arg:
+                    assume_old.append(arg.split("=", 1)[1].lower())
+                elif i + 1 < len(argv):
+                    assume_old.append(argv[i + 1].lower())
+                    i += 1
+            # --jobs/--load-average/--output-sync take optional
+            # attached values only; the next token stays a flag.
         elif arg.startswith("-") and len(arg) > 1 and arg[1].isalpha():
             flags = arg[1:]
-            # strip trailing numeric argument (-j8, -l4)
-            flags = flags.rstrip("0123456789")
-            if any(f in flags for f in "ntq"):
-                dry_run = True
-            if "C" in flags and flags.index("C") == len(flags) - 1 \
-                    and i + 1 < len(argv):
-                seg_tree = seg_tree or _path_has_kernel_context(argv[i + 1])
-                i += 1
+            j = 0
+            while j < len(flags):
+                ch = flags[j]
+                if ch in "ntqp":
+                    dry_run = True
+                    j += 1
+                elif ch in "CfoWI":
+                    # argument-taking: rest of token is its value
+                    if ch == "C":
+                        rest = flags[j + 1:]
+                        if rest:
+                            seg_tree = seg_tree or \
+                                _path_has_kernel_context(rest)
+                        elif i + 1 < len(argv):
+                            seg_tree = seg_tree or \
+                                _path_has_kernel_context(argv[i + 1])
+                            i += 1
+                    elif ch == "o":
+                        rest = flags[j + 1:]
+                        if rest:
+                            assume_old.append(rest.lower())
+                        elif i + 1 < len(argv):
+                            assume_old.append(argv[i + 1].lower())
+                            i += 1
+                    elif j == len(flags) - 1 and i + 1 < len(argv):
+                        i += 1  # value is the next token
+                    break
+                elif ch in "jl":
+                    # optional attached argument only (-j8); a bare
+                    # -j/-l never swallows the following flag token.
+                    # Fail closed on -jn8-style clusters (REV015-002).
+                    if any(c in flags[j + 1:] for c in "ntqp"):
+                        dry_run = True
+                    break
+                elif ch == "O":
+                    break  # --output-sync optional attached value
+                else:
+                    j += 1
         elif "=" in arg and arg.split("=", 1)[0].replace(
                 "_", "").isalnum() and not arg.startswith("="):
             k, _, val = arg.partition("=")
             variables[k.upper()] = val
-            if k.upper() in ("MAKEFLAGS", "MFLAGS") and any(
-                    f in val.replace("-", " ").split()
-                    or val.strip() in ("-n", "n", "--dry-run")
-                    for f in ("-n", "--dry-run", "--just-print")):
-                dry_run = True
-            if k.upper() == "MAKEFLAGS" and re.search(
-                    r"(^|\s)-[a-z]*n[a-z]*(\s|$)", val):
+            if k.upper() in ("MAKEFLAGS", "MFLAGS") and \
+                    _makeflags_dry(val):
                 dry_run = True
         else:
             targets.append(arg.lower())
         i += 1
+    if assume_old and targets and all(
+            os.path.basename(t) in
+            {os.path.basename(a) for a in assume_old}
+            or t in assume_old for t in targets):
+        dry_run = True  # every target assumed old: nothing compiles
     return targets, variables, seg_tree, dry_run
 
 
 def _kernel_command_analysis(command):
-    """(relevant, dry_run, config_only, argv, variables) for a command
+    """(relevant, dry_run, config_only, argv, variables, targets)
+    for a command
     string or argv list (REV015-002). Relevant = a make/kbuild segment
     with a kernel compilation target (or default target in a kernel
     tree) that is not a dry run and not configuration-only."""
@@ -689,7 +833,7 @@ def _kernel_command_analysis(command):
                 argv = argv[:1] + env + argv[1:]
             segments.append(argv)
     tree_context = False
-    best = (False, False, False, None, {})
+    best = (False, False, False, None, {}, [])
     for argv in segments:
         if not argv:
             continue
@@ -702,7 +846,7 @@ def _kernel_command_analysis(command):
         targets, variables, seg_tree, dry_run = _make_argv_analysis(argv)
         seg_tree = seg_tree or tree_context or prog == "kbuild"
         config_only = bool(targets) and all(
-            t in _CONFIG_TARGETS or t.endswith("_defconfig")
+            t in _CONFIG_TARGETS or t.endswith("defconfig")
             or t in _NON_BUILD_TARGETS for t in targets)
         kernel_targets = [t for t in targets
                           if t in _KERNEL_TARGETS
@@ -721,11 +865,12 @@ def _kernel_command_analysis(command):
         if seg_tree and set(targets) <= {"all"} and targets:
             relevant = True
         if relevant and not dry_run:
-            return (True, False, False, argv, variables)
+            return (True, False, False, argv, variables, targets)
         if relevant or config_only or dry_run:
             # remember the closest segment for exact attribution
             if best[3] is None or (relevant and not best[0]):
-                best = (relevant, dry_run, config_only, argv, variables)
+                best = (relevant, dry_run, config_only, argv,
+                        variables, targets)
     return best
 
 
@@ -737,8 +882,8 @@ def _kernel_build_command(command):
     never substrings in echo/comments/other segments."""
     if isinstance(command, str) and _is_noop_command(command):
         return False
-    relevant, dry_run, config_only, _argv, _vars = \
-        _kernel_command_analysis(command)
+    relevant, dry_run, config_only = \
+        _kernel_command_analysis(command)[:3]
     return bool(relevant and not dry_run and not config_only)
 
 def execution_failure(record, _depth=0):
@@ -1605,6 +1750,77 @@ def _source_materials(state, task, out, ev, artifact_base):
     return materials
 
 
+def _source_snapshot(state, task, out, ev, artifact_base):
+    """REV016-003: server-stamped digest of every source material
+    (explicit source declarations incl. plain paths with no declared
+    digest, pre-declared spec sources, dependency artifacts) as it
+    was at completion. Verification re-hashes the same materials;
+    any change since completion invalidates the analysis."""
+    snap = {}
+    for mat in _source_materials(state, task, out, ev, artifact_base):
+        digest = hashlib.sha256(mat["data"]).hexdigest() \
+            if mat["data"] is not None else None
+        snap[mat["path"]] = digest
+    return [{"path": path, "sha256": snap[path]}
+            for path in sorted(snap)]
+
+
+def _snapshot_map(snapshot):
+    if snapshot is None:
+        return None
+    if not isinstance(snapshot, list):
+        return False
+    out = {}
+    for entry in snapshot:
+        if not isinstance(entry, dict) \
+                or not isinstance(entry.get("path"), str) \
+                or not (entry.get("sha256") is None
+                        or _is_sha256(entry.get("sha256"))):
+            return False
+        out[entry["path"]] = entry["sha256"].lower() \
+            if entry.get("sha256") else None
+    return out
+
+
+def _source_change_failure(state, task, artifact_base):
+    """(reason, message, current_snapshot) if source materials have
+    changed since completion and the change has not already been
+    persisted as an invalidation awaiting fresh review (REV016-003).
+    Restoring the completion bytes, or a fresh review bound to the
+    invalidated generation, is the only way back."""
+    snap = _snapshot_map(task.get("source_snapshot"))
+    if snap is None:
+        return None
+    if snap is False:
+        return ("source_snapshot_malformed",
+                "persisted source snapshot is malformed; analysis "
+                "cannot be verified against its source (REV016-003)",
+                None)
+    if not snap:
+        return None
+    current = _source_snapshot(state, task, task.get("output"),
+                                task.get("evidence") or [],
+                                artifact_base)
+    current_map = _snapshot_map(current)
+    if current_map == snap:
+        return None
+    invalidated = _snapshot_map(
+        task.get("invalidated_source_snapshot"))
+    if task.get("stale_artifact") and invalidated is not None \
+            and invalidated is not False \
+            and current_map == invalidated:
+        return None  # already invalidated; fresh review decides
+    changed = sorted(path for path in set(snap) | set(current_map)
+                     if snap.get(path) != current_map.get(path))
+    return ("source_changed_since_completion",
+            "source changed between completion and verification: "
+            + ", ".join(changed)
+            + " no longer matches the completion-time source "
+              "snapshot; analysis is invalidated and requires "
+              "fresh review (REV016-003)",
+            current)
+
+
 def _measurement_failure(state, task, out, ev, artifact_base):
     """REV015-001: a plausible-but-incorrect measurement never passes
     on digest alone. The trusted verifier recomputes the metric
@@ -1847,10 +2063,16 @@ def _provenance_fields(records):
 
 
 def _kernel_provenance_failure(state, task, evidence, artifact_base):
-    """REV015-002: a kernel-build PASS needs trusted execution
-    provenance -- kernel revision, config identity, arch, toolchain,
-    argv and the actual output artifact -- and a command that
-    actually compiled (never dry-run, no-op or config-only)."""
+    """REV015-002/REV016-001/002: a kernel-build PASS needs trusted
+    execution provenance -- kernel revision, existing digest-bound
+    config file, arch, toolchain, mandatory argv exactly matching
+    the executed evidence command, and the existing digest-bound
+    output artifact for the compiled target -- and a command that
+    actually compiled (never dry-run/touch/question, no-op,
+    config-only or inspection-only). Declared provenance alone
+    (argv without a qualifying executed command, invented config
+    name/digest, arch/toolchain contradicting the command) never
+    qualifies: fabricated provenance is not execution."""
     out = task.get("output")
     own_parsed = [parsed for record in [out] + list(evidence or [])
                   for _pre, _p, _d, _data, parsed in
@@ -1861,27 +2083,30 @@ def _kernel_provenance_failure(state, task, evidence, artifact_base):
     fields, conflicts = _provenance_fields(
         [out] + list(evidence or []) + own_parsed)
     argv_decl = fields.get("argv")
+    # REV016-002: only executed evidence commands can qualify. A
+    # declared provenance argv is a claim to be checked against the
+    # executed command, never a substitute for one (a dry-run /
+    # config-only / generic command plus a fabricated argv for a
+    # compilation that never ran must not PASS).
     analyses = [_kernel_command_analysis(c) for c in commands]
-    if isinstance(argv_decl, (list, tuple)) and argv_decl:
-        analyses.append(_kernel_command_analysis(
-            [str(a) for a in argv_decl]))
     qualifying = [a for a in analyses if a[0] and not a[1] and not a[2]]
     if not qualifying:
         if any(a[1] for a in analyses):
             return ("kernel_dry_run",
-                    "kernel-build command is a dry run (-n/--dry-run): "
-                    "recipes were printed, nothing was compiled "
-                    "(REV015-002)")
+                    "kernel-build command is a dry run/touch/question "
+                    "(-n/-t/-q/--dry-run/--touch/--question, incl. "
+                    "MAKEFLAGS): nothing was compiled "
+                    "(REV015-002/REV016-001)")
         if any(a[2] for a in analyses):
             return ("kernel_config_only",
-                    "kernel-build command is configuration-only "
-                    "(defconfig/oldconfig): no compilation ran "
-                    "(REV015-002)")
+                    "kernel-build command is configuration/inspection-"
+                    "only (defconfig/oldconfig/kernelversion): no "
+                    "compilation ran (REV015-002/REV016-001)")
         return ("kernel_command_not_relevant",
                 "kernel-build task requires a relevant kernel-build "
                 "command, generic command does not qualify "
                 "(REV013-005)")
-    _rel, _dry, _cfg, cmd_argv, cmd_vars = qualifying[0]
+    _rel, _dry, _cfg, cmd_argv, cmd_vars, cmd_targets = qualifying[0]
     if conflicts:
         return ("kernel_provenance_conflict",
                 f"contradictory kernel provenance fields "
@@ -1920,19 +2145,51 @@ def _kernel_provenance_failure(state, task, evidence, artifact_base):
                 _config_data).hexdigest() != config_sha.lower():
             return ("kernel_config_identity_mismatch",
                     "declared kernel config file does not match its "
-                    "provenance sha256 (REV015-002)")
-    elif not (isinstance(fields.get("config_name"), str)
-              and fields["config_name"].strip()):
-        missing.append("config name/path")
+                    "provenance sha256 (REV015-002/REV016-002)")
+    else:
+        # REV016-002: a config name plus an invented digest, with no
+        # existing config file to re-hash, is fabricated provenance.
+        missing.append("config file (existing config_path with "
+                       "matching sha256)")
     arch = fields.get("arch") or cmd_vars.get("ARCH")
     if not isinstance(arch, str) \
             or arch.strip().lower() in _PLACEHOLDERS:
         missing.append("arch")
+    elif cmd_vars.get("ARCH") and arch.strip().lower() != \
+            cmd_vars["ARCH"].strip().lower():
+        return ("kernel_provenance_conflict",
+                f"provenance arch {arch!r} contradicts executed "
+                f"command ARCH={cmd_vars['ARCH']!r} (REV016-002)")
     toolchain = fields.get("toolchain") \
         or cmd_vars.get("CROSS_COMPILE") or cmd_vars.get("CC")
     if not isinstance(toolchain, str) \
             or toolchain.strip().lower() in _PLACEHOLDERS:
         missing.append("toolchain")
+    else:
+        _cross = cmd_vars.get("CROSS_COMPILE")
+        _cc = cmd_vars.get("CC")
+        _tc = os.path.basename(toolchain.strip())
+        if _cross and not (_tc.startswith(_cross)
+                           or _cross.startswith(_tc)):
+            return ("kernel_provenance_conflict",
+                    f"provenance toolchain {toolchain!r} contradicts "
+                    f"executed command CROSS_COMPILE={_cross!r} "
+                    "(REV016-002)")
+        if _cc and os.path.basename(_cc.strip()) != _tc and \
+                not _tc.startswith(os.path.basename(_cc.strip())):
+            return ("kernel_provenance_conflict",
+                    f"provenance toolchain {toolchain!r} contradicts "
+                    f"executed command CC={_cc!r} (REV016-002)")
+    _defcfg = [t for t in cmd_targets if t.endswith("defconfig")]
+    _cfg_name = fields.get("config_name")
+    if _defcfg and isinstance(_cfg_name, str) and _cfg_name.strip() \
+            and _cfg_name.strip().lower() not in _defcfg:
+        return ("kernel_provenance_conflict",
+                f"provenance config {_cfg_name!r} contradicts "
+                f"executed defconfig target {_defcfg} (REV016-002)")
+    if argv_decl is None:
+        # REV016-002: argv is mandatory provenance, not optional.
+        missing.append("argv (exact executed command argv)")
     if argv_decl is not None:
         if not isinstance(argv_decl, (list, tuple)) or not argv_decl \
                 or any(not isinstance(a, str) or not a.strip()
@@ -1940,22 +2197,26 @@ def _kernel_provenance_failure(state, task, evidence, artifact_base):
             return ("kernel_argv_malformed",
                     "provenance argv must be a non-empty list of "
                     "strings (REV015-002)")
-        rel, dry, cfg, _a, _v = _kernel_command_analysis(
-            [str(a) for a in argv_decl])
-        if dry:
-            return ("kernel_dry_run",
-                    "provenance argv is a dry run (REV015-002)")
-        if cfg or not rel:
-            return ("kernel_config_only" if cfg
-                    else "kernel_command_not_relevant",
-                    "provenance argv is not a kernel compilation "
-                    "(REV015-002)")
         cmd_argvs = {tuple(a[3]) for a in qualifying if a[3]}
-        if cmd_argvs and tuple(str(a) for a in argv_decl) \
-                not in cmd_argvs:
+        # Exact match to the executed qualifying command argv is
+        # the consistency requirement (REV016-002); standalone
+        # relevance is not re-judged, since tree context may come
+        # from a preceding `cd linux-next &&` segment.
+        if tuple(str(a) for a in argv_decl) not in cmd_argvs:
+            rel, dry, cfg = _kernel_command_analysis(
+                [str(a) for a in argv_decl])[:3]
+            if dry:
+                return ("kernel_dry_run",
+                        "provenance argv is a dry run (REV015-002)")
+            if cfg or not rel:
+                return ("kernel_config_only" if cfg
+                        else "kernel_command_not_relevant",
+                        "provenance argv is not a kernel compilation "
+                        "(REV015-002)")
             return ("kernel_argv_mismatch",
                     "provenance argv does not match the executed "
-                    "kernel-build command argv (REV015-002)")
+                    "kernel-build command argv "
+                    "(REV015-002/REV016-002)")
     # output artifact: actual built file, digest-bound, distinct
     out_candidates = []
     oa = fields.get("output_artifact")
@@ -1975,6 +2236,9 @@ def _kernel_provenance_failure(state, task, evidence, artifact_base):
     kernel_names = ("image", "bzimage", "zimage", "vmlinux", "uimage",
                     "fitimage")
     output_ok, output_seen = False, False
+    _image_targets = [t for t in cmd_targets if t in (
+        "image", "bzimage", "zimage", "vmlinux", "uimage",
+        "fitimage")]
     for path, digest in out_candidates:
         if not isinstance(path, str) or not _is_sha256(digest):
             continue
@@ -1983,6 +2247,18 @@ def _kernel_provenance_failure(state, task, evidence, artifact_base):
         if not (base in kernel_names or base.endswith(
                 (".ko", ".dtb", ".img")) or "image" in base
                 or "vmlinux" in base):
+            continue
+        # REV016-002: the artifact must be the output of the target
+        # that was actually compiled (vmlinux target + Image file,
+        # modules/dtbs + Image, are fabricated provenance).
+        if _image_targets and base not in _image_targets:
+            continue
+        if not _image_targets and (
+                "modules" in cmd_targets or "dtbs" in cmd_targets
+                or "dtb" in cmd_targets) and not (
+                ("modules" in cmd_targets and base.endswith(".ko"))
+                or ({"dtbs", "dtb"} & set(cmd_targets)
+                    and base.endswith(".dtb"))):
             continue
         if _is_sha256(config_sha) and digest.lower() == config_sha.lower():
             continue
@@ -2004,7 +2280,8 @@ def _kernel_provenance_failure(state, task, evidence, artifact_base):
                 "kernel-build PASS lacks trusted execution provenance: "
                 + ", ".join(missing)
                 + " (kernel revision/config/arch/toolchain/argv/"
-                  "output artifact required, REV015-002)")
+                  "output artifact required, "
+                  "REV015-002/REV016-002)")
     return None
 
 
@@ -2440,6 +2717,11 @@ def observe_artifact_invalidations(state, artifact_base=None):
         try:
             validate_task_artifacts(state, task,
                                     artifact_base=artifact_base)
+            _scf = _source_change_failure(state, task, artifact_base)
+            if _scf:
+                raise InvariantError("I02", _scf[1], reason=_scf[0],
+                                     task_id=task.get("id"),
+                                     from_status=task.get("status"))
         except InvariantError as e:
             failures[task.get("id")] = e
     newly = []
@@ -2456,6 +2738,11 @@ def observe_artifact_invalidations(state, artifact_base=None):
             task.get("evidence_generation", 0) + 1
         task["stale_artifact"] = True
         task["invalidated_reason"] = str(error)
+        if getattr(error, "reason", None) == \
+                "source_changed_since_completion":
+            task["invalidated_source_snapshot"] = _source_snapshot(
+                state, task, task.get("output"),
+                task.get("evidence") or [], artifact_base)
         task["recorded_status"] = previous
         if previous == "verified":
             task["status"] = "done"
@@ -2684,6 +2971,12 @@ def accept_task(state, task_id, verifier_id, approve, reason="",
         # corrupted/swapped artifact or corrupted dependency blocks
         # final verification and invalidates dependents.
         validate_task_artifacts(state, task, artifact_base=artifact_base)
+        _scf = _source_change_failure(state, task, artifact_base)
+        if _scf:
+            raise InvariantError(
+                "I02", _scf[1], reason=_scf[0], operation="verify",
+                task_id=task_id, from_status=task.get("status"),
+                to_status="verified")
         # REV013-005: all provider identities anywhere (output +
         # evidence, outer and nested) must agree and be real.
         _embedded = [parsed for record in
@@ -2802,7 +3095,10 @@ def accept_task(state, task_id, verifier_id, approve, reason="",
                         operation="verify", task_id=task_id,
                         from_status=task.get("status"),
                         to_status="verified")
-                if _task_is_kernel_build(task):
+                if _task_is_kernel_build(task) or (
+                        _task_is_compilation(task) and any(
+                            _is_inspection_command(c)
+                            for e in pool for c in _record_commands(e))):
                     _kf = _kernel_provenance_failure(
                         state, task, pool, artifact_base)
                     if _kf:
@@ -2821,7 +3117,12 @@ def accept_task(state, task_id, verifier_id, approve, reason="",
             if task.get("stale_criteria"):
                 raise InvariantError("I09", "criteria-stale task cannot be "
                                              "verified on chain evidence alone")
-    if approve and _task_is_kernel_build(task) \
+    if approve and (_task_is_kernel_build(task) or (
+            _task_is_compilation(task) and any(
+                _is_inspection_command(c)
+                for e in (task.get("evidence") or [])
+                if isinstance(e, dict)
+                for c in _record_commands(e)))) \
             and not task.get("requires_real"):
         _kf = _kernel_provenance_failure(
             state, task, task.get("evidence") or [], artifact_base)
@@ -2883,6 +3184,13 @@ def accept_task(state, task_id, verifier_id, approve, reason="",
         # the decision record above is bound to it.
         task["stale_artifact"] = False
         task["invalidated_reason"] = None
+        # REV016-003: fresh review re-binds the source snapshot to
+        # the source bytes it actually reviewed.
+        if task.get("source_snapshot") is not None:
+            task["source_snapshot"] = _source_snapshot(
+                state, task, task.get("output"),
+                task.get("evidence") or [], artifact_base)
+        task["invalidated_source_snapshot"] = None
     return task
 
 
@@ -3047,6 +3355,8 @@ class InvariantMachine:
              "measurement": measurement,
              "invalidation_generation": 0, "stale_artifact": False,
              "invalidated_reason": None,
+             "source_snapshot": None,
+             "invalidated_source_snapshot": None,
              "verdict": None, "stale_criteria": False,
              "stale_evidence_hashes": [], "compatibility_review": None,
              "evidence_generation": 0}
@@ -3114,6 +3424,8 @@ class InvariantMachine:
         t["lease_generation"] = t.get("lease_generation", 0) + 1
         t["completed_lease_generation"] = None
         t["compatibility_review"] = None
+        t["source_snapshot"] = None
+        t["invalidated_source_snapshot"] = None
         t["contract_id"] = t.get("contract_id") or task_id
         t["criteria_hash"] = self.state.get("criteria_hash")
         t["criteria_version"] = self.state.get("criteria_version", 1)
@@ -3177,6 +3489,11 @@ class InvariantMachine:
         validate_task_artifacts(self.state, t, output=output,
                                 evidence=stamped,
                                 artifact_base=self.artifact_base)
+        # REV016-003: stamp the completion-time source snapshot
+        # server-side; the maker cannot declare it away.
+        t["source_snapshot"] = _source_snapshot(
+            self.state, t, output, stamped, self.artifact_base)
+        t["invalidated_source_snapshot"] = None
         t["output"] = copy.deepcopy(output)
         t["output_hash"] = probe["output_hash"]
         t["completed_lease_generation"] = t.get("lease_generation")
@@ -3237,6 +3554,18 @@ class InvariantMachine:
                                 evidence=list(t.get("evidence") or [])
                                 + stamped,
                                 artifact_base=self.artifact_base)
+        # REV016-003: new evidence may add source materials, but it
+        # never re-stamps an existing source digest: a source that
+        # changed since completion stays changed.
+        _snap = _snapshot_map(t.get("source_snapshot")) or {}
+        for _entry in _source_snapshot(
+                self.state, t, t.get("output"),
+                list(t.get("evidence") or []) + stamped,
+                self.artifact_base):
+            _snap.setdefault(_entry["path"], _entry["sha256"])
+        t["source_snapshot"] = [
+            {"path": _path, "sha256": _snap[_path]}
+            for _path in sorted(_snap)]
         t.setdefault("evidence", []).extend(stamped)
         # REV013-001: fresh evidence stamped under the CURRENT
         # criteria rebinds the task snapshot to that criteria, so the
@@ -3598,7 +3927,15 @@ def check_state(state, now=None, artifact_base=None):
                     if isinstance(e, dict) for c in _record_commands(e)):
                 v.append(("I10", f"{tid} real requirement met only by "
                                  "a generic no-op command (REV013-005)"))
-            if _task_is_kernel_build(t):
+            _scf = _source_change_failure(state, t, artifact_base)
+            if _scf:
+                v.append(("I02", f"{tid} {_scf[1]}"))
+            if _task_is_kernel_build(t) or (
+                    _task_is_compilation(t) and any(
+                        _is_inspection_command(c)
+                        for e in (t.get("evidence") or [])
+                        if isinstance(e, dict)
+                        for c in _record_commands(e))):
                 _kf = _kernel_provenance_failure(
                     state, t, t.get("evidence") or [], artifact_base)
                 if _kf:

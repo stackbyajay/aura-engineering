@@ -230,18 +230,23 @@ class Rev013005ProviderAndRelevance(unittest.TestCase):
                     "make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- Image",
                     "make -C kernel modules dtbs"):
             with tempfile.TemporaryDirectory() as d:
-                # REV015-002 positive: trusted execution provenance
+                # REV015-002/REV016-002 positive: trusted execution
+                # provenance incl. mandatory argv matching the
+                # executed command and the compiled target's artifact
                 p = pathlib.Path(d)
-                (p / "Image").write_bytes(b"kernel-image-bytes")
+                _out = "board.dtb" if "dtbs" in cmd else "Image"
+                (p / _out).write_bytes(b"kernel-image-bytes")
                 (p / "config").write_text("CONFIG_ARM64=y\n")
+                _argv = cmd.split("&&")[-1].strip().split()
                 prov = {"kernel_revision": "abc1234def5678",
                         "config_path": str(p / "config"),
                         "config_sha256": sha(p / "config"),
                         "arch": "arm64",
                         "toolchain": "aarch64-linux-gnu-gcc",
+                        "argv": _argv,
                         "output_artifact": {
-                            "path": str(p / "Image"),
-                            "sha256": sha(p / "Image")}}
+                            "path": str(p / _out),
+                            "sha256": sha(p / _out)}}
                 m = machine(); m.artifact_base = d
                 t = done(m, "kernel-build", requires_real=True,
                          evidence=[dict(EV[0], command=cmd,
