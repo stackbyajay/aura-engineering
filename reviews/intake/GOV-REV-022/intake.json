@@ -1,0 +1,65 @@
+{
+ "findings": [
+  {
+   "definition": "coordinated registry data substitution remains possible \u2014 AURA intake checker accepted coordinated definition replacement and status modification without checker-code change; fabricated fixture references accepted by both.",
+   "id": "REV022-001",
+   "severity": "P0"
+  },
+  {
+   "definition": "AURA accepts fabricated durable review receipts \u2014 invented finding ID/definition, substituted severity and score 100 with self-generated hashes and no registry returned no violations, including via absolute path.",
+   "id": "REV022-002",
+   "severity": "P0"
+  },
+  {
+   "definition": "protected snapshot canonicalisation is not lossless \u2014 serialisation collisions, colliding normalised keys, nested string changes and absent-vs-null field addition undetected.",
+   "id": "REV022-003",
+   "severity": "P1"
+  },
+  {
+   "definition": "acceptance criteria can be borrowed from another claim \u2014 claim C1 satisfied scoped check using criteria in C2's contract; contradictory authority aliases accepted.",
+   "id": "REV022-004",
+   "severity": "P0"
+  },
+  {
+   "definition": "multi-contract producer accounting and workflow identity ambiguous \u2014 different fully qualified dependency ID sharing a unique suffix accepted; two contracts using globally pooled source declarations without ownership accepted.",
+   "id": "REV022-005",
+   "severity": "P0"
+  },
+  {
+   "definition": "mandatory policy presence/content can be satisfied out of scope \u2014 requirements list inside unrelated evidence object, canonical IDs with substituted \u201creview unnecessary\u201d descriptions, and required=false policy section all returned no violations.",
+   "id": "REV022-006",
+   "severity": "P1"
+  }
+ ],
+ "mandatory_independent_review_requirements": [
+  {
+   "enabled": true,
+   "id": "MIR-001",
+   "mandatory": true
+  },
+  {
+   "enabled": true,
+   "id": "MIR-002",
+   "mandatory": true
+  },
+  {
+   "enabled": true,
+   "id": "MIR-003",
+   "mandatory": true
+  },
+  {
+   "enabled": true,
+   "id": "MIR-004",
+   "mandatory": true
+  },
+  {
+   "enabled": true,
+   "id": "MIR-005",
+   "mandatory": true
+  }
+ ],
+ "report": "report.md",
+ "report_sha256": "c4bda9c03b462601ab178c9963c1d1efb69c3a13839762b27672a48ebe6d0c1c",
+ "review_id": "GOV-REV-022",
+ "score": 83
+}

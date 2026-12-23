@@ -191,7 +191,21 @@ CANONICAL_INTAKE_PINS = {'GOV-REV-016': {'findings': {'REV016-001': ('P0',
                               'REV021-004': ('P0',
                                              '648813b0d87d10de18b3e5146876ca84a0bc7ad9ccaf0d59346ef4dd08d13ac8')},
                  'report_sha256': '72c22168b29f491715b813872b7763fb490c08fda6ba856d01d3d648a5e3d986',
-                 'score': 82}}
+                 'score': 82},
+ 'GOV-REV-022': {'findings': {'REV022-001': ('P0',
+                                             '4d44921d0d1164bec5d4fa739a37b15a3c699bff5773279b48a5f9215ccc0490'),
+                              'REV022-002': ('P0',
+                                             'f07f0920a09fe46f515dc521b3ad3ee87e62ae655cbfe4f9e1d87d2ec900cb51'),
+                              'REV022-003': ('P1',
+                                             'bf0fc1268ad7f14d4bfa7a88003b4df1920c1e12af1d45308828f52b7e211a5a'),
+                              'REV022-004': ('P0',
+                                             '1b7132929e2e2b5afdbbc9d10c53f281d2107764c5d646a4a0b51d1c7d105c58'),
+                              'REV022-005': ('P0',
+                                             '838710982df94d595819d4372c4f76bc5209c2be5bddd6d3b5987dbf448d63ac'),
+                              'REV022-006': ('P1',
+                                             'e1426ff5ee3f618221df34add975b26e7909fc22cca8067530e407be31a7f065')},
+                 'report_sha256': 'c4bda9c03b462601ab178c9963c1d1efb69c3a13839762b27672a48ebe6d0c1c',
+                 'score': 83}}
 
 def validate(m, base_dir=None):
     """Return list of (code, message) violations."""

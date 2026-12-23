@@ -174,6 +174,16 @@ CANONICAL_INTAKE_PINS = {
             "REV021-003": ("P0", "63515845032da5ee4d2d03e0d7da784ff657d789a1a1a0e0eae935a5d0860a4a"),
             "REV021-004": ("P0", "648813b0d87d10de18b3e5146876ca84a0bc7ad9ccaf0d59346ef4dd08d13ac8"),
         }},
+    "GOV-REV-022": {"score": 83,
+        "report_sha256": "c4bda9c03b462601ab178c9963c1d1efb69c3a13839762b27672a48ebe6d0c1c",
+        "findings": {
+            "REV022-001": ("P0", "4d44921d0d1164bec5d4fa739a37b15a3c699bff5773279b48a5f9215ccc0490"),
+            "REV022-002": ("P0", "f07f0920a09fe46f515dc521b3ad3ee87e62ae655cbfe4f9e1d87d2ec900cb51"),
+            "REV022-003": ("P1", "bf0fc1268ad7f14d4bfa7a88003b4df1920c1e12af1d45308828f52b7e211a5a"),
+            "REV022-004": ("P0", "1b7132929e2e2b5afdbbc9d10c53f281d2107764c5d646a4a0b51d1c7d105c58"),
+            "REV022-005": ("P0", "838710982df94d595819d4372c4f76bc5209c2be5bddd6d3b5987dbf448d63ac"),
+            "REV022-006": ("P1", "e1426ff5ee3f618221df34add975b26e7909fc22cca8067530e407be31a7f065"),
+        }},
 }
 
 # REV022-001 canonical registry pins: sha256 of the exact
@@ -184,9 +194,9 @@ CANONICAL_INTAKE_PINS = {
 # baseline + anchor) cannot update these.
 CANONICAL_REGISTRY_PINS = {
     "registry_anchor.json":
-        "4260092012d6223d6ed9f9b8c1ec40c6ae3add72f32468d5f220cf0e4cd3fc7e",
+        "441ea0ecab89e23acc06cad471279e3a652709b0e9038031639157bac598a232",
     "REGISTRY.md":
-        "3d75ea6438cc82470bbae9bf7868eae7b66d2a1a34f0f4096429642f0e4c376e",
+        "fa2ce037f521f2ad2a89e0def25e746e1a8575b062de207a4320447fa1a4a7a2",
 }
 
 _INTAKE_KEYS = {"review_id", "score", "report", "report_sha256",
