@@ -638,6 +638,142 @@
     }
    ],
    "source": "GOV-REV-012"
+  },
+  {
+   "id": "IV-017",
+   "definition": "artifact declaration evasion: nested/alt-key/bare-path/duplicate declarations, grandparent dependency corruption, symlink/traversal/URL escape, unchecked size/digest forms bypass artifact identity (AURA Engine+gate, KRI gate)",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_gov_evidence_012.py (both repos, IV-017..IV-023)",
+   "fixture_refs": [
+    {
+     "repo": "KRI",
+     "path": "tests/engineering/test_gov_evidence_012.py"
+    },
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_012.py"
+    }
+   ],
+   "source": "GOV-EVIDENCE-012 independent probe"
+  },
+  {
+   "id": "IV-018",
+   "definition": "invisible/mismatched identity: zero-width-only agent/human/task ids and decision replay variants (AURA); declared artifact digest with no evidence digest, review digest mismatch, malformed output digest unchecked (KRI)",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_gov_evidence_012.py (both repos, IV-017..IV-023)",
+   "fixture_refs": [
+    {
+     "repo": "KRI",
+     "path": "tests/engineering/test_gov_evidence_012.py"
+    },
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_012.py"
+    }
+   ],
+   "source": "GOV-EVIDENCE-012 independent probe"
+  },
+  {
+   "id": "IV-019",
+   "definition": "admin spoofing: forged second admin, revoked-admin remint, planted admin alias, malformed agent crash (AURA); mock-synonym providers, noop commands, contradictory outcome fields pass (KRI)",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_gov_evidence_012.py (both repos, IV-017..IV-023)",
+   "fixture_refs": [
+    {
+     "repo": "KRI",
+     "path": "tests/engineering/test_gov_evidence_012.py"
+    },
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_012.py"
+    }
+   ],
+   "source": "GOV-EVIDENCE-012 independent probe"
+  },
+  {
+   "id": "IV-020",
+   "definition": "execution/provider adjacent forms: fake/stub/simulated providers, punctuation/zero-width/fullwidth failure statuses, nested contradictory steps qualify (AURA); decision reuse variants, nested self-approval, stale/negative generation (KRI)",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_gov_evidence_012.py (both repos, IV-017..IV-023)",
+   "fixture_refs": [
+    {
+     "repo": "KRI",
+     "path": "tests/engineering/test_gov_evidence_012.py"
+    },
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_012.py"
+    }
+   ],
+   "source": "GOV-EVIDENCE-012 independent probe"
+  },
+  {
+   "id": "IV-021",
+   "definition": "record forgery: decision deletion replay, forged verifier in state, ghost-verifier audit pass, stale approvals criteria (AURA); registry status/severity/fixture/MD tamper semantics (KRI)",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_gov_evidence_012.py (both repos, IV-017..IV-023)",
+   "fixture_refs": [
+    {
+     "repo": "KRI",
+     "path": "tests/engineering/test_gov_evidence_012.py"
+    },
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_012.py"
+    }
+   ],
+   "source": "GOV-EVIDENCE-012 independent probe"
+  },
+  {
+   "id": "IV-022",
+   "definition": "journal/backup rollback point, non-dict journal crash, deleted state resurrection (AURA); mutation classify type confusion credited KILLED (KRI)",
+   "severity": "P1",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_gov_evidence_012.py (both repos, IV-017..IV-023)",
+   "fixture_refs": [
+    {
+     "repo": "KRI",
+     "path": "tests/engineering/test_gov_evidence_012.py"
+    },
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_012.py"
+    }
+   ],
+   "source": "GOV-EVIDENCE-012 independent probe"
+  },
+  {
+   "id": "IV-023",
+   "definition": "type confusion: criteria/deps string iteration, non-bool weakened, malformed specs (AURA); validator crashes, silently ignored malformed fields, duplicate JSON keys/NaN accepted (KRI)",
+   "severity": "P1",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_gov_evidence_012.py (both repos, IV-017..IV-023)",
+   "fixture_refs": [
+    {
+     "repo": "KRI",
+     "path": "tests/engineering/test_gov_evidence_012.py"
+    },
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_012.py"
+    }
+   ],
+   "source": "GOV-EVIDENCE-012 independent probe"
+  },
+  {
+   "id": "REV013",
+   "definition": "DEFINITION_PENDING: GOV-REV-013 reviewer definitions unavailable in-repo at packet012 build; not invented; adjacent IV-017..IV-023 bypasses fixed pending exact definitions",
+   "severity": "P0",
+   "status": "OPEN",
+   "disposition_reason": "OPEN: exact REV013 definitions must be supplied/retrieved before closure can be claimed; packet012 fixes adjacent probed bypasses only",
+   "regression": "none - definition pending",
+   "fixture_refs": [],
+   "source": "GOV-REV-013 (definition pending)"
   }
  ],
  "superseded_history": [
@@ -722,6 +858,7 @@
  "history_notes": [
   "REV012-003: canonical REV010-001..007 restored and REV012-001..003 appended in GOV-EVIDENCE-011; erroneous submitted mapping preserved under superseded_history.",
   "IV-010/IV-015 remain OPEN_DESIGN: canonical definitions unavailable in-repo and not invented.",
-  "GOV-EVIDENCE-011 AURA Engine fixes landed (7071491); REV010-003/004/005/007 and REV012-001/002 moved OPEN -> FIXED_PENDING_VERIFICATION."
+  "GOV-EVIDENCE-011 AURA Engine fixes landed (7071491); REV010-003/004/005/007 and REV012-001/002 moved OPEN -> FIXED_PENDING_VERIFICATION.",
+  "GOV-EVIDENCE-012: IV-017..IV-023 appended from independent adversarial probes of packet011 fixes in both repos (same IDs, merged definitions noting AURA/KRI variants); REV013 recorded DEFINITION_PENDING/OPEN - definitions unavailable in-repo, not invented."
  ]
 }
