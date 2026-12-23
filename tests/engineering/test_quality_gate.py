@@ -12,6 +12,7 @@ def base():
                   {"evidence_generation":1,"id":"E2","project":"PROJ","task_id":"T1","command":"make integration","commit":"abc123","criteria_hash":"crit1","result":"PASS","exit_code":0,"success":True,"level":"L4","dependency_mode":"real"}],
       "findings":[],"metrics":{"executed":10,"success_rate_percent":100},
       "execution":{"consecutive_failed_corrections":0,"budget_used":1,"budget_limit":10,"state":"COMPLETE"},
+      "mandatory_independent_review_requirements":[{"id":f"MIR-00{i}","mandatory":True,"enabled":True} for i in range(1,6)],
       "acceptance_criteria":{"weakened_during_implementation":False,"hash":"crit1"}}
 # fix base claim to include both levels
 def good():

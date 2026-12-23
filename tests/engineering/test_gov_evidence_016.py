@@ -433,8 +433,45 @@ class Rev016004ReviewIntake(unittest.TestCase):
             if digest is not None:
                 intake["report_sha256"] = digest
             intake_path.write_text(json.dumps(intake))
-        (p / "reviews/findings/registry.json").write_text(json.dumps(
-            {"findings": [{"id": rid} for rid in registry_ids]}))
+        # REV020-001/004: synthetic registry must be canonical
+        # (severity/definition/status) and bound by baseline +
+        # anchor, exactly as the coordinator-generated registry.
+        real = {f["id"]: f for f in json.loads(
+            (ROOT / "reviews/findings/registry.json")
+            .read_text())["findings"]}
+        findings = []
+        for rid in registry_ids:
+            if rid in real:
+                findings.append(dict(real[rid]))
+            else:  # aggregate placeholder pending exact sync
+                findings.append({
+                    "id": rid,
+                    "definition": "aggregate placeholder pending "
+                                  "exact sync",
+                    "severity": "P0", "status": "OPEN",
+                    "regression": "none - definition pending",
+                    "source": f"GOV-{rid} (definition pending)"})
+        registry = {"registry_version": 2, "findings": findings,
+                    "superseded_history": [], "history_notes": []}
+        baseline = {f["id"]: hashlib.sha256(
+            f["definition"].encode()).hexdigest()
+            for f in findings}
+        reg_bytes = (json.dumps(registry, indent=2,
+                                sort_keys=True) + "\n").encode()
+        base_bytes = (json.dumps(baseline, indent=2,
+                                 sort_keys=True) + "\n").encode()
+        (p / "reviews/findings/registry.json").write_bytes(reg_bytes)
+        (p / "reviews/findings/registry_baseline.json") \
+            .write_bytes(base_bytes)
+        (p / "reviews/findings/registry_anchor.json").write_text(
+            json.dumps({
+                "anchor_version": 1,
+                "baseline_sha256": hashlib.sha256(
+                    base_bytes).hexdigest(),
+                "note": "synthetic fixture anchor",
+                "registry_sha256": hashlib.sha256(
+                    reg_bytes).hexdigest()},
+                indent=2, sort_keys=True) + "\n")
         return p
 
     def test_rev016_004_gate_fails_without_intake(self):

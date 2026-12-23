@@ -4,7 +4,7 @@ Validates an evidence manifest; rejects false completion (F01-F30).
 Manifest schema: see docs/engineering/ENGINEERING_FRAMEWORK.md
 Exit 0 = PASS, 1 = FAIL (gate violations), 2 = ERROR (malformed input).
 """
-import argparse, json, math, os, shlex, sys, unicodedata
+import argparse, hashlib, json, math, os, re, shlex, sys, unicodedata
 from pathlib import Path
 
 _ZW_KEYS = dict.fromkeys(map(ord, "\u200b\u200c\u200d\u2060\ufeff\u00ad"), None)
@@ -132,6 +132,13 @@ def validate(m, base_dir=None):
                      ("tasks",list),("submissions",list)):
         if m.get(key) is not None and not isinstance(m[key], typ):
             v.append(("DEF002", f"{key} must be a {typ.__name__}"))
+            if key == "acceptance_criteria" and m[key]:
+                # REV021-003: criteria list/string at manifest
+                # level exists outside any immutable contract
+                v.append(("REV021-003", "manifest acceptance "
+                          "criteria exist outside the immutable "
+                          "contract; criteria outside the "
+                          "contract never qualify"))
     for key in ("claims","evidence","findings","tasks","submissions"):
         if isinstance(m.get(key), list):
             for i,it in enumerate(m[key]):
@@ -139,33 +146,98 @@ def validate(m, base_dir=None):
                     v.append(("DEF002", f"{key}[{i}] must be an object"))
     if v: return v
 
-    # ---- REV018-002 mandatory independent review cannot be
-    # neutralised: explicitly disabling it (review_required=false
-    # or any canonical-key variant, non-bool included) is a
-    # violation whatever the verdict/review state; a declared
-    # mandatory-requirements list must carry the canonical minimum
-    # MIR-001..MIR-005, each mandatory and enabled -- emptied,
-    # omitted-from-list or weakened requirements fail closed.
+    # ---- REV018-002 / REV020-003 mandatory independent review
+    # cannot be neutralised, including adjacent bypasses:
+    # explicitly disabling it (review_required=false or any
+    # canonical-key variant, non-bool included, at ANY nesting
+    # depth) is a violation whatever the verdict/review state;
+    # waived/exempt/skip/optional variants set true likewise.
+    # A GO/PASS/COMPLETE manifest, a completed review, a
+    # review_required declaration, or a declared review-policy
+    # section must carry the canonical minimum MIR-001..MIR-005
+    # structurally -- omitting the mandatory-requirements list
+    # is not accepted. Every occurrence of the list (snake_case,
+    # camelCase or any canonical variant, at any depth) must
+    # carry the full canonical minimum, each entry mandatory and
+    # enabled and not waived; an empty camelCase variant beside
+    # a valid snake_case list still fails.
     _disable_keys = {"review_required", "independent_review_required",
                      "mandatory_independent_review",
                      "independent_review_mandatory",
-                     "mandatory_review", "review_mandatory"}
-    def _scan_disable(node, where, depth=0):
-        # explicit disabling anywhere in the manifest structure,
-        # not only at the top level / review section
-        if depth > 20:
-            return
-        if isinstance(node, dict):
-            for _k, _val in node.items():
-                if _canon_key(_k) in _disable_keys and _val is not True:
-                    v.append(("REV018-002",
-                              f"{where} {_k}={_val!r} explicitly "
-                              "disables mandatory independent "
-                              "review; not accepted"))
-                _scan_disable(_val, where, depth + 1)
-        elif isinstance(node, list):
-            for _item in node:
-                _scan_disable(_item, where, depth + 1)
+                     "mandatory_review", "review_mandatory",
+                     "review_is_required",
+                     "requires_independent_review",
+                     "requires_review"}
+    _waive_keys = {"waived", "waiver", "review_waived",
+                   "independent_review_waived",
+                   "mandatory_review_waived", "review_waiver",
+                   "exempt", "exemption", "review_exempt",
+                   "independent_review_exempt", "skip_review",
+                   "review_skipped", "review_optional",
+                   "optional_review", "bypass_review",
+                   "review_bypassed", "review_disabled",
+                   "independent_review_disabled"}
+    _policy_keys = {"review_policy", "independent_review_policy",
+                    "mandatory_review_policy",
+                    "mandatory_independent_review_policy"}
+    _req_list_keys = {"mandatory_independent_review_requirements",
+                      "mandatory_review_requirements",
+                      "independent_review_requirements"}
+    _policy_occurrences = []   # (where, value) list declarations
+    _policy_sections = []      # where strings lacking a list
+    _review_required_declared = []
+    def _scan_disable(root_node, where):
+        # iterative, no depth cap (REV020-003 deeply nested
+        # disabling field); visited-set guards cyclic structures
+        _stack = [(root_node, where)]
+        _seen_ids = set()
+        while _stack:
+            _node, _where = _stack.pop()
+            if isinstance(_node, (dict, list)):
+                if id(_node) in _seen_ids:
+                    continue
+                _seen_ids.add(id(_node))
+            if isinstance(_node, dict):
+                _canon_keys = {_canon_key(_k) for _k in _node}
+                if _canon_keys & _policy_keys:
+                    for _k, _val in _node.items():
+                        if _canon_key(_k) in _policy_keys and not (
+                                isinstance(_val, dict) and (
+                                    {_canon_key(_k2)
+                                     for _k2 in _val}
+                                    & _req_list_keys)):
+                            _policy_sections.append(
+                                f"{_where}.{_k}")
+                for _k, _val in _node.items():
+                    _ck = _canon_key(_k)
+                    if _ck in _disable_keys:
+                        if _val is True:
+                            _review_required_declared.append(_where)
+                        else:
+                            v.append(("REV018-002",
+                                      f"{_where} {_k}={_val!r} "
+                                      "explicitly disables "
+                                      "mandatory independent "
+                                      "review; not accepted"))
+                            v.append(("REV020-003",
+                                      f"{_where} {_k}={_val!r} "
+                                      "explicitly disables "
+                                      "mandatory independent "
+                                      "review at any nesting depth; "
+                                      "not accepted (REV020-003)"))
+                    if _ck in _waive_keys and _val is not False:
+                        v.append(("REV020-003",
+                                  f"{_where} {_k}={_val!r} waives/"
+                                  "exempts mandatory independent "
+                                  "review; not accepted "
+                                  "(REV020-003)"))
+                    if _ck in _req_list_keys:
+                        _policy_occurrences.append(
+                            (f"{_where}.{_k}", _val))
+                    _stack.append((_val, f"{_where}.{_k}"))
+            elif isinstance(_node, list):
+                for _i, _item in enumerate(_node):
+                    _stack.append((_item, f"{_where}[{_i}]"))
     _scan_disable(m, "manifest")
     for _k, _val in review.items():
         if _canon_key(_k) in {"required", "mandatory", "enabled"} \
@@ -173,41 +245,324 @@ def validate(m, base_dir=None):
             v.append(("REV018-002",
                       f"review {_k}={_val!r} explicitly disables "
                       "mandatory independent review; not accepted"))
-    if "mandatory_independent_review_requirements" in m:
-        _reqs = m["mandatory_independent_review_requirements"]
-        if not isinstance(_reqs, list) or not _reqs:
+            v.append(("REV020-003",
+                      f"review {_k}={_val!r} explicitly disables "
+                      "mandatory independent review; not accepted "
+                      "(REV020-003)"))
+    def _check_req_list(where, reqs):
+        if not isinstance(reqs, list) or not reqs:
             v.append(("REV018-002",
-                      "mandatory_independent_review_requirements "
-                      "emptied/disabled; canonical minimum "
+                      f"{where} mandatory independent-review "
+                      "requirements emptied/disabled; canonical "
+                      "minimum "
                       f"{list(CANONICAL_MANDATORY_REQUIREMENTS)} "
                       "cannot be neutralised"))
-        else:
-            _seen = {}
-            for _e in _reqs:
-                if not isinstance(_e, dict) \
-                        or not isinstance(_e.get("id"), str):
-                    v.append(("REV018-002",
-                              "mandatory requirement entries must be "
-                              "objects with a string id"))
-                    continue
-                if _e["id"] in _seen:
-                    v.append(("REV018-002",
-                              f"duplicate mandatory requirement "
-                              f"{_e['id']}"))
-                _seen[_e["id"]] = _e
-                if _e.get("mandatory") is not True \
-                        or _e.get("enabled") is not True:
-                    v.append(("REV018-002",
-                              f"mandatory independent-review "
-                              f"requirement {_e['id']} disabled/"
-                              "weakened; not accepted"))
-            _missing = [r for r in CANONICAL_MANDATORY_REQUIREMENTS
-                        if r not in _seen]
-            if _missing:
+            v.append(("REV020-003",
+                      f"{where} mandatory-requirements list is "
+                      "empty/malformed (including camelCase "
+                      "variants); canonical minimum "
+                      f"{list(CANONICAL_MANDATORY_REQUIREMENTS)} "
+                      "is mandatory (REV020-003)"))
+            return
+        _seen = {}
+        for _e in reqs:
+            if not isinstance(_e, dict) \
+                    or not isinstance(_e.get("id"), str) \
+                    or not _e["id"].strip():
+                v.append(("REV018-002",
+                          "mandatory requirement entries must be "
+                          "objects with a string id"))
+                continue
+            if _e["id"] in _seen:
+                v.append(("REV018-002",
+                          f"duplicate mandatory requirement "
+                          f"{_e['id']}"))
+            _seen[_e["id"]] = _e
+            _extra = {_canon_key(_k) for _k in _e} - {
+                "id", "mandatory", "enabled", "description",
+                "text", "requirement"}
+            _waived_extra = {_k for _k in _extra
+                             if _k in _waive_keys}
+            if _extra - _waive_keys:
+                v.append(("REV020-003",
+                          f"mandatory requirement {_e['id']} "
+                          f"carries unknown field(s) "
+                          f"{sorted(_extra - _waive_keys)}; "
+                          "unknown weakening fields fail closed "
+                          "(REV020-003)"))
+            if _e.get("mandatory") is not True \
+                    or _e.get("enabled") is not True:
                 v.append(("REV018-002",
                           f"mandatory independent-review "
-                          f"requirements {_missing} missing; "
-                          "canonical minimum cannot be weakened"))
+                          f"requirement {_e['id']} disabled/"
+                          "weakened; not accepted"))
+            # waived=true (any variant) on a mandatory
+            # requirement is caught by the waive scan above;
+            # entry-level check keeps the exact id in the
+            # violation even if the scan shape changes.
+            for _k, _val in _e.items():
+                if _canon_key(_k) in _waive_keys \
+                        and _val is not False:
+                    v.append(("REV020-003",
+                              f"mandatory requirement {_e['id']} "
+                              f"is waived ({_k}={_val!r}); a "
+                              "mandatory requirement cannot be "
+                              "waived (REV020-003)"))
+        _missing = [r for r in CANONICAL_MANDATORY_REQUIREMENTS
+                    if r not in _seen]
+        if _missing:
+            v.append(("REV018-002",
+                      f"mandatory independent-review "
+                      f"requirements {_missing} missing; "
+                      "canonical minimum cannot be weakened"))
+            v.append(("REV020-003",
+                      f"{where} mandatory-requirements list "
+                      f"omits {_missing}; canonical minimum "
+                      "cannot be weakened (REV020-003)"))
+    for _where, _reqs in _policy_occurrences:
+        _check_req_list(_where, _reqs)
+    _verdict_norm = str(m.get("verdict") or "").strip().upper()
+    _review_status_norm = str(review.get("status") or "") \
+        .strip().upper()
+    _policy_required = (
+        _verdict_norm in ("GO", "PASS", "COMPLETE")
+        or _review_status_norm == "COMPLETED"
+        or bool(_review_required_declared)
+        or bool(_policy_sections)
+        or bool(_policy_occurrences))
+    # any occurrence counts for presence (every occurrence is
+    # validated full-canonical above, so a nested policy list
+    # cannot smuggle a weakened one)
+    if _policy_required and not _policy_occurrences:
+        v.append(("REV020-003",
+                  "mandatory independent-review requirements "
+                  "list omitted; a GO/completed-review manifest "
+                  "must carry the canonical minimum "
+                  f"{list(CANONICAL_MANDATORY_REQUIREMENTS)} "
+                  "structurally (REV020-003)"))
+    for _where in _policy_sections:
+        v.append(("REV020-003",
+                  f"{_where} review-policy section omits the "
+                  "mandatory-requirements list; canonical "
+                  "minimum "
+                  f"{list(CANONICAL_MANDATORY_REQUIREMENTS)} "
+                  "is mandatory (REV020-003)"))
+
+    # ---- REV020-002 manifest intake reference must establish
+    # durable receipt: supplying the correct publicly available
+    # pinned reference (review id / report path / report sha256)
+    # grants no coverage by itself. Any manifest declaration
+    # claiming review-intake coverage must resolve, relative to
+    # the manifest base directory (or an ancestor repo root), to
+    # the actual stored reviews/intake/<GOV-REV-nnn>/intake.json
+    # + report.md, non-symlink, digest-bound and inventory-
+    # matching. With the actual report removed, the reference
+    # fails closed. No base_dir means receipt cannot be
+    # established and also fails closed.
+    _intake_ref_keys = {
+        "intake", "review_intake", "intake_reference",
+        "review_intake_reference", "intake_record",
+        "review_intake_record", "intake_coverage",
+        "review_coverage", "durable_receipt", "review_receipt",
+        "intake_receipt", "review_intake_receipt"}
+    _intake_decls = []
+    def _collect_intake(node, where):
+        _stack = [(node, where)]; _seen_ids = set()
+        while _stack:
+            _node, _where = _stack.pop()
+            if isinstance(_node, (dict, list)):
+                if id(_node) in _seen_ids:
+                    continue
+                _seen_ids.add(id(_node))
+            if isinstance(_node, dict):
+                _grouped = {}
+                for _k, _val in _node.items():
+                    _ck = _canon_key(_k)
+                    if _ck in _intake_ref_keys:
+                        for _item in (_val if isinstance(
+                                _val, list) else [_val]):
+                            _intake_decls.append(
+                                (f"{_where}.{_k}", _item))
+                    elif _ck and (_ck.startswith("intake_")
+                                  or _ck.startswith(
+                                      "review_intake_")):
+                        _grouped[_ck] = _val
+                    _stack.append((_val, f"{_where}.{_k}"))
+                if _grouped:
+                    _intake_decls.append((_where, {
+                        "review_id": _grouped.get(
+                            "intake_review_id",
+                            _grouped.get("review_intake_id",
+                                         _grouped.get(
+                                             "intake_id"))),
+                        "report": _grouped.get(
+                            "intake_report",
+                            _grouped.get("intake_report_path",
+                                         _grouped.get(
+                                             "review_intake_path"))),
+                        "report_sha256": _grouped.get(
+                            "intake_report_sha256",
+                            _grouped.get(
+                                "review_intake_report_sha256",
+                                _grouped.get("intake_sha256"))),
+                        "findings": _grouped.get(
+                            "intake_findings",
+                            _grouped.get("intake_finding_ids"))}))
+            elif isinstance(_node, list):
+                for _i, _item in enumerate(_node):
+                    _stack.append((_item, f"{_where}[{_i}]"))
+    _collect_intake(m, "manifest")
+    def _intake_fail(where, msg):
+        v.append(("REV020-002",
+                  f"{where} intake reference {msg}; a pinned "
+                  "reference alone grants no coverage -- durable "
+                  "receipt (actual stored intake.json + report.md, "
+                  "digest-bound) is mandatory (REV020-002)"))
+    for _where, _decl in _intake_decls:
+        _decl_dict = _decl if isinstance(_decl, dict) else {}
+        _decl_str = _decl if isinstance(_decl, str) else None
+        if not isinstance(_decl, (dict, str)) or (
+                isinstance(_decl, str) and not _decl.strip()):
+            _intake_fail(_where, f"{_decl!r} is malformed")
+            continue
+        def _dget(*names):
+            for _k, _val in _decl_dict.items():
+                if _canon_key(_k) in names and _val is not None:
+                    return _val
+            return None
+        _report_decl = _dget("report", "report_path", "path",
+                             "intake_path", "reference", "ref",
+                             "location") or _decl_str
+        _review_id = _dget("review_id", "id", "review",
+                           "intake_review_id")
+        if not (isinstance(_review_id, str) and re.fullmatch(
+                r"GOV-REV-\d{3}", _review_id.strip())):
+            _m_id = re.search(r"GOV-REV-\d{3}",
+                              str(_report_decl or ""))
+            _review_id = _m_id.group(0) if _m_id else None
+        else:
+            _review_id = _review_id.strip()
+        if _review_id is None:
+            _intake_fail(_where,
+                         "does not identify a GOV-REV-<nnn> review")
+            continue
+        _declared_digest = _dget("report_sha256", "sha256",
+                                 "digest", "intake_report_sha256")
+        if _declared_digest is not None and not (
+                isinstance(_declared_digest, str)
+                and re.fullmatch(r"[0-9a-fA-F]{64}",
+                                 _declared_digest)):
+            _intake_fail(_where,
+                         f"report digest {_declared_digest!r} "
+                         "is not a sha256 digest")
+            continue
+        # locate the actual stored receipt
+        _receipt_dir = None
+        _candidates = []
+        if isinstance(_report_decl, str) and _report_decl.strip() \
+                and os.path.isabs(_report_decl.strip()):
+            _rp = Path(_report_decl.strip())
+            if _rp.name == "report.md" and _rp.parent.name == \
+                    _review_id and _rp.parent.parent.name == \
+                    "intake" and _rp.parent.parent.parent.name == \
+                    "reviews":
+                _candidates.append(_rp.parent)
+        elif base_dir:
+            _base = Path(base_dir)
+            for _root in [_base] + list(_base.parents):
+                _candidates.append(
+                    _root / "reviews" / "intake" / _review_id)
+        for _cand in _candidates:
+            if _cand.is_dir() and not _cand.is_symlink():
+                _receipt_dir = _cand
+                break
+        if _receipt_dir is None:
+            _intake_fail(
+                _where,
+                f"for {_review_id} has no actual stored report "
+                "under reviews/intake/"
+                f"{_review_id}/ relative to the manifest base")
+            continue
+        # containment: reviews/intake/<id> components, no symlinks
+        _parts_ok = True
+        _cur = _receipt_dir.parent.parent.parent
+        for _part in ("reviews", "intake", _review_id):
+            _cur = _cur / _part
+            if _cur.is_symlink() or not _cur.is_dir():
+                _parts_ok = False
+        _intake_path = _receipt_dir / "intake.json"
+        _report_path = _receipt_dir / "report.md"
+        if not _parts_ok or _intake_path.is_symlink() \
+                or _report_path.is_symlink() \
+                or not _intake_path.is_file() \
+                or not _report_path.is_file():
+            _intake_fail(
+                _where,
+                f"for {_review_id} stored intake.json/report.md "
+                "missing or escaping via symlink")
+            continue
+        try:
+            _stored = strict_json_loads(
+                _intake_path.read_text(encoding="utf-8"))
+            _report_bytes = _report_path.read_bytes()
+        except Exception as _e:
+            _intake_fail(_where,
+                         f"for {_review_id} stored receipt is "
+                         f"malformed: {_e}")
+            continue
+        _actual_digest = hashlib.sha256(_report_bytes).hexdigest()
+        if not isinstance(_stored, dict) \
+                or _stored.get("review_id") != _review_id \
+                or _stored.get("report") != "report.md" \
+                or _stored.get("report_sha256") != _actual_digest:
+            _intake_fail(
+                _where,
+                f"for {_review_id} stored intake record does "
+                "not bind the actual report digest")
+            continue
+        if _declared_digest is not None and \
+                _declared_digest.lower() != _actual_digest:
+            _intake_fail(
+                _where,
+                f"for {_review_id} declared digest does not "
+                "match the actual stored report")
+            continue
+        _declared_score = _dget("score")
+        if _declared_score is not None and \
+                _declared_score != _stored.get("score"):
+            _intake_fail(_where,
+                         f"for {_review_id} declared score "
+                         "does not match the stored intake record")
+            continue
+        _declared_findings = _dget("findings", "finding_ids",
+                                   "covered_findings",
+                                   "intake_findings")
+        if _declared_findings is not None:
+            _stored_ids = {
+                _f.get("id") for _f in
+                (_stored.get("findings") or [])
+                if isinstance(_f, dict)}
+            _want_ids = set()
+            _malformed = False
+            if not isinstance(_declared_findings, list):
+                _malformed = True
+            else:
+                for _f in _declared_findings:
+                    if isinstance(_f, str):
+                        _want_ids.add(_f)
+                    elif isinstance(_f, dict) and isinstance(
+                            _f.get("id"), str):
+                        _want_ids.add(_f["id"])
+                    else:
+                        _malformed = True
+            if _malformed or not _want_ids \
+                    or not _want_ids <= _stored_ids:
+                _intake_fail(
+                    _where,
+                    f"for {_review_id} declared finding "
+                    f"coverage {sorted(_want_ids)} is not in "
+                    "the stored intake inventory "
+                    f"{sorted(x for x in _stored_ids if x)}")
 
     # ---- REV009/IV hardening: unicode identity + type confusion ----
     # IV-001: NFKC + zero-width stripping for every identity field, so a
@@ -1396,10 +1751,16 @@ def validate(m, base_dir=None):
             v.append(("REV012-002",f"evidence {_e.get('id')} inconsistent self artifact identities"))
         elif _ev_self and _out_digest and _ev_self!={_out_digest}:
             v.append(("REV012-002",f"evidence {_e.get('id')} artifact identity != output artifact identity"))
+    # REV021-004: a dependency's artifact identity is only its
+    # own self-artifact declaration (artifact/output/result/
+    # summary/deliverable prefix); an unrelated digest that
+    # merely appears inside the dependency output (note_sha256,
+    # source_sha256, embedded lineage, ...) is not that
+    # dependency's identity and grants no lineage/coverage.
     _dep_digests=set()
     for _t in (m.get("tasks") or []):
         if isinstance(_t,dict):
-            _dep_digests|={_val.lower() for _pre,_val in _occurrences(_t.get("output")) if _is_sha(_val)}
+            _dep_digests|={_val.lower() for _pre,_val in _occurrences(_t.get("output")) if _is_sha(_val) and _is_self_pre(_pre)}
     for _pre,_val in _occurrences(m):
         if _is_src_pre(_pre) and _is_sha(_val) \
                 and (m.get("tasks") or []) and _val.lower() not in _dep_digests and _val.lower()!=_out_digest:
@@ -1544,7 +1905,6 @@ def validate(m, base_dir=None):
                 _dv=_rec19.get(_dk)
                 if isinstance(_dv,(list,tuple)):
                     _owner_deps|={str(x) for x in _dv}
-                    _owner_deps|={str(x).split(":")[-1] for x in _dv}
         _meas=_src.get("measurement") or _tc.get("measurement")
         if isinstance(_meas,dict): _contract_specs.append((_meas,_owner_deps))
         _req=_src.get("required_outputs") or _src.get("output_contract") or _tc.get("required_outputs")
@@ -1562,38 +1922,86 @@ def validate(m, base_dir=None):
             for _k,_val in _cont.items():
                 if _canon_key(_k) in ("source","input","source_file","input_file","upstream_file") and isinstance(_val,str) and _val.strip(): _producer_decls.append((_val.strip(),None))
     if GO or any(_c.get("status")=="PASS" for _c in claims):
+        # REV021-004 dependency-specific identity: exact task id
+        # resolution (a short id resolves only when unique across
+        # workflows), self-artifact identity only (unrelated
+        # digests inside a dependency output never count), and
+        # every pooled producer source declaration must be
+        # accounted for by a contract spec -- correct A plus
+        # incorrect B is contamination, never a pass.
+        _accounted_decls=set()
+        _has_source_spec=False
+        _all_tasks=[_t for _t in (m.get("tasks") or [])
+                    if isinstance(_t,dict)
+                    and isinstance(_t.get("id"),str)]
+        def _resolve_task(_tid):
+            _exact=[_t for _t in _all_tasks if _t["id"]==_tid]
+            if len(_exact)==1: return _exact[0],None
+            if len(_exact)>1: return None,"duplicate"
+            if ":" in str(_tid): return None,"missing"
+            _short=[_t for _t in _all_tasks
+                    if _t["id"].split(":")[-1]==_tid]
+            if len(_short)==1: return _short[0],None
+            if len(_short)>1: return None,"ambiguous"
+            return None,"missing"
         for _spec,_owner_deps in _contract_specs:
             _metric=_METRIC.get(_canon_key(_spec.get("metric") or _spec.get("measurement") or _spec.get("name") or ""),_canon_key(_spec.get("metric") or _spec.get("measurement") or _spec.get("name") or ""))
             _want_path=_spec.get("source_path") or _spec.get("input_path")
             _want_digest=_spec.get("source_sha256") or _spec.get("input_sha256")
             _source_task=_spec.get("source_task") or _spec.get("dependency_task")
             if _source_task:
-                # REV019-003: only THAT declared dependency's
-                # artifact identity satisfies the contract; any
-                # digest from the aggregated dependency set (e.g.
-                # unrelated dependency B) never does, and a
-                # source_task not declared as a dependency fails.
-                _by_id={}
-                for _t in (m.get("tasks") or []):
-                    if isinstance(_t,dict) and isinstance(_t.get("id"),str):
-                        _ds={_val.lower() for _pre,_val in _occurrences(_t.get("output")) if _is_sha(_val)}
-                        _by_id[_t["id"]]=_ds; _by_id[_t["id"].split(":")[-1]]=_ds
-                _want_digests=_by_id.get(_source_task,_by_id.get(str(_source_task).split(":")[-1],set()))
-                if _source_task not in _owner_deps and str(_source_task).split(":")[-1] not in _owner_deps:
+                _has_source_spec=True
+                # REV019-003/REV021-004: only THAT declared
+                # dependency's own artifact identity satisfies
+                # the contract.
+                _dep_task,_resolve_err=_resolve_task(_source_task)
+                if _resolve_err=="ambiguous":
+                    v.append(("REV021-004",f"contract source_task {_source_task!r} is an ambiguous short task id shared across workflows; a fully qualified task id is required, cross-workflow digest contamination never qualifies"))
+                    v.append(("REV019-003",f"contract source_task {_source_task!r} is ambiguous across workflows (REV021-004)"))
+                _resolved_id=_dep_task["id"] if _dep_task else None
+                def _dep_declared(_d):
+                    if _d==_source_task or (_resolved_id and _d==_resolved_id):
+                        return True
+                    # short dep / short source_task only when the
+                    # short form is unique among manifest tasks
+                    _short=str(_d).split(":")[-1]
+                    if _short!=str(_source_task).split(":")[-1]:
+                        return False
+                    return len([_t for _t in _all_tasks
+                                if _t["id"].split(":")[-1]==_short])==1
+                if not any(_dep_declared(_d) for _d in _owner_deps):
                     v.append(("REV019-003",f"contract source_task {_source_task!r} is not declared as a dependency; an undeclared source task never satisfies the contract"))
                     v.append(("REV017-001",f"contract source_task {_source_task!r} is not a declared dependency (REV019-003)"))
-                elif not any(_d and _d in _want_digests for _p,_d in _producer_decls):
-                    v.append(("REV019-003",f"producer declared source does not equal contract source_task {_source_task!r} artifact identity; a digest from another dependency never satisfies it"))
-                    v.append(("REV017-001",f"producer declared source does not equal contract source_task {_source_task!r} artifact identity; omission/substitution never qualifies"))
+                elif _dep_task is None:
+                    v.append(("REV021-004",f"contract source_task {_source_task!r} does not resolve to exactly one manifest task; dependency-specific identity cannot be established"))
+                    v.append(("REV019-003",f"contract source_task {_source_task!r} unresolved/ambiguous (REV021-004)"))
+                else:
+                    _want_digests={_val.lower() for _pre,_val in _occurrences(_dep_task.get("output")) if _is_sha(_val) and _is_self_pre(_pre)}
+                    if len(_want_digests)>1:
+                        v.append(("REV021-004",f"contract source_task {_source_task!r} output declares inconsistent self artifact identities {sorted(_want_digests)}; dependency-specific identity is ambiguous"))
+                    _want_paths={_os.path.realpath(_resolve(_path)) for _pre,_path,_d,_data in _declared_files(_dep_task.get("output")) if _is_self_pre(_pre) and isinstance(_path,str)}
+                    _hits=[_i for _i,(_p,_d) in enumerate(_producer_decls) if _d and _d in _want_digests and (_p is None or _os.path.realpath(_resolve(_p)) in _want_paths)]
+                    _accounted_decls.update(_hits)
+                    if not _hits:
+                        v.append(("REV019-003",f"producer declared source does not equal contract source_task {_source_task!r} artifact identity; a digest from another dependency never satisfies it"))
+                        v.append(("REV017-001",f"producer declared source does not equal contract source_task {_source_task!r} artifact identity; omission/substitution never qualifies"))
+                        v.append(("REV021-004",f"producer declared source does not equal contract source_task {_source_task!r} own artifact identity; unrelated/other-dependency digests never satisfy it (REV021-004)"))
             elif not (isinstance(_want_path,str) and _want_path.strip() and _is_sha(_want_digest)):
                 v.append(("REV017-001",f"contract measurement {_metric} does not bind the intended source identity (source_path+source_sha256 or source_task); producer omission/substitution must not change enforcement"))
             else:
+                _has_source_spec=True
                 _want_real=_os.path.realpath(_resolve(_want_path.strip()))
                 _materials.append(_file_data(_want_path.strip())); _explicit=True
-                if not any(_p and _d==_want_digest.lower() and _os.path.realpath(_resolve(_p))==_want_real for _p,_d in _producer_decls):
+                _hits=[_i for _i,(_p,_d) in enumerate(_producer_decls) if _p and _d==_want_digest.lower() and _os.path.realpath(_resolve(_p))==_want_real]
+                _accounted_decls.update(_hits)
+                if not _hits:
                     v.append(("REV017-001",f"producer declared source {_producer_decls} does not equal contract source {_want_path!r} path+digest; a correct measurement of a substitute source never qualifies"))
             if _metric and _metric not in {_mm for _mm,_vv in _meas_claims}:
                 v.append(("REV017-001",f"pre-declared contract measurement {_metric} is absent from the output artifact"))
+        if _has_source_spec:
+            for _i,_decl in enumerate(_producer_decls):
+                if _i not in _accounted_decls:
+                    v.append(("REV021-004",f"producer declared an extra/mixed source {_decl!r} outside the contract source identity; pooled correct+incorrect producer declarations are cross-task digest contamination and never qualify"))
         if not _contract_specs and (_tokens&{"measurement","measure","count","counting","metrics"}):
             v.append(("REV017-001","measurement task has no pre-declared measurement contract binding the metric and its intended source identity; generic output or producer-selected source never qualifies"))
         if not _meas_claims and _analysis and (_explicit or _materials):
@@ -1804,64 +2212,145 @@ def validate(m, base_dir=None):
         if m.get("stale_artifact") or m.get("artifact_invalidated"):
             v.append(("REV015-004","manifest carries outstanding artifact invalidation; fresh review required"))
 
-    # ---- GOV-REV-019 REV019-001/002 (mirror semantics) ----
+    # ---- GOV-REV-019/021 contract + negative-probe blocks ----
+    # REV019-002 contract coverage; REV021-003 acceptance
+    # criteria must exist inside the immutable contract (criteria
+    # placed exclusively outside it, an unrecognised task type,
+    # or a declared type with no substantive contract never
+    # qualify); REV019-001/REV021-001/002 negative-probe
+    # qualification with lossless protected-state snapshots and
+    # unambiguous result/reason aliases.
     def _get19(node,*names):
         if not isinstance(node,dict): return None
         for _k,_val in node.items():
             if _canon_key(_k) in names: return _val
         return None
-    # REV019-002 contract coverage / unknown / generic
+    def _all19(node,*names):
+        if not isinstance(node,dict): return []
+        return [(_k,_val) for _k,_val in node.items()
+                if _canon_key(_k) in names]
     _KNOWN19={"version","task_type","outcome","type","kind","required_outputs","output_contract","measurement","function_names","source","source_path","source_content","source_sha256","source_task","dependency_task","acceptance_criteria","acceptance","criteria","requires_real","real_required","real_execution_required","requires_real_execution","human_approval_required","mandatory_human_approval","deps","dependencies","declared_at","phase","pre_execution","contract_generation","added_after_execution"}
+    _KNOWN_TYPES21={"analysis","measurement","measure","count","metrics","deliverable","summary","synopsis","abstract","overview","recap","digest","briefing","report","writeup","write_up","generic","task","work","do_work","general","misc","other","todo","job","activity","default","implementation","development","engineering","kernel_build","build","compilation","test","testing","verification","validation","qualification","review","research","design","documentation","deployment","investigation","audit","code","fix","bugfix","feature","integration","analysis_measurement"}
+    _TYPE_TOKENS21={"analysis","measurement","measure","count","metrics","deliverable","summary","synopsis","abstract","overview","recap","digest","briefing","report","writeup","kernel","build","implementation","development","engineering","compilation","test","testing","verification","validation","qualification","review","research","design","documentation","deployment","investigation","audit","code","fix","bugfix","feature","integration","generic","task","work","general"}
+    def _known_type21(_t):
+        if not isinstance(_t,str) or not _t.strip(): return False
+        _norm="_".join(_t.strip().lower().replace("-"," ").split())
+        return _norm in _KNOWN_TYPES21 or (
+            "_" in _norm and set(_norm.split("_")) <= _TYPE_TOKENS21)
     _containers19=[("manifest",m)]+[(f"claim {_c.get('id')}",_c) for _c in claims if isinstance(_c,dict)]+[(f"task {_t.get('id')}",_t) for _t in (m.get("tasks") or []) if isinstance(_t,dict)]
+    _contract_keys19=("task_contract","pre_execution_contract","execution_contract","outcome_contract","deliverable_contract","contract")
+    _all_contracts21=[]
     for _where,_cont in _containers19:
         for _k,_contract in _cont.items():
-            if _canon_key(_k) not in ("task_contract","pre_execution_contract","execution_contract","outcome_contract","deliverable_contract","contract"): continue
+            if _canon_key(_k) in _contract_keys19 and isinstance(_contract,dict) and _contract:
+                _all_contracts21.append((_where,_contract))
+    def _criteria_value21(_val):
+        # substantive criteria value, or None for metadata-only
+        # acceptance_criteria dicts ({hash, weakened, ...})
+        if isinstance(_val,(list,tuple)):
+            return list(_val) if _val else None
+        if isinstance(_val,str):
+            return _val if _val.strip() else None
+        if isinstance(_val,dict) and _val:
+            for _k,_sub in _val.items():
+                if _canon_key(_k) in ("criteria","acceptance_criteria","acceptance","items","list","requirements"):
+                    _inner=_criteria_value21(_sub)
+                    if _inner is not None: return _inner
+            _meta={"hash","current_hash","baseline_hash","criteria_hash","criteria_version","revision","version","weakened_during_implementation","change_reviewed_by","generation","criteria_generation"}
+            if {_canon_key(_k) for _k in _val} <= _meta:
+                return None
+            return _val
+        return None
+    def _outside_criteria21(_where,_cont):
+        _found=[]
+        _skip={"claims","tasks","evidence","findings","review","approvals","output","negative_probes","mandatory_independent_review_requirements","review_intake","intake"} if _where=="manifest" else {"output","evidence"}
+        _stack=[(_cont,_where)]; _seen=set()
+        while _stack:
+            _node,_path=_stack.pop()
+            if isinstance(_node,(dict,list)):
+                if id(_node) in _seen: continue
+                _seen.add(id(_node))
+            if isinstance(_node,dict):
+                for _k,_val in _node.items():
+                    _ck=_canon_key(_k)
+                    if _node is _cont and _ck in _skip: continue
+                    if _ck in _contract_keys19: continue
+                    if _ck in ("acceptance_criteria","acceptance","criteria","acceptance_criteria_list","criteria_list","acceptance_requirements"):
+                        _crit=_criteria_value21(_val)
+                        if _crit is not None:
+                            _found.append((f"{_path}.{_k}",_crit))
+                        continue
+                    _stack.append((_val,f"{_path}.{_k}"))
+            elif isinstance(_node,list):
+                for _i,_item in enumerate(_node):
+                    _stack.append((_item,f"{_path}[{_i}]"))
+        return _found
+    for _where,_cont in _containers19:
+        _contracts_here=[_c for _w,_c in _all_contracts21 if _w==_where]
+        # declared task type outside / without a contract
+        for _k,_tval in _all19(_cont,"task_type","outcome"):
+            if not _known_type21(_tval):
+                v.append(("REV021-003",f"{_where} declares unrecognised task type {_tval!r}; unknown task types fail closed, never silently qualify"))
+            elif not _contracts_here and (GO or _cont.get("status")=="PASS"):
+                v.append(("REV021-003",f"{_where} declares task type {_tval!r} with no substantive immutable contract; a type declaration alone enforces nothing"))
+        # acceptance criteria exclusively outside the contract
+        for _path,_crit in _outside_criteria21(_where,_cont):
+            _inside=[_get19(_c,"acceptance_criteria","acceptance","criteria") for _w,_c in _all_contracts21]
+            _inside=[_criteria_value21(_x) for _x in _inside]
+            if _crit not in _inside:
+                v.append(("REV021-003",f"{_path} acceptance criteria exist outside the immutable contract (no contract carries them exactly); criteria outside the contract never qualify"))
+                v.append(("REV019-002",f"{_path} acceptance criteria are not bound in the immutable contract (REV021-003)"))
+        for _k,_contract in _cont.items():
+            if _canon_key(_k) not in _contract_keys19: continue
             if not isinstance(_contract,dict) or not _contract: continue
             _unknown19=sorted({_canon_key(_k2) for _k2 in _contract}-_KNOWN19)
             if _unknown19:
                 v.append(("REV019-002",f"{_where} task contract declares unknown qualification-critical field(s) {_unknown19}; unknown fields fail closed, never silently dropped from the immutable contract"))
-            _substantive19=bool(_get19(_contract,"required_outputs","output_contract") or isinstance(_get19(_contract,"measurement"),dict) or _get19(_contract,"acceptance_criteria","acceptance","criteria") or (_get19(_contract,"source_path") and _get19(_contract,"source_sha256")) or _get19(_contract,"requires_real","real_execution_required") is True or _get19(_contract,"human_approval_required","mandatory_human_approval") is True)
+            _ctype=_get19(_contract,"task_type","outcome","type","kind")
+            if _ctype is not None and not _known_type21(_ctype):
+                v.append(("REV021-003",f"{_where} task contract declares unrecognised task type {_ctype!r}; unknown task types fail closed (e.g. quickcheck never qualifies)"))
+            _substantive19=bool(_get19(_contract,"required_outputs","output_contract") or isinstance(_get19(_contract,"measurement"),dict) or _criteria_value21(_get19(_contract,"acceptance_criteria","acceptance","criteria")) is not None or (_get19(_contract,"source_path") and _get19(_contract,"source_sha256")) or _get19(_contract,"requires_real","real_execution_required") is True or _get19(_contract,"human_approval_required","mandatory_human_approval") is True)
             if not _substantive19:
                 v.append(("REV019-002",f"{_where} task contract is generic/non-substantive: required_outputs, measurement, acceptance_criteria or a bound source identity must be declared; a contract enforcing nothing never qualifies"))
+                v.append(("REV021-003",f"{_where} task contract has no substantive requirements; no substantive contract never qualifies"))
             for _ak,_aliases in (("requires_real",("requires_real","real_required","real_execution_required")),("human_approval_required",("human_approval_required","mandatory_human_approval"))):
                 if (_get19(_cont,*_aliases) is True or any(_get19(_c2,*_aliases) is True for _w2,_c2 in _containers19)) and _get19(_contract,*_aliases) is not True:
                     v.append(("REV019-002",f"{_where} declares {_ak}=true outside the immutable contract; real-execution/human-approval requirements must be contract-bound"))
                 _inside=_get19(_contract,*_aliases)
                 if _inside is not None and not isinstance(_inside,bool):
                     v.append(("REV019-002",f"{_where} contract {_ak} must be boolean"))
-            _acc_out=_get19(_cont,"acceptance_criteria")
-            if _acc_out is None or isinstance(_acc_out,dict):
-                _acc_out=next((_get19(_c2,"acceptance_criteria") for _w2,_c2 in _containers19 if _w2.startswith("claim") and _get19(_c2,"acceptance_criteria") is not None),None)
-            _acc_in=_get19(_contract,"acceptance_criteria","acceptance","criteria")
-            if _acc_out is not None and _acc_in is not None and _acc_out!=_acc_in:
-                v.append(("REV019-002",f"{_where} acceptance criteria differ from the immutable contract acceptance criteria"))
-    # REV019-001 negative-probe qualification (mirror of KRI):
+    # REV019-001/REV021-001/002 negative-probe qualification:
     # established rejection (operation + exact rejected result +
-    # exact reason, no contradiction) plus complete unchanged
-    # protected state incl. task_status/evidence_anchor; blank or
-    # conflicting aliases and any other state change fail.
+    # exact expected reason, all aliases in agreement, no
+    # contradiction) plus complete unchanged protected state.
+    # Snapshot normalisation is lossless (REV021-001): nested
+    # fields such as evidence-anchor generation or a secondary
+    # task status are preserved, never collapsed to a digest /
+    # primary status.
     _PROT19={"criteria_version":("criteria_version","global_criteria_version","current_criteria_version","criteria_rev"),"criteria_hash":("criteria_hash","criteria_digest","global_criteria_hash"),"registry_anchor":("registry_anchor","registry_anchor_sha256","anchor_sha256","registry_sha256","baseline_sha256","anchor_digest"),"manifest_generation":("manifest_generation",),"evidence_generation":("evidence_generation",),"task_status":("task_status","task_state","status","tasks_status","task_statuses"),"evidence_anchor":("evidence_anchor","evidence_anchor_sha256","chain_anchor","evidence_chain_anchor")}
+    def _canon_value21(_val):
+        if isinstance(_val,dict):
+            return {str(_canon_key(_k) or _k):_canon_value21(_sub) for _k,_sub in sorted(_val.items(),key=lambda kv:str(kv[0]))}
+        if isinstance(_val,(list,tuple)):
+            return [_canon_value21(_sub) for _sub in _val]
+        if isinstance(_val,bool):
+            return ["bool",_val]
+        if isinstance(_val,str):
+            _s=_val.strip()
+            return ["str",_s.lower() if re.fullmatch(r"[0-9a-fA-F]{64}",_s) else _s]
+        if isinstance(_val,(int,float)):
+            return [type(_val).__name__,_val]
+        return [type(_val).__name__,str(_val)]
     def _snap19(snap):
         _out={}
         if not isinstance(snap,dict): return _out
         for _group,_keys in _PROT19.items():
             _vals=[]; _invalid=False
             for _k,_val in snap.items():
-                if _canon_key(_k) not in _keys or _val is None: continue
-                if isinstance(_val,dict):
-                    _subs=[_get19(_val,_sk) for _sk in ("sha256","digest","registry_sha256","anchor_sha256","version","status","count","head","value")]
-                    _subs=[x for x in _subs if x is not None]
-                    if not _subs:
-                        if not _val: _invalid=True; continue
-                        _vals.append(json.dumps(_val,sort_keys=True,default=str)); continue
-                    if len({(type(x).__name__,str(x).strip()) for x in _subs})!=1: _invalid=True
-                    _val=_subs[0]
-                if isinstance(_val,bool) or (isinstance(_val,str) and not _val.strip()):
+                if _canon_key(_k) not in _keys: continue
+                if _val is None or isinstance(_val,bool) or (isinstance(_val,str) and not _val.strip()) or (isinstance(_val,(dict,list,tuple)) and not _val):
                     _invalid=True; continue
-                if isinstance(_val,(list,tuple)):
-                    if not _val: _invalid=True; continue
-                    _vals.append(json.dumps(list(_val),sort_keys=True,default=str)); continue
-                _vals.append(f"{type(_val).__name__}:{str(_val).strip().lower() if _group in ('criteria_hash','registry_anchor','evidence_anchor') else str(_val).strip()}")
+                _vals.append(json.dumps(_canon_value21(_val),sort_keys=True,default=str))
             if _invalid: _out[_group]="invalid:"+"|".join(sorted(set(_vals)))
             elif _vals: _out[_group]=_vals[0] if len(set(_vals))==1 else "conflict:"+"|".join(sorted(set(_vals)))
         return _out
@@ -1874,44 +2363,63 @@ def validate(m, base_dir=None):
                     if isinstance(_item,dict): _probes19.append(_item)
                     else: v.append(("REV019-001","negative probe record is not an object"))
     if isinstance(m.get("protected_state_before"),dict) or isinstance(m.get("protected_state_after"),dict):
-        _probes19.append({"id":"protected-state","before":m.get("protected_state_before"),"after":m.get("protected_state_after"),"operation":_get19(m,"negative_probe_operation","rejected_operation"),"result":_get19(m,"negative_probe_result","rejection_result"),"reason_code":_get19(m,"negative_probe_reason_code","rejection_reason_code")})
+        _probes19.append({"id":"protected-state","before":m.get("protected_state_before"),"after":m.get("protected_state_after"),"operation":_get19(m,"negative_probe_operation","rejected_operation"),"result":_get19(m,"negative_probe_result","rejection_result"),"reason_code":_get19(m,"negative_probe_reason_code","rejection_reason_code"),"expected_reason_code":_get19(m,"negative_probe_expected_reason_code","expected_reason_code","expected_rejection_reason_code")})
     for _probe in _probes19:
         _pid=_get19(_probe,"id","name","probe_id") or "negative-probe"
-        _op=_get19(_probe,"operation","attempted_operation","rejected_operation","action")
-        _res=_get19(_probe,"result","status","outcome","disposition")
-        _res_norm="_".join(str(_res).strip().upper().replace("-"," ").split()) if isinstance(_res,str) else ""
-        _rej=_get19(_probe,"rejected","operation_rejected")
-        _rc=_get19(_probe,"reason_code","rejection_reason_code")
-        _erc=_get19(_probe,"expected_reason_code","expected_reason")
-        if not (isinstance(_op,str) and _op.strip()):
-            v.append(("REV019-001",f"negative probe {_pid} declares no operation; rejection is not established"))
-        if _res_norm not in ("REJECTED","REJECT","BLOCKED"):
-            v.append(("REV019-001",f"negative probe {_pid} operation was not established as rejected (result={_res!r}); missing/NOT_TESTED/accepted never qualifies"))
-        if _rej is not None and _rej is not True:
-            v.append(("REV019-001",f"negative probe {_pid} rejected flag {_rej!r} contradicts established rejection"))
-        elif _rej is True and _res_norm not in ("REJECTED","REJECT","BLOCKED"):
-            v.append(("REV019-001",f"negative probe {_pid} rejected=True contradicts result={_res!r}"))
-        if not (isinstance(_rc,str) and _rc.strip()):
-            v.append(("REV019-001",f"negative probe {_pid} declares no exact rejection reason_code; rejection is not established"))
-        elif _erc is not None and _rc!=_erc:
-            v.append(("REV019-001",f"negative probe {_pid} reason_code {_rc!r} is not the exact expected reason {_erc!r}"))
-        _before=_get19(_probe,"before","snapshot_before","state_before","protected_state_before","pre_state","initial_state","pre")
-        _after=_get19(_probe,"after","snapshot_after","state_after","protected_state_after","post_state","final_state","post")
+        _ops=[_val for _k,_val in _all19(_probe,"operation","attempted_operation","rejected_operation","action")]
+        if not _ops or any(not (isinstance(_o,str) and _o.strip()) for _o in _ops) or len({str(_o).strip() for _o in _ops})!=1:
+            v.append(("REV019-001",f"negative probe {_pid} declares no unambiguous operation; rejection is not established"))
+            v.append(("REV021-002",f"negative probe {_pid} operation aliases {_ops!r} are missing/conflicting; rejection is not established"))
+        _results=[_val for _k,_val in _all19(_probe,"result","status","outcome","disposition")]
+        _res_norms=["_".join(str(_r).strip().upper().replace("-"," ").split()) if isinstance(_r,str) else "" for _r in _results]
+        if not _results or len(set(_res_norms))!=1 or _res_norms[0] not in ("REJECTED","REJECT","BLOCKED"):
+            v.append(("REV019-001",f"negative probe {_pid} operation was not established as rejected (result aliases={_results!r}); missing/NOT_TESTED/accepted never qualifies"))
+            v.append(("REV021-002",f"negative probe {_pid} result/status aliases {_results!r} are missing or contradictory (e.g. result=REJECTED with status=PASS); ambiguous rejection never qualifies"))
+        _rejs=[_val for _k,_val in _all19(_probe,"rejected","operation_rejected")]
+        if any(_r is not True for _r in _rejs):
+            v.append(("REV019-001",f"negative probe {_pid} rejected flag {_rejs!r} contradicts established rejection"))
+            v.append(("REV021-002",f"negative probe {_pid} rejected aliases {_rejs!r} contradict established rejection; rejected is never defaulted"))
+        elif _rejs and (not _res_norms or _res_norms[0] not in ("REJECTED","REJECT","BLOCKED")):
+            v.append(("REV019-001",f"negative probe {_pid} rejected=True contradicts result aliases={_results!r}"))
+        _rcs=[_val for _k,_val in _all19(_probe,"reason_code","rejection_reason_code","reason","rejection_reason")]
+        _ercs=[_val for _k,_val in _all19(_probe,"expected_reason_code","expected_reason","expected_rejection_reason_code")]
+        if not _rcs or any(not (isinstance(_r,str) and _r.strip()) for _r in _rcs) or len(set(_rcs))!=1:
+            v.append(("REV019-001",f"negative probe {_pid} declares no exact unambiguous rejection reason_code; rejection is not established"))
+            v.append(("REV021-002",f"negative probe {_pid} reason aliases {_rcs!r} are missing/conflicting; rejection is not established"))
+        elif not _ercs or any(not (isinstance(_r,str) and _r.strip()) for _r in _ercs) or len(set(_ercs))!=1:
+            v.append(("REV019-001",f"negative probe {_pid} declares no exact expected rejection reason; an arbitrary reason never establishes rejection"))
+            v.append(("REV021-002",f"negative probe {_pid} arbitrary reason {_rcs[0]!r} without an exact expected reason never establishes rejection"))
+        elif _rcs[0]!=_ercs[0]:
+            v.append(("REV019-001",f"negative probe {_pid} reason_code {_rcs[0]!r} is not the exact expected reason {_ercs[0]!r}"))
+            v.append(("REV021-002",f"negative probe {_pid} reason {_rcs[0]!r} != exact expected reason {_ercs[0]!r}"))
+        _befores=[_val for _k,_val in _all19(_probe,"before","snapshot_before","state_before","protected_state_before","pre_state","initial_state","pre")]
+        _afters=[_val for _k,_val in _all19(_probe,"after","snapshot_after","state_after","protected_state_after","post_state","final_state","post")]
+        _before=_befores[0] if _befores else None
+        _after=_afters[0] if _afters else None
+        if len(_befores)>1 and any(_b!=_before for _b in _befores[1:]) or len(_afters)>1 and any(_a!=_after for _a in _afters[1:]):
+            v.append(("REV021-001",f"negative probe {_pid} before/after snapshot aliases conflict; protected state is ambiguous"))
         if not isinstance(_before,dict) or not isinstance(_after,dict):
-            v.append(("REV019-001",f"negative probe {_pid} snapshot omits protected state: complete before/after snapshots are mandatory")); continue
+            v.append(("REV019-001",f"negative probe {_pid} snapshot omits protected state: complete before/after snapshots are mandatory"))
+            v.append(("REV021-001",f"negative probe {_pid} snapshot omits protected state: complete before/after snapshots are mandatory"))
+            continue
         _pb,_pa=_snap19(_before),_snap19(_after)
         for _group in _PROT19:
             if _group not in _pb or _group not in _pa:
                 v.append(("REV019-001",f"negative probe {_pid} snapshot omits protected state {_group}"))
+                v.append(("REV021-001",f"negative probe {_pid} snapshot omits protected state {_group}"))
             elif any(_s.get(_group,"").split(":",1)[0] in ("invalid","conflict") for _s in (_pb,_pa)):
                 v.append(("REV019-001",f"negative probe {_pid} protected state {_group} is blank or declared by conflicting aliases; identical conflict before/after never qualifies"))
+                v.append(("REV021-001",f"negative probe {_pid} protected state {_group} is blank or declared by conflicting aliases"))
             elif _pb[_group]!=_pa[_group]:
                 v.append(("REV019-001",f"negative probe {_pid} protected state {_group} mutated during rejected operation"))
+                v.append(("REV021-001",f"negative probe {_pid} protected state {_group} mutated during rejected operation (lossless nested comparison, incl. anchor generation / secondary status)"))
         _alias19={k for _keys in _PROT19.values() for k in _keys}
         for _key in sorted(set(_before)|set(_after),key=str):
             if _canon_key(_key) in _alias19: continue
-            if json.dumps(_before.get(_key),sort_keys=True,default=str)!=json.dumps(_after.get(_key),sort_keys=True,default=str):
+            if json.dumps(_canon_value21(_before.get(_key)),sort_keys=True,default=str)!=json.dumps(_canon_value21(_after.get(_key)),sort_keys=True,default=str):
                 v.append(("REV019-001",f"negative probe {_pid} state {_key!r} changed during rejected operation"))
+                v.append(("REV021-001",f"negative probe {_pid} state {_key!r} changed during rejected operation"))
+
 
     return v
 

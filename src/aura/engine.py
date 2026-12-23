@@ -580,6 +580,21 @@ class Engine:
         # built from the spec (task_type/outcome + required outputs
         # + source-bound measurement) before any execution; title
         # vocabulary only hints that a contract is required.
+        # REV021-003: acceptance criteria declared under any
+        # other spec key would sit outside the immutable
+        # contract and be silently dropped; fail closed.
+        for _k in sp:
+            _ck=str(_k).strip().lower().replace("-","_")
+            if _ck in ("acceptance","criteria","criteria_list",
+                       "acceptance_criteria_list",
+                       "acceptance_requirements"):
+                raise EngineError(
+                    f"spec {_k!r} declares acceptance criteria "
+                    "outside the immutable contract; declare "
+                    "acceptance_criteria or task_contract "
+                    "acceptance_criteria (REV021-003)",
+                    code="I02",reason="task_contract_conflict",
+                    operation="submit_workflow")
         req=sp.get("required_outputs", sp.get("output_contract"))
         if "required_outputs" in sp and "output_contract" in sp \
                 and sp["required_outputs"]!=sp["output_contract"]:

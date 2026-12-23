@@ -32,5 +32,32 @@
   "acceptance_criteria": {
     "weakened_during_implementation": false
   },
-  "evidence_generation": 1
+  "evidence_generation": 1,
+  "mandatory_independent_review_requirements": [
+    {
+      "id": "MIR-001",
+      "mandatory": true,
+      "enabled": true
+    },
+    {
+      "id": "MIR-002",
+      "mandatory": true,
+      "enabled": true
+    },
+    {
+      "id": "MIR-003",
+      "mandatory": true,
+      "enabled": true
+    },
+    {
+      "id": "MIR-004",
+      "mandatory": true,
+      "enabled": true
+    },
+    {
+      "id": "MIR-005",
+      "mandatory": true,
+      "enabled": true
+    }
+  ]
 }

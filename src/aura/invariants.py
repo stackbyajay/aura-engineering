@@ -1650,8 +1650,21 @@ def _bind_source_identity(spec, artifact_base, operation, deps,
         # REV019-003: source_task not declared as a dependency is
         # never accepted, including when no dependencies are
         # declared at all (empty deps cannot bind a source task).
-        if source_task not in dep_ids and not any(
-                d.split(":")[-1] == source_task for d in dep_ids):
+        # REV021-004: a short source_task matching the same short
+        # id in multiple workflows is ambiguous and fails closed;
+        # a fully qualified id must match exactly.
+        _short_matches = [d for d in dep_ids
+                          if d.split(":")[-1] == source_task]
+        if source_task not in dep_ids and len(_short_matches) > 1:
+            raise InvariantError(
+                "I02", f"{what} source_task {source_task!r} is an "
+                       "ambiguous short task id shared across "
+                       "workflows; a fully qualified task id is "
+                       "required (REV021-004)",
+                reason="measurement_source_ambiguous",
+                operation=operation)
+        if source_task not in dep_ids and not (
+                ":" not in source_task and len(_short_matches) == 1):
             raise InvariantError(
                 "I02", f"{what} source_task {source_task!r} is not a "
                        "declared dependency; the intended source "
@@ -1774,6 +1787,34 @@ _CONTRACT_KNOWN_KEYS = {
 _GENERIC_TASK_TYPES = {"generic", "task", "work", "do_work",
                        "general", "misc", "other", "todo", "job",
                        "activity", "default"}
+# REV021-003: recognised task types. An unrecognised declared
+# type (e.g. "quickcheck") fails closed instead of silently
+# qualifying under no known contract semantics. Compound types
+# are recognised only when every token is a known type token.
+_KNOWN_TASK_TYPES = _GENERIC_TASK_TYPES | _DELIVERABLE_TYPES | {
+    "analysis", "measurement", "measure", "count", "metrics",
+    "analysis_measurement", "implementation", "development",
+    "engineering", "kernel_build", "build", "compilation",
+    "test", "testing", "verification", "validation",
+    "qualification", "review", "research", "design",
+    "documentation", "deployment", "investigation", "audit",
+    "code", "fix", "bugfix", "feature", "integration"}
+_TASK_TYPE_TOKENS = {
+    "analysis", "measurement", "measure", "count", "metrics",
+    "deliverable", "summary", "synopsis", "abstract", "overview",
+    "recap", "digest", "briefing", "report", "writeup", "kernel",
+    "build", "implementation", "development", "engineering",
+    "compilation", "test", "testing", "verification",
+    "validation", "qualification", "review", "research",
+    "design", "documentation", "deployment", "investigation",
+    "audit", "code", "fix", "bugfix", "feature", "integration",
+    "generic", "task", "work", "general"}
+
+
+def _known_task_type(norm_type):
+    return norm_type in _KNOWN_TASK_TYPES or (
+        isinstance(norm_type, str) and "_" in norm_type
+        and set(norm_type.split("_")) <= _TASK_TYPE_TOKENS)
 
 
 def _norm_acceptance(value, operation, task_id):
@@ -1870,6 +1911,14 @@ def _build_task_contract(task_id=None, title=None, task_type=None,
         e.operation = operation
         e.task_id = task_id
         raise
+    if norm_type is not None and not _known_task_type(norm_type):
+        raise InvariantError(
+            "I02", f"unrecognised task_type {norm_type!r}: unknown "
+                   "task types fail closed instead of qualifying "
+                   "under no known contract semantics "
+                   "(REV021-003)",
+            reason="task_contract_unknown_task_type",
+            operation=operation, task_id=task_id)
     raw_required = _pick("required_outputs", required_outputs,
                          "output_contract")
     raw_measurement = _pick("measurement", measurement)
@@ -1895,24 +1944,35 @@ def _build_task_contract(task_id=None, title=None, task_type=None,
     human_approval_norm = _authority(
         "human_approval_required", human_approval_required,
         "mandatory_human_approval")
-    declared_deps = _pick("deps", list(deps) if deps else None,
-                          "dependencies")
-    if declared_deps is not None and (
-            isinstance(declared_deps, str)
-            or not isinstance(declared_deps, (list, tuple))
-            or any(not _identity_ok(d) for d in declared_deps)):
-        raise InvariantError(
-            "I02", "contract deps must be a list of task ids "
-                   "(REV019-002/003)",
-            reason="task_contract_malformed", operation=operation,
-            task_id=task_id)
-    deps_norm = sorted({str(d) for d in (declared_deps or [])})
-    if deps and set(deps_norm) != {str(d) for d in deps}:
-        raise InvariantError(
-            "I02", "contract deps do not match declared task "
-                   "dependencies (REV019-003)",
-            reason="task_contract_conflict", operation=operation,
-            task_id=task_id)
+    # REV021-003: contract-declared dependencies must equal the
+    # execution dependency list exactly, including when the
+    # execution list is empty -- a contract cannot declare
+    # dependencies the execution does not have (or omit ones it
+    # does).
+    _exec_deps = [str(d) for d in (deps or ())]
+    _contract_dep_values = [declared[k] for k in
+                            ("deps", "dependencies")
+                            if k in declared]
+    for _declared_deps in _contract_dep_values:
+        if isinstance(_declared_deps, str) or not isinstance(
+                _declared_deps, (list, tuple)) or any(
+                not _identity_ok(d) for d in _declared_deps):
+            raise InvariantError(
+                "I02", "contract deps must be a list of task ids "
+                       "(REV019-002/003)",
+                reason="task_contract_malformed",
+                operation=operation, task_id=task_id)
+        if {str(d) for d in _declared_deps} != set(_exec_deps):
+            raise InvariantError(
+                "I02", "contract-declared dependencies "
+                       f"{sorted(str(d) for d in _declared_deps)} "
+                       "do not match the execution dependency "
+                       f"list {sorted(set(_exec_deps))}; contract "
+                       "dependencies cannot exist outside the "
+                       "execution dependencies (REV021-003)",
+                reason="task_contract_conflict",
+                operation=operation, task_id=task_id)
+    deps_norm = sorted(set(_exec_deps))
     # a contract-level source binds the measurement source identity
     if isinstance(raw_measurement, dict) and any(
             declared.get(k) is not None for k in (
@@ -1957,20 +2017,25 @@ def _build_task_contract(task_id=None, title=None, task_type=None,
                    "its intended source identity (REV017-001)",
             reason="measurement_contract_omitted",
             operation=operation, task_id=task_id)
-    # REV019-002: a generic task / declared contract without
-    # substantive requirements (required outputs, measurement or
-    # acceptance criteria) enforces nothing and never qualifies.
+    # REV019-002/REV021-003: a declared contract, or any
+    # declared task type, without substantive requirements
+    # (required outputs, measurement or acceptance criteria)
+    # enforces nothing and never qualifies. (A plain legacy task
+    # declaring neither type nor contract remains governed by
+    # the global criteria; claiming a type/contract is claiming
+    # qualification under it.)
     if not required_norm and measurement_norm is None \
             and acceptance_norm is None \
             and not requires_real_norm \
             and not human_approval_norm and (
                 task_contract is not None
-                or norm_type in _GENERIC_TASK_TYPES):
+                or norm_type is not None):
         raise InvariantError(
-            "I02", "generic task has no substantive contract: "
+            "I02", "task has no substantive contract: "
                    "required_outputs, measurement or "
                    "acceptance_criteria must be declared in the "
-                   "immutable pre-execution contract (REV019-002)",
+                   "immutable pre-execution contract "
+                   "(REV019-002/REV021-003)",
             reason="task_contract_not_substantive",
             operation=operation, task_id=task_id)
     return {"version": 1, "task_type": norm_type,
@@ -2412,39 +2477,55 @@ def _source_identity_failure(state, task, out, ev, artifact_base,
     if not specs:
         return None
     decls = _producer_source_declarations(out, ev, artifact_base)
-    # dependency-artifact lineage declarations are legitimate extras
-    dep_identities = set()
-    for dep in _dep_closure(state, task):
-        for record in [dep.get("output")] + list(
-                dep.get("evidence") or []):
-            for _pre, path, digest, _data, _parsed in \
-                    _declared_artifact_files(record, artifact_base):
-                dep_identities.add(
-                    (_real_source_path(path, artifact_base), digest))
-                dep_identities.add((None, digest))
+    # REV021-004: no pooled exemption -- an extra producer source
+    # declaration matching some other dependency is cross-task
+    # digest contamination (correct A plus incorrect B), never a
+    # legitimate lineage extra under a specific contract.
     matched = set()
     for metric, spec in specs:
         source_task = spec.get("source_task") \
             or spec.get("dependency_task")
         if source_task:
-            dep = None
-            for cand in _dep_closure(state, task):
-                if cand.get("id") == source_task or str(
-                        cand.get("id", "")).split(":")[-1] \
-                        == source_task:
-                    dep = cand
-                    break
+            # REV021-004: exact id, or a short id unique among
+            # the dependency closure; the same short id across
+            # workflows is ambiguous, never first-match.
+            _closure = _dep_closure(state, task)
+            _exact = [c for c in _closure
+                      if c.get("id") == source_task]
+            _short = [c for c in _closure
+                      if str(c.get("id", "")).split(":")[-1]
+                      == source_task]
+            if len(_exact) == 1:
+                dep = _exact[0]
+            elif len(_exact) > 1 or (
+                    ":" not in str(source_task)
+                    and len(_short) > 1):
+                return ("measurement_source_ambiguous",
+                        f"contract measurement {metric} "
+                        f"source_task {source_task!r} is an "
+                        "ambiguous short task id shared across "
+                        "workflows; cross-workflow digest "
+                        "contamination never qualifies "
+                        "(REV021-004)")
+            elif ":" not in str(source_task) and len(_short) == 1:
+                dep = _short[0]
+            else:
+                dep = None
             identities = set()
             if dep is not None:
-                for record in [dep.get("output")] + list(
-                        dep.get("evidence") or []):
-                    for _pre, path, digest, _d, _p in \
-                            _declared_artifact_files(
-                                record, artifact_base):
-                        identities.add(
-                            (_real_source_path(path, artifact_base),
-                             digest))
-                        identities.add((None, digest))
+                # REV021-004: only the dependency's own
+                # self-artifact identity in its output; an
+                # unrelated digest inside the dependency output
+                # (or its evidence) is not its identity.
+                for _pre, path, digest, _d, _p in \
+                        _declared_artifact_files(
+                            dep.get("output"), artifact_base):
+                    if not _is_self_prefix(_pre):
+                        continue
+                    identities.add(
+                        (_real_source_path(path, artifact_base),
+                         digest))
+                    identities.add((None, digest))
             if not identities:
                 return ("measurement_source_unbound",
                         f"contract measurement {metric} source_task "
@@ -2516,15 +2597,12 @@ def _source_identity_failure(state, task, out, ev, artifact_base,
     for decl in decls:
         if decl in matched:
             continue
-        identity = ((_real_source_path(decl[0], artifact_base)
-                     if decl[0] else None), decl[1])
-        if identity in dep_identities:
-            continue
         return ("measurement_source_substituted",
-                f"producer declared an extra source {decl!r} "
-                "outside the contract source identity; "
-                "substitution never changes enforcement "
-                "(REV017-001)")
+                f"producer declared an extra/mixed source "
+                f"{decl!r} outside the contract source identity; "
+                "pooled correct+incorrect producer declarations "
+                "are cross-task digest contamination and never "
+                "qualify (REV017-001/REV021-004)")
     return None
 
 

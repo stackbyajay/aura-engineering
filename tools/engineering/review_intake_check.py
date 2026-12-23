@@ -31,6 +31,31 @@ is exactly report.md. Records are strict JSON (duplicate keys
 and non-finite constants rejected), exact key sets, exact types;
 malformed input yields failures, never a crash and never a pass.
 
+REV020-001 registry definition/closure binding: registry
+definitions are bound by registry_baseline.json (per-finding
+definition sha256) and the whole registry + baseline files are
+bound by registry_anchor.json digests, all verified here.
+Replacing a registry definition with arbitrary text, or
+changing a status (e.g. to CLOSED), without the coordinator
+regenerating baseline+anchor therefore fails. Closure itself
+is not an implementation-agent action: statuses are restricted
+to OPEN / OPEN_DESIGN / FIXED_PENDING_VERIFICATION, so CLOSED /
+VERIFIED_CLOSED (or any other promotion) fails closed at
+checker level even with a regenerated anchor; closing a finding
+requires a deliberate, separately reviewed checker change
+establishing closure authority. (Same trust boundary as the
+pins: a coordinated registry+baseline+anchor+checker edit is
+visible in that diff.)
+
+REV020-004 registry containment + malformed records: every
+component of reviews/, reviews/findings/ and reviews/intake/
+below the repo root must be a real directory/file, never a
+symlink (an ancestor-directory symlink escaping the repo
+fails). Registry records are strict: canonical finding ids,
+severity P0-P3 present, non-empty definition/source/regression,
+exact known key sets, strict JSON (non-finite numbers such as
+1e999 rejected in registry, baseline and anchor alike).
+
 Registry files are read-only here (coordinator-owned); a lone
 aggregate REV<nnn> placeholder is accepted only while exact-id
 sync is pending -- a partial exact sync fails. Exit 0 = PASS,
@@ -51,6 +76,23 @@ _AGGREGATE_RE = re.compile(r"^REV(\d{3})$")
 _REVIEW_RE = re.compile(r"^GOV-REV-(\d{3})$")
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _SEVERITIES = ("P0", "P1", "P2", "P3")
+# REV020-004: canonical finding ids only (exact forms in use;
+# lowercase/whitespace/underscore/fullwidth variants fail).
+_CANONICAL_ID_RE = re.compile(
+    r"^(?:(?:DEF|NEW|ALT)\d{3}|IV-\d{3}|REV\d{3}(?:-\d{3})?)$")
+# REV020-001: closure authority is not the implementer's; no
+# closed/promoted status is accepted by this checker.
+_ALLOWED_STATUSES = ("OPEN", "OPEN_DESIGN",
+                     "FIXED_PENDING_VERIFICATION")
+_REGISTRY_CORE_KEYS = {"id", "definition", "severity", "status",
+                       "regression", "source"}
+_REGISTRY_KEYS = _REGISTRY_CORE_KEYS | {"fixture_refs",
+                                        "disposition_reason"}
+_SUPERSEDED_KEYS = _REGISTRY_KEYS | {"superseded_by",
+                                     "superseded_reason"}
+_BASELINE_META_KEYS = {"__record_hashes__",
+                       "__history_record_hashes__",
+                       "__superseded_history__"}
 
 # REV018-002 canonical minimum mandatory independent-review
 # requirements (structural ids; prose in reviews/intake/README.md
@@ -140,6 +182,94 @@ def _contained(path, parent_resolved):
             and path.resolve().parent == parent_resolved)
 
 
+def _contained_components(root, parts):
+    """REV020-004: every component root/parts[0]/... below the
+    repo root is a real (non-symlink) entry resolving exactly to
+    its in-repo location. An ancestor-directory symlink that
+    escapes the repository (e.g. reviews/findings -> /elsewhere)
+    fails even when the final file itself is not a symlink."""
+    current = root
+    for i, part in enumerate(parts):
+        current = current / part
+        if current.is_symlink() or not current.exists() \
+                or current.resolve() != root.joinpath(*parts[:i + 1]):
+            return False
+    return True
+
+
+def _nonempty_str(value):
+    return isinstance(value, str) and bool(value.strip()) \
+        and value == value.strip()
+
+
+def _validate_registry_record(entry, failures, superseded=False):
+    """REV020-001/004 strict registry record. Returns id or None."""
+    label = "superseded registry" if superseded else "registry"
+    if not isinstance(entry, dict):
+        failures.append(
+            f"{label} finding entries must be objects "
+            "(REV020-004 malformed record)")
+        return None
+    allowed = _SUPERSEDED_KEYS if superseded else _REGISTRY_KEYS
+    required = _REGISTRY_CORE_KEYS | (
+        {"superseded_by", "superseded_reason"} if superseded
+        else set())
+    if not required <= set(entry) <= allowed:
+        failures.append(
+            f"{label} finding {entry.get('id')!r} fields must "
+            f"include {sorted(required)} and only "
+            f"{sorted(allowed)}, found {sorted(entry)} "
+            "(REV020-004 malformed record; closure/authority "
+            "fields such as closed_by are not accepted, "
+            "REV020-001)")
+    fid = entry.get("id")
+    if not isinstance(fid, str) or not _CANONICAL_ID_RE.match(fid):
+        failures.append(
+            f"{label} finding id {fid!r} is not a canonical "
+            "finding id (REV020-004 malformed record)")
+        return None
+    if entry.get("severity") not in _SEVERITIES:
+        failures.append(
+            f"{fid}: registry severity "
+            f"{entry.get('severity')!r} missing or not P0-P3 "
+            "(REV020-004 malformed record)")
+    if not _nonempty_str(entry.get("definition")):
+        failures.append(
+            f"{fid}: registry definition must be a non-empty "
+            "string without surrounding whitespace (REV020-004)")
+    status = entry.get("status")
+    if status not in _ALLOWED_STATUSES:
+        failures.append(
+            f"{fid}: registry status {status!r} is not one of "
+            f"{list(_ALLOWED_STATUSES)}; closure/promotion "
+            "(e.g. CLOSED) is not an implementation-agent action "
+            "and fails closed (REV020-001 closure authority)")
+    for key in ("regression", "source") + (
+            ("superseded_by", "superseded_reason")
+            if superseded else ()):
+        if not _nonempty_str(entry.get(key)):
+            failures.append(
+                f"{fid}: registry {key} must be a non-empty "
+                "string (REV020-004 malformed record)")
+    refs = entry.get("fixture_refs")
+    def _ref_ok(r):
+        return _nonempty_str(r) or (
+            isinstance(r, dict) and set(r) == {"repo", "path"}
+            and _nonempty_str(r.get("repo"))
+            and _nonempty_str(r.get("path")))
+    if refs is not None and (not isinstance(refs, list)
+                             or any(not _ref_ok(r) for r in refs)):
+        failures.append(
+            f"{fid}: registry fixture_refs must be a list of "
+            "{repo, path} references (REV020-004)")
+    if "disposition_reason" in entry and not _nonempty_str(
+            entry.get("disposition_reason")):
+        failures.append(
+            f"{fid}: registry disposition_reason must be a "
+            "non-empty string (REV020-004)")
+    return fid
+
+
 def _check_mandatory_requirements(review_id, value, failures):
     """REV018-002: canonical minimum present, mandatory, enabled."""
     if not isinstance(value, list) or not value:
@@ -200,43 +330,180 @@ def _check(root):
     root = root.resolve()
 
     # ---- registry (read-only, coordinator-owned) ----
+    # REV020-001/004: containment of every ancestor component,
+    # strict records, baseline definition binding, anchor file
+    # binding, closure-status allowlist.
     registry_path = root / "reviews/findings/registry.json"
+    baseline_path = root / "reviews/findings/registry_baseline.json"
+    anchor_path = root / "reviews/findings/registry_anchor.json"
     registry_severity = {}
+    registry_ids = []
+    pending_aggregates = set()
+    registry_bytes = baseline_bytes = None
+    baseline = None
+    for path, parts in (
+            (registry_path,
+             ("reviews", "findings", "registry.json")),
+            (baseline_path,
+             ("reviews", "findings", "registry_baseline.json")),
+            (anchor_path,
+             ("reviews", "findings", "registry_anchor.json"))):
+        if not _contained_components(root, parts) \
+                or not path.is_file():
+            failures.append(
+                f"registry file {'/'.join(parts)} missing or "
+                "escapes the repo via a symlink component "
+                "(REV020-004 path containment); canonical "
+                "registry definitions/closure are bound by "
+                "baseline+anchor (REV020-001)")
+    if failures:
+        return failures
     try:
-        if registry_path.is_symlink() or not registry_path.is_file():
-            return [f"registry {registry_path} missing or a symlink "
-                    "(REV018-003 path containment)"]
-        registry = _strict_json_loads(registry_path.read_text())
-        if not isinstance(registry, dict) \
-                or not isinstance(registry.get("findings"), list):
-            return ["registry must be an object with a findings list "
-                    "(REV018-003 malformed record)"]
-        registry_ids = []
-        pending_aggregates = set()
-        for entry in registry["findings"]:
-            if not isinstance(entry, dict) \
-                    or not isinstance(entry.get("id"), str):
-                failures.append(
-                    "registry finding entries must be objects with a "
-                    "string id (REV018-003 malformed record)")
-                continue
-            registry_ids.append(entry["id"])
-            if entry.get("severity") in _SEVERITIES:
-                registry_severity[entry["id"]] = entry["severity"]
-            if str(entry.get("definition", "")).startswith(
-                    "DEFINITION_PENDING") \
-                    and entry.get("status") == "OPEN":
-                pending_aggregates.add(entry["id"])
+        registry_bytes = registry_path.read_bytes()
+        registry = _strict_json_loads(
+            registry_bytes.decode("utf-8"))
+        baseline_bytes = baseline_path.read_bytes()
+        baseline = _strict_json_loads(
+            baseline_bytes.decode("utf-8"))
+        anchor = _strict_json_loads(
+            anchor_path.read_bytes().decode("utf-8"))
     except Exception as e:
-        return [f"cannot read registry {registry_path}: {e}"]
+        return [f"cannot read registry/baseline/anchor "
+                f"(strict JSON, non-finite numbers rejected): {e} "
+                "(REV020-004 malformed record)"]
+    if not isinstance(registry, dict) or set(registry) != {
+            "registry_version", "findings", "superseded_history",
+            "history_notes"} \
+            or not isinstance(registry.get("registry_version"), int) \
+            or isinstance(registry.get("registry_version"), bool) \
+            or registry["registry_version"] < 1 \
+            or not isinstance(registry.get("findings"), list) \
+            or not registry["findings"] \
+            or not isinstance(registry.get("superseded_history"),
+                              list) \
+            or not isinstance(registry.get("history_notes"), list) \
+            or any(not _nonempty_str(n)
+                   for n in registry.get("history_notes", [])):
+        return ["registry must be an object with exactly "
+                "registry_version/findings/superseded_history/"
+                "history_notes, a non-empty findings list and "
+                "string history notes (REV020-004 malformed "
+                "record)"]
+    # anchor binds the exact registry + baseline bytes
+    if not isinstance(anchor, dict) or set(anchor) != {
+            "anchor_version", "baseline_sha256", "note",
+            "registry_sha256"} \
+            or anchor.get("anchor_version") != 1 \
+            or isinstance(anchor.get("anchor_version"), bool) \
+            or not _nonempty_str(anchor.get("note")):
+        failures.append(
+            "registry_anchor.json must carry exactly "
+            "anchor_version=1, note, registry_sha256 and "
+            "baseline_sha256 (REV020-001/004)")
+    else:
+        if anchor.get("registry_sha256") != hashlib.sha256(
+                registry_bytes).hexdigest():
+            failures.append(
+                "registry.json bytes do not match "
+                "registry_anchor.json registry_sha256; a registry "
+                "definition/status/severity change without "
+                "coordinator anchor regeneration is rejected "
+                "(REV020-001 canonical registry binding)")
+        if anchor.get("baseline_sha256") != hashlib.sha256(
+                baseline_bytes).hexdigest():
+            failures.append(
+                "registry_baseline.json bytes do not match "
+                "registry_anchor.json baseline_sha256 "
+                "(REV020-001 canonical registry binding)")
+    if not isinstance(baseline, dict) or not baseline:
+        failures.append(
+            "registry_baseline.json must be a non-empty object "
+            "binding every registry definition by sha256 "
+            "(REV020-001)")
+        baseline = {}
+    for key, val in baseline.items():
+        if key in _BASELINE_META_KEYS:
+            if not isinstance(val, dict) or any(
+                    not isinstance(k, str)
+                    or not _CANONICAL_ID_RE.match(k)
+                    or not isinstance(v, str)
+                    or not _SHA256_RE.match(v)
+                    for k, v in val.items()):
+                failures.append(
+                    f"registry baseline {key} must map canonical "
+                    "finding ids to sha256 digests (REV020-004)")
+        elif not _CANONICAL_ID_RE.match(key) \
+                or not isinstance(val, str) \
+                or not _SHA256_RE.match(val):
+            failures.append(
+                f"registry baseline entry {key!r} must be a "
+                "canonical finding id mapping to a sha256 "
+                "definition digest (REV020-001/004)")
+    definitions = {}
+    for entry in registry["findings"]:
+        fid = _validate_registry_record(entry, failures)
+        if fid is None:
+            continue
+        registry_ids.append(fid)
+        definitions[fid] = entry.get("definition")
+        if entry.get("severity") in _SEVERITIES:
+            registry_severity[fid] = entry["severity"]
+        if str(entry.get("definition", "")).startswith(
+                "DEFINITION_PENDING") \
+                and entry.get("status") == "OPEN":
+            pending_aggregates.add(fid)
+        # REV020-001: definition bound by baseline digest
+        bound = baseline.get(fid)
+        if bound is None:
+            failures.append(
+                f"{fid}: no registry baseline definition digest; "
+                "canonical registry definitions must be bound "
+                "(REV020-001)")
+        elif _nonempty_str(entry.get("definition")) and bound != \
+                hashlib.sha256(
+                    entry["definition"].encode()).hexdigest():
+            failures.append(
+                f"{fid}: registry definition does not match its "
+                "baseline definition sha256; replacing a "
+                "canonical registry definition with arbitrary "
+                "text is rejected (REV020-001)")
+    extra_baseline = sorted(
+        k for k in baseline
+        if k not in _BASELINE_META_KEYS and k not in definitions)
+    if extra_baseline:
+        failures.append(
+            f"registry baseline binds unknown finding ids "
+            f"{extra_baseline} (REV020-001)")
+    superseded_ids = []
+    superseded_bound = baseline.get("__superseded_history__") \
+        if isinstance(baseline, dict) else None
+    for entry in registry["superseded_history"]:
+        fid = _validate_registry_record(entry, failures,
+                                        superseded=True)
+        if fid is None:
+            continue
+        superseded_ids.append(fid)
+        if not isinstance(superseded_bound, dict) \
+                or superseded_bound.get(fid) != hashlib.sha256(
+                    str(entry.get("definition", ""))
+                    .encode()).hexdigest():
+            failures.append(
+                f"{fid}: superseded registry definition is not "
+                "bound by the baseline __superseded_history__ "
+                "digest (REV020-001)")
+    if isinstance(superseded_bound, dict) and set(
+            superseded_bound) != set(superseded_ids):
+        failures.append(
+            "registry baseline __superseded_history__ ids do not "
+            "match superseded_history records (REV020-001)")
     registry_set = set(registry_ids)
     if len(registry_set) != len(registry_ids):
         failures.append("registry contains duplicate finding ids")
 
     # ---- intake tree containment (REV018-003) ----
     intake_root = root / "reviews/intake"
-    if intake_root.is_symlink() or not intake_root.is_dir() \
-            or intake_root.resolve() != root / "reviews/intake":
+    if not _contained_components(root, ("reviews", "intake")) \
+            or not intake_root.is_dir():
         return failures + [
             "reviews/intake/ missing or escapes the repo via "
             "symlink (REV018-003 path containment); stored reviewer "

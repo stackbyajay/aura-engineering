@@ -45,6 +45,39 @@ BIND = ('t=m.state["tasks"]["a"]\n'
         'expected_evidence_generation=t["evidence_generation"],'
         'decision_id="mutation-probe-decision")\n')
 
+
+# REV020-001/004: intake-checker probes must construct a canonical
+# registry bound by baseline+anchor, or the checker fails closed
+# before reaching the behaviour under mutation.
+CANON_REGISTRY_PROBE = """
+def write_registry(pairs):
+    findings = [{"id": rid, "definition": "definition for " + rid,
+                 "severity": sev,
+                 "status": "FIXED_PENDING_VERIFICATION",
+                 "regression": "test_" + rid, "source": "probe"}
+                for rid, sev in pairs]
+    registry = {"registry_version": 2, "findings": findings,
+                "superseded_history": [], "history_notes": []}
+    baseline = {f["id"]: hashlib.sha256(
+        f["definition"].encode()).hexdigest() for f in findings}
+    reg_bytes = (json.dumps(registry, indent=2, sort_keys=True)
+                 + "\\n").encode()
+    base_bytes = (json.dumps(baseline, indent=2, sort_keys=True)
+                  + "\\n").encode()
+    root = pathlib.Path(".")
+    (root / "reviews/findings/registry.json").write_bytes(reg_bytes)
+    (root / "reviews/findings/registry_baseline.json").write_bytes(
+        base_bytes)
+    (root / "reviews/findings/registry_anchor.json").write_text(
+        json.dumps({"anchor_version": 1,
+                    "baseline_sha256": hashlib.sha256(
+                        base_bytes).hexdigest(),
+                    "note": "probe anchor",
+                    "registry_sha256": hashlib.sha256(
+                        reg_bytes).hexdigest()},
+                   indent=2, sort_keys=True) + "\\n")
+"""
+
 MUTATIONS = [
     {"id": "M1-I01-self-approval", "file": "src/aura/invariants.py",
      "old": 'if verifier_closure & maker_closure:',
@@ -177,6 +210,7 @@ from review_intake_check import check
 root = pathlib.Path(".")
 (root / "reviews/findings").mkdir(parents=True)
 (root / "reviews/intake/GOV-REV-016").mkdir(parents=True)
+""" + CANON_REGISTRY_PROBE + """
 report = "REV016-001 (P0): x\\n"
 (root / "reviews/intake/GOV-REV-016/report.md").write_text(report)
 (root / "reviews/intake/GOV-REV-016/intake.json").write_text(json.dumps(
@@ -184,8 +218,7 @@ report = "REV016-001 (P0): x\\n"
      "report_sha256": hashlib.sha256(report.encode()).hexdigest(),
      "findings": [{"id": "REV016-001", "severity": "P0",
                    "definition": "x"}]}))
-(root / "reviews/findings/registry.json").write_text(json.dumps(
-    {"findings": [{"id": "REV016-001"}, {"id": "REV017-001"}]}))
+write_registry([("REV016-001", "P0"), ("REV017-001", "P0")])
 failures = check(root)
 assert any("REV017-001" in f and "lacks" in f for f in failures), \
     "PROBE_ASSERT:M9-REV016-004-intake-coverage"
@@ -305,6 +338,7 @@ from review_intake_check import check
 root = pathlib.Path(".")
 (root / "reviews/findings").mkdir(parents=True)
 d = root / "reviews/intake/GOV-REV-016"; d.mkdir(parents=True)
+""" + CANON_REGISTRY_PROBE + """
 report = "REV016-001 (P0): substituted\\nREV016-002 (P0): x\\n" \\
     "REV016-003 (P0): x\\nREV016-004 (P1): x\\n"
 (d / "report.md").write_text(report)
@@ -317,8 +351,8 @@ mir = [{"id": f"MIR-00{i}", "mandatory": True, "enabled": True}
                    "severity": "P1" if i == 4 else "P0",
                    "definition": "substituted"} for i in range(1, 5)],
      "mandatory_independent_review_requirements": mir}))
-(root / "reviews/findings/registry.json").write_text(json.dumps(
-    {"findings": [{"id": f"REV016-00{i}"} for i in range(1, 5)]}))
+write_registry([("REV016-001", "P0"), ("REV016-002", "P0"),
+                ("REV016-003", "P0"), ("REV016-004", "P1")])
 failures = check(root)
 assert any("coordinated report+digest" in f for f in failures), \\
     "PROBE_ASSERT:M13-REV018-001-intake-pin"
@@ -334,6 +368,7 @@ from review_intake_check import check
 root = pathlib.Path(".")
 (root / "reviews/findings").mkdir(parents=True)
 d = root / "reviews/intake/GOV-REV-016"; d.mkdir(parents=True)
+""" + CANON_REGISTRY_PROBE + """
 report = "REV016-001 (P0): x\\n"
 (d / "report.md").write_text(report)
 (d / "intake.json").write_text(json.dumps(
@@ -343,8 +378,7 @@ report = "REV016-001 (P0): x\\n"
                    "definition": "x"}],
      "mandatory_independent_review_requirements":
          [{"id": "MIR-001", "mandatory": True, "enabled": True}]}))
-(root / "reviews/findings/registry.json").write_text(json.dumps(
-    {"findings": [{"id": "REV016-001"}]}))
+write_registry([("REV016-001", "P0")])
 failures = check(root)
 assert any("cannot be" in f and "emptied or weakened" in f
            for f in failures), \\
@@ -361,6 +395,7 @@ from review_intake_check import check
 root = pathlib.Path(".")
 (root / "reviews/findings").mkdir(parents=True)
 d = root / "reviews/intake/GOV-REV-016"; d.mkdir(parents=True)
+""" + CANON_REGISTRY_PROBE + """
 report = "REV016-001 (P0): x\\n"
 outside = root / "outside.md"; outside.write_text(report)
 (d / "report.md").symlink_to(outside.resolve())
@@ -372,11 +407,188 @@ mir = [{"id": f"MIR-00{i}", "mandatory": True, "enabled": True}
      "findings": [{"id": "REV016-001", "severity": "P0",
                    "definition": "x"}],
      "mandatory_independent_review_requirements": mir}))
-(root / "reviews/findings/registry.json").write_text(json.dumps(
-    {"findings": [{"id": "REV016-001"}]}))
+write_registry([("REV016-001", "P0")])
 failures = check(root)
 assert any("symlink" in f for f in failures), \\
     "PROBE_ASSERT:M15-REV018-003-path-containment"
+"""},
+    {"id": "M16-REV020-001-registry-definition-binding",
+     "file": "tools/engineering/review_intake_check.py",
+     "old": '        elif _nonempty_str(entry.get("definition")) and bound != \\',
+     "new": '        elif False and _nonempty_str(entry.get("definition")) and bound != \\',
+     "probe": """
+import hashlib, json, pathlib
+from review_intake_check import check
+root = pathlib.Path(".")
+(root / "reviews/findings").mkdir(parents=True)
+(root / "reviews/intake").mkdir(parents=True)
+""" + CANON_REGISTRY_PROBE + """
+write_registry([("REV016-001", "P0")])
+# replace definition with arbitrary text, regenerate anchor so
+# only the baseline definition binding can catch it
+f = root / "reviews/findings/registry.json"
+reg = json.loads(f.read_text())
+reg["findings"][0]["definition"] = "arbitrary trivial text"
+data = (json.dumps(reg, indent=2, sort_keys=True) + "\\n").encode()
+f.write_bytes(data)
+af = root / "reviews/findings/registry_anchor.json"
+anchor = json.loads(af.read_text())
+anchor["registry_sha256"] = hashlib.sha256(data).hexdigest()
+af.write_text(json.dumps(anchor, indent=2, sort_keys=True) + "\\n")
+failures = check(root)
+assert any("baseline definition sha256" in x for x in failures), \\
+    "PROBE_ASSERT:M16-REV020-001-registry-definition-binding"
+"""},
+    {"id": "M17-REV020-003-omitted-mandatory-list",
+     "file": "tools/engineering/quality_gate.py",
+     "old": "    if _policy_required and not _policy_occurrences:",
+     "new": "    if False and _policy_required and not _policy_occurrences:",
+     "probe": """
+from quality_gate import validate
+m = {"commit": "c1", "verdict": "GO", "implementer": "muse",
+     "review_required": True, "claims": [], "evidence": [],
+     "findings": [], "metrics": {}, "execution": {},
+     "acceptance_criteria": {}}
+codes = {c for c, _ in validate(m)}
+assert "REV020-003" in codes, \\
+    "PROBE_ASSERT:M17-REV020-003-omitted-mandatory-list"
+"""},
+    {"id": "M18-REV020-002-durable-receipt",
+     "file": "tools/engineering/quality_gate.py",
+     "old": '    _collect_intake(m, "manifest")',
+     "new": "    pass  # intake receipt collection disabled (mutant)",
+     "probe": """
+from quality_gate import validate
+m = {"commit": "c1", "verdict": "GO", "implementer": "muse",
+     "review_required": True,
+     "mandatory_independent_review_requirements": [
+         {"id": f"MIR-00{i}", "mandatory": True, "enabled": True}
+         for i in range(1, 6)],
+     "review_intake": {"review_id": "GOV-REV-019",
+                       "report_sha256": "a" * 64},
+     "claims": [], "evidence": [], "findings": [], "metrics": {},
+     "execution": {}, "acceptance_criteria": {}}
+codes = {c for c, _ in validate(m, base_dir=".")}
+assert "REV020-002" in codes, \\
+    "PROBE_ASSERT:M18-REV020-002-durable-receipt"
+"""},
+    {"id": "M19-REV021-001-lossless-snapshot",
+     "file": "tools/engineering/quality_gate.py",
+     "old": "            return {str(_canon_key(_k) or _k):_canon_value21(_sub) for _k,_sub in sorted(_val.items(),key=lambda kv:str(kv[0]))}",
+     "new": "            return {str(_canon_key(_k) or _k):_canon_value21(_sub) for _k,_sub in sorted(_val.items(),key=lambda kv:str(kv[0])) if _canon_key(_k) not in ('generation','secondary_status')}",
+     "probe": """
+import hashlib
+from quality_gate import validate
+anchor = hashlib.sha256(b"anchor").hexdigest()
+snap = {"criteria_version": 1, "criteria_hash": "crit1",
+        "registry_anchor": anchor, "manifest_generation": 1,
+        "evidence_generation": 1, "task_status": "pending",
+        "evidence_anchor": {"sha256": anchor, "generation": 1}}
+after = dict(snap)
+after["evidence_anchor"] = {"sha256": anchor, "generation": 2}
+m = {"commit": "c1", "verdict": "GO", "implementer": "muse",
+     "mandatory_independent_review_requirements": [
+         {"id": f"MIR-00{i}", "mandatory": True, "enabled": True}
+         for i in range(1, 6)],
+     "negative_probes": [{"id": "NP1", "operation": "weaken",
+                          "result": "REJECTED",
+                          "reason_code": "I99:x",
+                          "expected_reason_code": "I99:x",
+                          "before": snap, "after": after}],
+     "claims": [], "evidence": [], "findings": [], "metrics": {},
+     "execution": {}, "acceptance_criteria": {}}
+codes = {c for c, _ in validate(m)}
+assert "REV021-001" in codes, \\
+    "PROBE_ASSERT:M19-REV021-001-lossless-snapshot"
+"""},
+    {"id": "M20-REV021-002-result-alias",
+     "file": "tools/engineering/quality_gate.py",
+     "old": '        if not _results or len(set(_res_norms))!=1 or _res_norms[0] not in ("REJECTED","REJECT","BLOCKED"):',
+     "new": "        if False:",
+     "probe": """
+import hashlib
+from quality_gate import validate
+anchor = hashlib.sha256(b"anchor").hexdigest()
+snap = {"criteria_version": 1, "criteria_hash": "crit1",
+        "registry_anchor": anchor, "manifest_generation": 1,
+        "evidence_generation": 1, "task_status": "pending",
+        "evidence_anchor": anchor}
+m = {"commit": "c1", "verdict": "GO", "implementer": "muse",
+     "mandatory_independent_review_requirements": [
+         {"id": f"MIR-00{i}", "mandatory": True, "enabled": True}
+         for i in range(1, 6)],
+     "negative_probes": [{"id": "NP1", "operation": "weaken",
+                          "result": "REJECTED", "status": "PASS",
+                          "reason_code": "I99:x",
+                          "expected_reason_code": "I99:x",
+                          "before": snap, "after": dict(snap)}],
+     "claims": [], "evidence": [], "findings": [], "metrics": {},
+     "execution": {}, "acceptance_criteria": {}}
+codes = {c for c, _ in validate(m)}
+assert "REV021-002" in codes, \\
+    "PROBE_ASSERT:M20-REV021-002-result-alias"
+"""},
+    {"id": "M21-REV021-003-criteria-outside-contract",
+     "file": "tools/engineering/quality_gate.py",
+     "old": "            if _crit not in _inside:",
+     "new": "            if False and _crit not in _inside:",
+     "probe": """
+from quality_gate import validate
+m = {"commit": "c1", "verdict": "GO", "implementer": "muse",
+     "mandatory_independent_review_requirements": [
+         {"id": f"MIR-00{i}", "mandatory": True, "enabled": True}
+         for i in range(1, 6)],
+     "claims": [{"id": "C1", "status": "PASS",
+                 "acceptance_criteria": ["only outside"]}],
+     "evidence": [], "findings": [], "metrics": {},
+     "execution": {}, "acceptance_criteria": {}}
+codes = {c for c, _ in validate(m)}
+assert "REV021-003" in codes, \\
+    "PROBE_ASSERT:M21-REV021-003-criteria-outside-contract"
+"""},
+    {"id": "M22-REV021-004-pooled-producer-decls",
+     "file": "tools/engineering/quality_gate.py",
+     "old": "                if _i not in _accounted_decls:",
+     "new": "                if False and _i not in _accounted_decls:",
+     "probe": """
+import hashlib, pathlib
+from quality_gate import validate
+def sha(p):
+    return hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest()
+pathlib.Path("a.json").write_text('{"functions": 1}')
+pathlib.Path("b.json").write_text('{"functions": 1, "x": 2}')
+pathlib.Path("out.json").write_text('{"functions": 1}')
+m = {"commit": "c1", "verdict": "GO", "implementer": "muse",
+     "mandatory_independent_review_requirements": [
+         {"id": f"MIR-00{i}", "mandatory": True, "enabled": True}
+         for i in range(1, 6)],
+     "claims": [{"id": "C1", "status": "PASS", "kind": "measurement",
+                 "deps": ["analysis"],
+                 "measurement": {"metric": "functions",
+                                 "source_task": "analysis"},
+                 "task_contract": {
+                     "task_type": "measurement",
+                     "deps": ["analysis"],
+                     "measurement": {"metric": "functions",
+                                     "source_task": "analysis"},
+                     "required_outputs": [
+                         {"name": "functions",
+                          "fields": ["functions"]}]}}],
+     "tasks": [{"id": "analysis", "status": "verified",
+                "output": {"artifact_path": "a.json",
+                           "artifact_sha256": sha("a.json")}},
+               {"id": "other", "status": "verified",
+                "output": {"artifact_path": "b.json",
+                           "artifact_sha256": sha("b.json")}}],
+     "output": {"artifact_path": "out.json",
+                "artifact_sha256": sha("out.json"),
+                "source_sha256": sha("a.json"),
+                "upstream_sha256": sha("b.json")},
+     "evidence": [], "findings": [], "metrics": {},
+     "execution": {}, "acceptance_criteria": {}}
+codes = {c for c, _ in validate(m, base_dir=".")}
+assert "REV021-004" in codes, \\
+    "PROBE_ASSERT:M22-REV021-004-pooled-producer-decls"
 """},
 ]
 

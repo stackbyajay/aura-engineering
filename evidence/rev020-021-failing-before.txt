@@ -1,0 +1,30 @@
+== REV020-001 registry definition/status ==
+definition replaced failures: []
+status CLOSED failures: []
+== REV020-002 manifest intake reference, report removed ==
+codes: []
+== REV020-003 policy bypasses ==
+omitted list codes: []
+empty camelCase codes: []
+deeply nested disable codes: []
+waived=true codes: []
+== REV020-004 registry malformed/containment ==
+missing severity failures: []
+invalid severity failures: []
+noncanonical id failures: []
+ancestor symlink failures: []
+== REV021-001/002 probe normalisation/aliases ==
+anchor generation change: []
+secondary status change: []
+result REJECTED + status PASS: []
+arbitrary reason no expected: []
+== REV021-003 criteria outside contract / builder ==
+criteria outside, no contract: []
+criteria outside, contract w/o criteria: []
+no substantive accepted: {'version': 1, 'task_type': 'analysis', 'required_outputs': None, 'measurement': None, 'acceptance_criteria': None, 'requires_real': False, 'human_approval_required': False, 'deps': []}
+quickcheck accepted: {'version': 1, 'task_type': 'quickcheck', 'required_outputs': None, 'measurement': None, 'acceptance_criteria': ['x'], 'requires_real': False, 'human_approval_required': False, 'deps': []}
+contract deps vs empty execution accepted: {'version': 1, 'task_type': 'analysis', 'required_outputs': None, 'measurement': None, 'acceptance_criteria': ['x'], 'requires_real': False, 'human_approval_required': False, 'deps': ['analysis']}
+== REV021-004 cross-task digest contamination (gate) ==
+correct A + incorrect B pooled: ['REV014-002', 'REV015-003']
+same short id, B digest, source_task=analysis deps=[w1:analysis]: ['REV014-002', 'REV015-003']
+unrelated digest inside dep output: ['REV014-002', 'REV015-003']
