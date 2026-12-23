@@ -19,15 +19,35 @@ from .invariants import (InvariantError, InvariantMachine, accept_task, _identit
                          provider_agreement_failure,
                          _declared_artifact_contents,
                          _kernel_build_command, _record_commands,
-                         _task_is_kernel_build)
+                         _task_is_kernel_build,
+                         _kernel_provenance_failure,
+                         _validate_required_outputs,
+                         _validate_measurement_spec,
+                         observe_artifact_invalidations)
 
 class EngineError(Exception):
     """IV-AURA-7: carries the invariant code as an attribute when it
     wraps an InvariantError, so reason-code checks never parse (or
-    trust) message text."""
-    def __init__(self, message, code=None):
+    trust) message text. REV015-005: exact reason/operation/task/
+    state-transition attribution is carried too, so a same-family
+    rejection for an unrelated reason is distinguishable."""
+    def __init__(self, message, code=None, reason=None, operation=None,
+                 task_id=None, from_status=None, to_status=None):
         super().__init__(message)
         self.code = code
+        self.reason = reason
+        self.operation = operation
+        self.task_id = task_id
+        self.from_status = from_status
+        self.to_status = to_status
+
+def _engine_error(e, operation=None):
+    return EngineError(str(e), code=getattr(e, "code", None),
+                       reason=getattr(e, "reason", None),
+                       operation=getattr(e, "operation", None) or operation,
+                       task_id=getattr(e, "task_id", None),
+                       from_status=getattr(e, "from_status", None),
+                       to_status=getattr(e, "to_status", None))
 
 def acceptance_binding(task, decision_id=None):
     """Complete binding kwargs for verify() from the completed-task
@@ -106,9 +126,10 @@ class Engine:
         data.setdefault("criteria_binding",_criteria_binding(data["criteria"],data["criteria_version"]))
         data.setdefault("evidence_anchor",None); data.setdefault("workflow_specs",{})
         data.setdefault("decisions",{}); data.setdefault("human_decisions",{})
+        data.setdefault("invalidation_events",[])
         # Admin authority bootstrapped only at init (REV010-005).
         try: ensure_admin(data,getattr(self,"_admin_id","admin"))
-        except InvariantError as e: raise EngineError(str(e), code=getattr(e, "code", None)) from e
+        except InvariantError as e: raise _engine_error(e) from e
         for t in data.get("tasks",{}).values():
             t.setdefault("evidence",[]); t.setdefault("lease_generation",0)
             t.setdefault("completed_lease_generation",None)
@@ -120,6 +141,9 @@ class Engine:
             t.setdefault("requires_real",False)
             t.setdefault("stale_criteria",False); t.setdefault("stale_evidence_hashes",[])
             t.setdefault("compatibility_review",None); t.setdefault("chain_evidence",True); t.setdefault("evidence_generation",0)
+            t.setdefault("required_outputs",None); t.setdefault("measurement",None)
+            t.setdefault("invalidation_generation",0); t.setdefault("stale_artifact",False)
+            t.setdefault("invalidated_reason",None)
         return data
     def _load(self):
         if not self.state_path.exists():
@@ -399,7 +423,7 @@ class Engine:
                 if self._rollback(snapshot,ev_snapshot,state_snapshot):
                     self._clear_journal()
                 # else journal remains: restart recovers from backup
-                raise EngineError(str(e), code=getattr(e, "code", None)) from e
+                raise _engine_error(e) from e
             except BaseException:
                 if self._rollback(snapshot,ev_snapshot,state_snapshot):
                     self._clear_journal()
@@ -462,6 +486,18 @@ class Engine:
             if self.state_path.exists(): self.state=self._load()
             self._reconcile_chain(); self._cross_check_chain_state()
             changed=False
+            # REV015-004: artifact tampering while closed is observed
+            # and persisted as an invalidation event on load, never
+            # silently restored to verified and never a brick.
+            for _tid in observe_artifact_invalidations(
+                    self.state, self.artifact_base):
+                _t=self.state["tasks"][_tid]
+                self._append("artifact_invalidated","engine",_tid,
+                             {"invalidation_generation":_t.get("invalidation_generation",0),
+                              "evidence_generation":_t.get("evidence_generation",0),
+                              "previous_status":_t.get("recorded_status"),
+                              "reason":_t.get("invalidated_reason")})
+                changed=True
             for t in self.state["tasks"].values():
                 if t["status"]=="running" and t.get("lease_expires") is not None \
                         and t["lease_expires"]<time.time():
@@ -475,7 +511,12 @@ class Engine:
                 except BaseException:
                     self._reconcile_chain(); raise
             violations=[(c,m) for c,m in check_state(self.state,artifact_base=self.artifact_base)
-                        if not (c=="I04" and "expired" in m)]
+                        if not (c=="I04" and "expired" in m)
+                        and not (c=="I02" and "artifact identity audit failed" in m
+                                 and (self.state["tasks"].get(m.split(" ")[0]) or {}).get("stale_artifact"))]
+            # REV015-004: a persisted-invalidated task whose artifact
+            # is still tampered loads as invalidated awaiting fresh
+            # review; it is not a brick and never verified.
             if violations:
                 raise EngineError(f"persisted state violates invariants on load: {violations}")
 
@@ -520,14 +561,28 @@ class Engine:
             state[n]=2
         for n in ids: visit(n,[])
     @staticmethod
+    def _spec_contract(sp):
+        # REV015-003/001 pre-declared contract/measurement in spec
+        req=sp.get("required_outputs", sp.get("output_contract"))
+        if "required_outputs" in sp and "output_contract" in sp \
+                and sp["required_outputs"]!=sp["output_contract"]:
+            raise EngineError("contradictory required_outputs/output_contract in spec (REV015-003)",code="I02",reason="output_contract_conflict",operation="submit_workflow")
+        try:
+            return (_validate_required_outputs(req,operation="submit_workflow"),
+                    _validate_measurement_spec(sp.get("measurement"),operation="submit_workflow"))
+        except InvariantError as e:
+            raise _engine_error(e,"submit_workflow") from e
+    @staticmethod
     def _spec_payload(workflow_key,specs):
         norm=[]
         for sp in specs:
+            _req,_meas=Engine._spec_contract(sp)
             norm.append({"id":sp["id"],"title":sp["title"],"role":sp["role"],
                 "deps":sorted(sp.get("deps",[])),
                 "contract_id":sp.get("contract_id") or workflow_key,
                 "requires_real":sp.get("requires_real",False),
-                "human_approval_required":sp.get("human_approval_required",False)})
+                "human_approval_required":sp.get("human_approval_required",False),
+                "required_outputs":_req,"measurement":_meas})
         return sorted(norm,key=lambda x:x["id"])
     def submit_workflow(self,workflow_key,specs,agent_id="orchestrator"):
         """Idempotent: same key+same requirements returns existing;
@@ -554,7 +609,9 @@ class Engine:
                             "role":t["role"],"deps":sorted(d.split(":",1)[1] for d in t["deps"]),
                             "contract_id":t.get("contract_id") or workflow_key,
                             "requires_real":t.get("requires_real",False),
-                            "human_approval_required":t.get("human_approval_required",False)})
+                            "human_approval_required":t.get("human_approval_required",False),
+                            "required_outputs":t.get("required_outputs"),
+                            "measurement":t.get("measurement")})
                     seen=_hash(sorted(legacy,key=lambda x:x["id"]))
                     self.state["workflow_specs"][workflow_key]=seen
                 if seen!=payload_hash:
@@ -580,6 +637,10 @@ class Engine:
                     "human_approval_required":sp.get("human_approval_required",False),
                     "requires_real":sp.get("requires_real",False),
                     "stale_criteria":False,"stale_evidence_hashes":[],
+                    "required_outputs":Engine._spec_contract(sp)[0],
+                    "measurement":Engine._spec_contract(sp)[1],
+                    "invalidation_generation":0,"stale_artifact":False,
+                    "invalidated_reason":None,
                     "compatibility_review":None,"rejected_output_hash":None,
                     "reassessment":None}
             self.state["workflows"][workflow_key]=ids
@@ -587,7 +648,37 @@ class Engine:
             self._append("workflow_submitted",agent_id,workflow_key,{"tasks":ids})
             return list(ids)
         return self._locked(fn)
+    def _observe_invalidations(self):
+        """REV015-004: persist observed artifact invalidation as a
+        chain event + generation bump in its own transaction, so
+        restoring the original bytes cannot restore verified.
+        Read-only when nothing is newly invalidated."""
+        if not self.state_path.exists():
+            return []
+        with open(self._lock_path,"w") as lf:
+            fcntl.flock(lf,fcntl.LOCK_EX)
+            self._recover_journal()
+            if not self.state_path.exists():
+                return []
+            probe=self._load()
+            candidates=observe_artifact_invalidations(
+                copy.deepcopy(probe),self.artifact_base)
+        if not candidates:
+            return []
+        def fn():
+            newly=observe_artifact_invalidations(
+                self.state,self.artifact_base)
+            for _tid in newly:
+                _t=self.state["tasks"][_tid]
+                self._append("artifact_invalidated","engine",_tid,
+                             {"invalidation_generation":_t.get("invalidation_generation",0),
+                              "evidence_generation":_t.get("evidence_generation",0),
+                              "previous_status":_t.get("recorded_status"),
+                              "reason":_t.get("invalidated_reason")})
+            return newly
+        return self._locked(fn)
     def claim(self,task_id,agent_id,role,lease_seconds=300,reassessment=None):
+        self._observe_invalidations()
         def fn():
             t=self.state["tasks"].get(task_id)
             if not t: raise EngineError("unknown task")
@@ -596,7 +687,7 @@ class Engine:
             if isinstance(lease_seconds,bool) or not isinstance(lease_seconds,(int,float)) or not math.isfinite(lease_seconds) or lease_seconds<=0:
                 raise EngineError("lease_seconds must be finite positive (IV-005)")
             try: canon=_registered_role(self.state,agent_id,{t["role"]},code="I04",what="maker")
-            except InvariantError as e: raise EngineError(str(e), code=getattr(e, "code", None)) from e
+            except InvariantError as e: raise _engine_error(e) from e
             reviewer=self.state.get("criteria_reviewed_by")
             if reviewer and identity_closure(self.state,agent_id) & identity_closure(self.state,reviewer):
                 raise EngineError("I09: criteria-change reviewer cannot make work under reviewed criteria (IV-007)", code="I09")
@@ -609,7 +700,7 @@ class Engine:
                     for _item in self.state["tasks"][d].get("evidence") or []:
                         failure=artifact_failure(_item,self.artifact_base)
                         if failure: break
-                if failure: raise EngineError(f"dependency {d} artifact invalidated: {failure}")
+                if failure: raise EngineError(f"dependency {d} artifact invalidated: {failure}",code="I02",reason="dependency_artifact_invalidated",operation="claim",task_id=task_id,from_status=t["status"],to_status="running")
             status=t["status"]; expired=False
             if status=="running" and t.get("lease_expires") is not None and isinstance(t["lease_expires"],(int,float)) and math.isfinite(t["lease_expires"]) and t["lease_expires"]<time.time():
                 status="ready"; expired=True
@@ -653,6 +744,7 @@ class Engine:
             return copy.deepcopy(t)
         return self._locked(fn)
     def complete(self,task_id,agent_id,output,evidence=(),lease_generation=None):
+        self._observe_invalidations()
         def fn():
             t=self.state["tasks"].get(task_id)
             self._check_worker(t,agent_id,lease_generation)
@@ -668,7 +760,7 @@ class Engine:
                 stamped=_stamp_evidence(self.state,probe,list(evidence))
                 # REV012-001/002 artifact identity at complete
                 validate_task_artifacts(self.state,t,output=output,evidence=stamped,artifact_base=self.artifact_base)
-            except InvariantError as e: raise EngineError(str(e), code=getattr(e, "code", None)) from e
+            except InvariantError as e: raise _engine_error(e) from e
             t["output"]=copy.deepcopy(output); t["output_hash"]=probe["output_hash"]
             t["completed_lease_generation"]=t.get("lease_generation")
             t["evidence"]=stamped; t["evidence_generation"]=t.get("evidence_generation",0)+1
@@ -683,6 +775,7 @@ class Engine:
         the engine lock, with the anchored evidence chain required.
         Binding (expected_output_hash, expected_attempt,
         expected_lease_generation) is always required (REV008-002)."""
+        self._observe_invalidations()
         if not isinstance(approve,bool): raise EngineError('approve must be boolean, not '+repr(approve))
         def fn():
             try: chain=self.log.entries()
@@ -731,6 +824,7 @@ class Engine:
             return version
         return self._locked(fn)
     def add_evidence(self,task_id,agent_id,evidence):
+        self._observe_invalidations()
         def fn():
             before=len(self.state["tasks"].get(task_id,{}).get("evidence") or [])
             t=InvariantMachine(self.state,artifact_base=self.artifact_base).add_evidence(task_id,agent_id,evidence)
@@ -761,9 +855,15 @@ class Engine:
         artifact identity, provider agreement (incl. artifact
         content), kernel-build relevance and the full invariant
         audit. A verified task failing revalidation is shown
-        invalidated with its recorded status preserved. Persisted
-        state is not mutated by a read."""
+        invalidated with its recorded status preserved. REV015-004:
+        observed artifact invalidation is persisted (chain event +
+        generation) by the read, so restoring bytes afterwards
+        still shows invalidated until a fresh review verifies it."""
         chain_error = None
+        try:
+            self._observe_invalidations()
+        except EngineError as e:
+            chain_error = str(e)
         if self.state_path.exists():
             with open(self._lock_path, "w") as lf:
                 fcntl.flock(lf, fcntl.LOCK_EX)
@@ -806,13 +906,17 @@ class Engine:
                 + embedded)
             if pf:
                 reasons.append(pf)
-            if _task_is_kernel_build(t) and not any(
-                    _kernel_build_command(c)
-                    for e in (t.get("evidence") or [])
-                    if isinstance(e, dict) for c in _record_commands(e)):
+            if _task_is_kernel_build(t):
+                _kf=_kernel_provenance_failure(
+                    self.state,t,t.get("evidence") or [],
+                    self.artifact_base)
+                if _kf:
+                    reasons.append(_kf[1])
+            if t.get("stale_artifact"):
                 reasons.append(
-                    "kernel-build task verified without a relevant "
-                    "kernel-build command (REV013-005)")
+                    t.get("invalidated_reason") or
+                    "persisted artifact invalidation outstanding: "
+                    "fresh review required (REV015-004)")
             if t.get("status") == "verified":
                 reasons += [f"{c}: {m}" for c, m in violations
                             if m.startswith(f"{t['id']} ")]
@@ -820,9 +924,11 @@ class Engine:
             reasons = list(dict.fromkeys(reasons))
             if reasons:
                 shown = snapshot["tasks"][t["id"]]
-                shown["recorded_status"] = shown["status"]
+                shown["recorded_status"] = shown.get(
+                    "recorded_status") or shown["status"]
                 shown["artifact_invalid"] = reasons[0]
                 shown["invalidated_reason"] = "; ".join(reasons)
-                if shown["status"] == "verified":
+                if shown["status"] == "verified" or \
+                        t.get("stale_artifact"):
                     shown["status"] = "invalidated"
         return snapshot

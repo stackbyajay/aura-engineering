@@ -34,6 +34,7 @@ old approval cannot survive an identical-output retry (REV008-002).
 """
 import copy
 import hashlib
+import re
 import json
 import math
 import os
@@ -68,11 +69,23 @@ EVIDENCE_BINDING_FIELDS = ("output_hash", "criteria_hash", "criteria_version",
 
 
 class InvariantError(Exception):
-    """Raised when a transition would violate I01-I10; .code is the invariant."""
+    """Raised when a transition would violate I01-I10; .code is the
+    invariant family. REV015-005: exact attribution is carried
+    separately -- .reason is the exact reason code, .operation the
+    operation that rejected, .task_id/.from_status/.to_status the
+    state transition attempted -- so a rejection in the same
+    invariant family for an unrelated reason can never masquerade
+    as the expected rejection."""
 
-    def __init__(self, code, message):
+    def __init__(self, code, message, reason=None, operation=None,
+                 task_id=None, from_status=None, to_status=None):
         super().__init__(f"{code}: {message}")
         self.code = code
+        self.reason = reason or f"unspecified_{str(code).lower()}"
+        self.operation = operation
+        self.task_id = task_id
+        self.from_status = from_status
+        self.to_status = to_status
 
 
 def _hash(obj):
@@ -210,7 +223,9 @@ def _require_admin(state, authority, what="privileged registration"):
         raise InvariantError(
             "I01", f"{what} requires admin authority: pass "
                    "authority=<bootstrapped admin id>; ordinary "
-                   "registration cannot create privileged roles")
+                   "registration cannot create privileged roles",
+            reason="privileged_registration_requires_admin",
+            operation="register_agent")
     # IV-019: authority must BE the bootstrapped admin principal
     # (state admin_id), not an alias of it and not any other record
     # carrying role=admin.
@@ -580,8 +595,14 @@ def _task_is_kernel_build(task):
 
 
 _KERNEL_TARGETS = {"image", "bzimage", "zimage", "vmlinux", "modules",
-                   "dtbs", "defconfig", "oldconfig", "all", "dtb",
-                   "uimage", "fitimage"}
+                   "dtbs", "all", "dtb", "uimage", "fitimage"}
+# REV015-002: configuration-only targets produce a .config, never a
+# compiled kernel; they qualify only alongside a compilation target.
+_CONFIG_TARGETS = {"defconfig", "oldconfig", "menuconfig", "nconfig",
+                   "xconfig", "gconfig", "allnoconfig", "allyesconfig",
+                   "allmodconfig", "tinyconfig", "randconfig",
+                   "savedefconfig", "localmodconfig", "olddefconfig",
+                   "syncconfig", "listnewconfig"}
 _NON_BUILD_TARGETS = {"test", "check", "clean", "mrproper", "help",
                       "install", "docs", "htmldocs", "tags", "cscope"}
 
@@ -593,64 +614,132 @@ def _path_has_kernel_context(path):
         "linux" in str(path).lower()
 
 
-def _kernel_build_command(command):
-    """A relevant kernel-build command (REV013-005, IV-AURA-2): a
-    make/kbuild segment whose TARGETS or tree context are kernel
-    build targets. Substrings in echo/comments/other segments, a
-    target merely named linux/kernel-test, ARCH= on a test target,
-    or make clean in a kernel tree never qualify."""
-    if _is_noop_command(command):
-        return False
+def _make_argv_analysis(argv):
+    """Parse one make/kbuild argv (REV015-002): targets, variables,
+    tree context and dry-run/no-op flags. -n/--dry-run/--just-print/
+    --recon (incl. combined short flags and MAKEFLAGS) print recipes
+    without executing them; -t touches, -q questions -- none is a
+    completed compilation."""
+    targets, variables, seg_tree, dry_run = [], {}, False, False
+    i = 1
+    while i < len(argv):
+        arg = argv[i]
+        if arg == "-C" and i + 1 < len(argv):
+            seg_tree = seg_tree or _path_has_kernel_context(argv[i + 1])
+            i += 2
+            continue
+        if arg.startswith("-C") and len(arg) > 2:
+            seg_tree = seg_tree or _path_has_kernel_context(arg[2:])
+        elif arg in ("-f", "--file", "--makefile", "-o", "--old-file",
+                     "-W", "--what-if", "-I", "--include-dir",
+                     "-j", "--jobs", "-l", "--load-average"):
+            i += 2
+            continue
+        elif arg.startswith("--"):
+            name = arg[2:].split("=", 1)[0].lower()
+            if name in ("dry-run", "just-print", "recon", "touch",
+                        "question"):
+                dry_run = True
+        elif arg.startswith("-") and len(arg) > 1 and arg[1].isalpha():
+            flags = arg[1:]
+            # strip trailing numeric argument (-j8, -l4)
+            flags = flags.rstrip("0123456789")
+            if any(f in flags for f in "ntq"):
+                dry_run = True
+            if "C" in flags and flags.index("C") == len(flags) - 1 \
+                    and i + 1 < len(argv):
+                seg_tree = seg_tree or _path_has_kernel_context(argv[i + 1])
+                i += 1
+        elif "=" in arg and arg.split("=", 1)[0].replace(
+                "_", "").isalnum() and not arg.startswith("="):
+            k, _, val = arg.partition("=")
+            variables[k.upper()] = val
+            if k.upper() in ("MAKEFLAGS", "MFLAGS") and any(
+                    f in val.replace("-", " ").split()
+                    or val.strip() in ("-n", "n", "--dry-run")
+                    for f in ("-n", "--dry-run", "--just-print")):
+                dry_run = True
+            if k.upper() == "MAKEFLAGS" and re.search(
+                    r"(^|\s)-[a-z]*n[a-z]*(\s|$)", val):
+                dry_run = True
+        else:
+            targets.append(arg.lower())
+        i += 1
+    return targets, variables, seg_tree, dry_run
+
+
+def _kernel_command_analysis(command):
+    """(relevant, dry_run, config_only, argv, variables) for a command
+    string or argv list (REV015-002). Relevant = a make/kbuild segment
+    with a kernel compilation target (or default target in a kernel
+    tree) that is not a dry run and not configuration-only."""
+    if isinstance(command, (list, tuple)):
+        segments = [[str(a) for a in command]] if command else []
+    else:
+        segments = []
+        for seg in _shell_segments(command):
+            argv = _segment_argv(seg)
+            # REV015-002: MAKEFLAGS=-n in the environment prefix is a
+            # dry run even though env assignments are stripped from
+            # argv; carry it into the make segment for analysis.
+            env = [t for t in seg[:len(seg) - len(argv)]
+                   if t.upper().startswith(("MAKEFLAGS=", "MFLAGS="))]
+            if env and argv and os.path.basename(argv[0]).lower() in (
+                    "make", "gmake", "kbuild"):
+                argv = argv[:1] + env + argv[1:]
+            segments.append(argv)
     tree_context = False
-    for segment in _shell_segments(command):
-        argv = _segment_argv(segment)
+    best = (False, False, False, None, {})
+    for argv in segments:
         if not argv:
             continue
         prog = os.path.basename(argv[0]).lower()
         if prog == "cd" and len(argv) > 1:
             tree_context = _path_has_kernel_context(argv[1])
             continue
-        if prog == "kbuild":
-            return True
-        if prog not in ("make", "gmake"):
+        if prog not in ("make", "gmake", "kbuild"):
             continue
-        targets, variables, seg_tree = [], {}, tree_context
-        i = 1
-        while i < len(argv):
-            arg = argv[i]
-            if arg == "-C" and i + 1 < len(argv):
-                seg_tree = seg_tree or _path_has_kernel_context(argv[i + 1])
-                i += 2
-                continue
-            if arg.startswith("-C") and len(arg) > 2:
-                seg_tree = seg_tree or _path_has_kernel_context(arg[2:])
-            elif arg.startswith("-"):
-                pass  # -j8, -s, -k ... flags are not targets
-            elif "=" in arg and arg.split("=", 1)[0].replace(
-                    "_", "").isalnum() and not arg.startswith("="):
-                k, _, val = arg.partition("=")
-                variables[k.upper()] = val
-            else:
-                targets.append(arg.lower())
-            i += 1
+        targets, variables, seg_tree, dry_run = _make_argv_analysis(argv)
+        seg_tree = seg_tree or tree_context or prog == "kbuild"
+        config_only = bool(targets) and all(
+            t in _CONFIG_TARGETS or t.endswith("_defconfig")
+            or t in _NON_BUILD_TARGETS for t in targets)
         kernel_targets = [t for t in targets
                           if t in _KERNEL_TARGETS
                           or t.endswith((".ko", ".dtb", ".img"))
                           or (seg_tree and t.endswith(".o"))]
-        if kernel_targets and not (
-                set(targets) <= _NON_BUILD_TARGETS):
-            # 'all' alone is a kernel target only with tree/ARCH context
+        relevant = False
+        if kernel_targets and not config_only:
             if set(kernel_targets) == {"all"} and not (
                     seg_tree or "ARCH" in variables
                     or "CROSS_COMPILE" in variables):
-                continue
-            return True
+                relevant = False
+            else:
+                relevant = True
         if seg_tree and not targets:
-            return True  # default target in a kernel tree
-        if seg_tree and set(targets) <= {"all"}:
-            return True
-    return False
+            relevant = True  # default target in a kernel tree
+        if seg_tree and set(targets) <= {"all"} and targets:
+            relevant = True
+        if relevant and not dry_run:
+            return (True, False, False, argv, variables)
+        if relevant or config_only or dry_run:
+            # remember the closest segment for exact attribution
+            if best[3] is None or (relevant and not best[0]):
+                best = (relevant, dry_run, config_only, argv, variables)
+    return best
 
+
+def _kernel_build_command(command):
+    """A relevant kernel-build command (REV013-005, IV-AURA-2,
+    REV015-002): a make/kbuild segment whose TARGETS or tree context
+    are kernel compilation targets, actually executed -- never a
+    dry run (-n/--dry-run), never configuration-only (defconfig),
+    never substrings in echo/comments/other segments."""
+    if isinstance(command, str) and _is_noop_command(command):
+        return False
+    relevant, dry_run, config_only, _argv, _vars = \
+        _kernel_command_analysis(command)
+    return bool(relevant and not dry_run and not config_only)
 
 def execution_failure(record, _depth=0):
     """REV009-002/REV010-001/002 + IV-020: reason string if a record
@@ -1195,6 +1284,760 @@ def _embedded_digest_claims(parsed):
     return claims
 
 
+# --- GOV-EVIDENCE-015 / REV015-001..004 --------------------------------
+# Trusted recomputation of measurements, kernel execution provenance,
+# pre-declared summary output contracts. A matching digest proves the
+# artifact is the artifact claimed; it never proves the numbers in it
+# are true, that a compilation actually ran, or that a summary
+# produced the outputs it was contracted to produce.
+
+def _task_tokens(task):
+    texts = [task.get(k) for k in ("id", "title", "role", "contract_id",
+                                   "kind", "task_type", "type")]
+    out = task.get("output")
+    if isinstance(out, dict):
+        texts += [out.get(k) for k in ("kind", "task_type", "type", "task")]
+    tokens = set()
+    for text in texts:
+        if isinstance(text, str):
+            folded = unicodedata.normalize("NFKC", text).translate(_ZERO_WIDTH)
+            tokens |= set("".join(c if c.isalnum() else " "
+                                  for c in folded).lower().split())
+    return tokens
+
+
+def _is_summary_task(task):
+    return "summary" in _task_tokens(task)
+
+
+def _is_analysis_task(task):
+    return bool(_task_tokens(task) & {"analysis", "analyse", "analyze",
+                                      "measurement", "measure", "count",
+                                      "audit", "metrics"})
+
+
+def _validate_required_outputs(value, operation="submit"):
+    """Pre-declared output contract shape (REV015-003). Declared at
+    submit time only; a contract invented in the output itself is
+    not pre-declared and never satisfies this."""
+    if value is None:
+        return None
+    if isinstance(value, dict):
+        value = [value]
+    if not isinstance(value, (list, tuple)) or not value:
+        raise InvariantError(
+            "I02", "required_outputs must be a non-empty list of output "
+                   "declarations (REV015-003)",
+            reason="output_contract_malformed", operation=operation)
+    out = []
+    for entry in value:
+        if isinstance(entry, str) and entry.strip():
+            entry = {"name": entry.strip()}
+        if not isinstance(entry, dict) or not entry:
+            raise InvariantError(
+                "I02", "each required output must be a non-empty object "
+                       "(REV015-003)",
+                reason="output_contract_malformed", operation=operation)
+        entry = copy.deepcopy(entry)
+        for key in ("name", "kind", "type", "artifact_path", "path",
+                    "metric", "measurement", "source_path",
+                    "source_sha256", "lineage_sha256"):
+            if key in entry and entry[key] is not None and not (
+                    isinstance(entry[key], str) and entry[key].strip()):
+                raise InvariantError(
+                    "I02", f"required output {key} must be a non-empty "
+                           "string (REV015-003)",
+                    reason="output_contract_malformed", operation=operation)
+        fields = entry.get("fields", entry.get("required_fields"))
+        if fields is not None and (not isinstance(fields, (list, tuple))
+                                   or any(not _identity_ok(f)
+                                          for f in fields)):
+            raise InvariantError(
+                "I02", "required output fields must be a list of field "
+                       "names (REV015-003)",
+                reason="output_contract_malformed", operation=operation)
+        out.append(entry)
+    return out
+
+
+def _validate_measurement_spec(value, operation="submit"):
+    if value is None:
+        return None
+    if isinstance(value, str) and value.strip():
+        value = {"metric": value.strip()}
+    if not isinstance(value, dict) or not value:
+        raise InvariantError(
+            "I02", "measurement must declare a metric and its source "
+                   "(REV015-001)",
+            reason="measurement_spec_malformed", operation=operation)
+    value = copy.deepcopy(value)
+    metric = value.get("metric") or value.get("measurement") \
+        or value.get("name")
+    if not _identity_ok(metric):
+        raise InvariantError(
+            "I02", "measurement spec requires a metric name (REV015-001)",
+            reason="measurement_spec_malformed", operation=operation)
+    return value
+
+
+_METRIC_KEYS = {"functions": "functions", "function_count": "functions",
+                "num_functions": "functions",
+                "total_functions": "functions",
+                "number_of_functions": "functions",
+                "lines": "lines", "line_count": "lines",
+                "num_lines": "lines", "total_lines": "lines",
+                "findings_count": "findings",
+                "num_findings": "findings", "total_findings": "findings"}
+
+
+def _metric_name(value):
+    if not isinstance(value, str):
+        return None
+    canon = _canon_key(value)
+    return _METRIC_KEYS.get(canon, canon)
+
+
+def _count_functions(text):
+    """Trusted function-definition count recomputed from source bytes
+    (REV015-001): Python def, Go func, Rust fn, JS function, and
+    C-like definitions at brace depth 0. Prototypes, calls and
+    control-flow blocks are not definitions."""
+    # strip comments and string/char literals
+    text = re.sub(r"/\*.*?\*/", " ", text, flags=re.S)
+    text = re.sub(r"//[^\n]*", " ", text)
+    text = re.sub(r"#[^\n]*", lambda m: m.group(0)
+                  if m.group(0).startswith("#include") else " ", text)
+    text = re.sub(r'"(?:\\.|[^"\\])*"', '""', text)
+    text = re.sub(r"'(?:\\.|[^'\\])'", "''", text)
+    count = 0
+    count += len(re.findall(r"(?m)^[ \t]*(?:async[ \t]+)?def[ \t]+"
+                            r"[A-Za-z_]\w*[ \t]*\(", text))
+    count += len(re.findall(r"(?m)^[ \t]*func[ \t]+(?:\([^)]*\)[ \t]*)?"
+                            r"[A-Za-z_]\w*[ \t]*\(", text))
+    count += len(re.findall(r"(?m)^[ \t]*(?:pub[ \t]+)?(?:async[ \t]+)?"
+                            r"fn[ \t]+[A-Za-z_]\w*[ \t]*\(", text))
+    count += len(re.findall(r"\bfunction[ \t]+[A-Za-z_$][\w$]*[ \t]*\(",
+                            text))
+    if count:
+        return count
+    keywords = {"if", "for", "while", "switch", "return", "sizeof",
+                "catch", "else", "do"}
+    for match in re.finditer(
+            r"([A-Za-z_]\w*)[ \t]*\([^;{}]*\)\s*"
+            r"(?:const[ \t]*)?(?:->[^{;]+)?\{", text):
+        if match.group(1) in keywords:
+            continue
+        prefix = text[:match.start()]
+        if prefix.count("{") - prefix.count("}") != 0:
+            continue  # nested call/block, not a definition
+        # a definition has a return type / qualifier before the name
+        # on its logical line, or the name starts the line (K&R style)
+        line_start = prefix.rfind("\n") + 1
+        before = prefix[line_start:].strip()
+        before = re.split(r"[;}]", before)[-1].strip()
+        if before and not re.search(r"[\w\*>\]]$", before):
+            continue
+        if "=" in before or "(" in before:
+            continue
+        count += 1
+    return count
+
+
+def _recompute_metric(metric, data, path=None):
+    """Recompute one metric from source bytes; None when this source
+    cannot recompute it (never guess a trusted value)."""
+    if data is None:
+        return None
+    parsed = None
+    if data.lstrip()[:1] in (b"{", b"["):
+        try:
+            parsed = strict_json_loads(data.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            parsed = None
+    if isinstance(parsed, dict):
+        for key, val in parsed.items():
+            if _METRIC_KEYS.get(_canon_key(key)) == metric \
+                    and _is_int(val) and val >= 0:
+                return val
+        if metric == "findings" and isinstance(parsed.get("findings"),
+                                               list):
+            return len(parsed["findings"])
+        return None
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    if metric == "functions":
+        return _count_functions(text)
+    if metric == "lines":
+        return len(text.splitlines())
+    return None
+
+
+def _declared_artifact_files(record, artifact_base=None):
+    """[(prefix, path, digest, data, parsed)] for declared artifact
+    files in record (digest already validated by artifact_failure)."""
+    out = []
+    for prefix, path, declared, _c in _artifact_declarations(record):
+        if not isinstance(path, str) or not _is_sha256(declared):
+            continue
+        resolved = _resolve_artifact_path(path.strip(), artifact_base)
+        data, parsed = None, None
+        if os.path.isfile(resolved):
+            try:
+                with open(resolved, "rb") as f:
+                    data = f.read()
+            except OSError:
+                data = None
+        if data is not None and (resolved.lower().endswith(".json")
+                                 or data.lstrip()[:1] in (b"{", b"[")):
+            try:
+                parsed = strict_json_loads(data.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError):
+                parsed = None
+        out.append((prefix, path, declared.lower(), data, parsed))
+    return out
+
+
+def _dep_closure(state, task):
+    seen, stack, deps = set(), list(task.get("deps", []) or []), []
+    while stack:
+        dep_id = stack.pop()
+        if dep_id in seen:
+            continue
+        seen.add(dep_id)
+        dep = state.get("tasks", {}).get(dep_id)
+        if dep is None:
+            continue
+        deps.append(dep)
+        stack.extend(dep.get("deps", []) or [])
+    return deps
+
+
+_SKIP_CLAIM_KEYS = {"required_outputs", "output_contract", "measurement",
+                    "kernel_provenance", "execution_provenance",
+                    "provenance", "build_provenance"}
+
+
+def _claimed_measurements(records):
+    """[(metric, value)] measurement claims in output/evidence/own
+    artifact content, excluding contract/provenance declarations."""
+    claims = []
+    def walk(rec, depth=0):
+        if depth > 50:
+            return
+        if isinstance(rec, dict):
+            for key, val in rec.items():
+                canon = _canon_key(key)
+                if canon in _SKIP_CLAIM_KEYS:
+                    continue
+                metric = _METRIC_KEYS.get(canon)
+                if metric and _is_int(val):
+                    claims.append((metric, val))
+                walk(val, depth + 1)
+        elif isinstance(rec, (list, tuple)):
+            for item in rec:
+                walk(item, depth + 1)
+    for record in records:
+        walk(record)
+    return claims
+
+
+def _source_materials(state, task, out, ev, artifact_base):
+    """Source bytes a measurement must be recomputed from: explicit
+    source declarations (path+digest or plain source path), the
+    pre-declared measurement/contract source, and dependency
+    artifacts. Each: {path,digest,data,explicit}."""
+    materials, seen = [], set()
+    def add(path, digest, explicit):
+        if not isinstance(path, str) or not path.strip():
+            return
+        resolved = _resolve_artifact_path(path.strip(), artifact_base)
+        real = os.path.realpath(resolved)
+        key = (real, digest.lower() if _is_sha256(digest) else None)
+        if key in seen:
+            return
+        seen.add(key)
+        data = None
+        if os.path.isfile(resolved):
+            try:
+                with open(resolved, "rb") as f:
+                    data = f.read()
+            except OSError:
+                data = None
+        materials.append({"path": path, "digest": key[1], "data": data,
+                          "explicit": explicit})
+    # pre-declared specs
+    specs = []
+    if isinstance(task.get("measurement"), dict):
+        specs.append(task["measurement"])
+    for entry in task.get("required_outputs") or []:
+        if isinstance(entry, dict):
+            specs.append(entry)
+    for spec in specs:
+        add(spec.get("source_path") or spec.get("input_path"),
+            spec.get("source_sha256") or spec.get("input_sha256"), True)
+    # explicit declarations in output/evidence/own artifact content
+    own_parsed = [parsed for record in [out] + list(ev)
+                  for _pre, _p, _d, _data, parsed in
+                  _declared_artifact_files(record, artifact_base)
+                  if parsed is not None]
+    for record in [out] + list(ev) + own_parsed:
+        for prefix, path, digest, _data, _parsed in \
+                _declared_artifact_files(record, artifact_base):
+            if _is_source_prefix(prefix):
+                add(path, digest, True)
+        for container in _walk_records(record):
+            if container is None:
+                continue
+            for key, val in container.items():
+                if _canon_key(key) in ("source", "input", "source_file",
+                                       "input_file", "upstream_file") \
+                        and isinstance(val, str):
+                    add(val, None, True)
+    # dependency artifacts are upstream source material
+    for dep in _dep_closure(state, task):
+        for record in [dep.get("output")] + list(dep.get("evidence")
+                                                  or []):
+            for _pre, path, digest, _data, _parsed in \
+                    _declared_artifact_files(record, artifact_base):
+                add(path, digest, False)
+    return materials
+
+
+def _measurement_failure(state, task, out, ev, artifact_base):
+    """REV015-001: a plausible-but-incorrect measurement never passes
+    on digest alone. The trusted verifier recomputes the metric
+    from the source bytes and the claim must equal it exactly; a
+    measurement-context artifact with no measurement ({"x": 1})
+    fails closed."""
+    own_parsed = [parsed for record in [out] + list(ev)
+                  for _pre, _p, _d, _data, parsed in
+                  _declared_artifact_files(record, artifact_base)
+                  if parsed is not None]
+    claims = _claimed_measurements([out] + list(ev) + own_parsed)
+    materials = _source_materials(state, task, out, ev, artifact_base)
+    explicit = any(m["explicit"] for m in materials)
+    specs = []
+    if isinstance(task.get("measurement"), dict):
+        specs.append(task["measurement"])
+    for entry in task.get("required_outputs") or []:
+        if isinstance(entry, dict) and (entry.get("metric")
+                                        or entry.get("measurement")):
+            specs.append(entry)
+    required_metrics = []
+    for spec in specs:
+        metric = _metric_name(spec.get("metric")
+                              or spec.get("measurement")
+                              or spec.get("name"))
+        if metric and metric not in required_metrics:
+            required_metrics.append(metric)
+    analysis = _is_analysis_task(task)
+    if not claims and not required_metrics:
+        if analysis and (explicit or materials):
+            # measurement context with no measurement at all
+            for metric in ("functions", "findings", "lines"):
+                if any(_recompute_metric(metric, m["data"], m["path"])
+                       is not None for m in materials):
+                    return ("measurement_missing",
+                            f"measurement artifact declares no {metric} "
+                            "measurement recomputed from source; a "
+                            "generic artifact never qualifies "
+                            "(REV015-001)")
+            if explicit:
+                return ("measurement_missing",
+                        "measurement artifact declares no measurement "
+                        "recomputed from its declared source "
+                        "(REV015-001)")
+        return None
+    if not materials and not required_metrics:
+        return None  # bare count data, no source context to recompute
+    for metric in required_metrics:
+        if metric not in {m for m, _v in claims}:
+            return ("measurement_missing",
+                    f"pre-declared measurement {metric} is absent from "
+                    "the output artifact (REV015-001)")
+    for metric, value in claims:
+        if not (explicit or materials or required_metrics):
+            continue
+        recomputed = []
+        for mat in materials:
+            val = _recompute_metric(metric, mat["data"], mat["path"])
+            if val is not None:
+                recomputed.append(val)
+        if not recomputed:
+            return ("measurement_unverifiable",
+                    f"claimed {metric}={value} cannot be recomputed "
+                    "from any declared source/dependency artifact; "
+                    "digest alone never proves a measurement "
+                    "(REV015-001)")
+        if any(val != value for val in recomputed):
+            return ("measurement_mismatch",
+                    f"claimed {metric}={value} != trusted recomputation "
+                    f"{sorted(set(recomputed))} from source bytes "
+                    "(REV015-001)")
+    return None
+
+
+def _contract_failure(state, task, out, ev, artifact_base, dep_digests):
+    """REV015-003: summary (and any contract-declaring) tasks need a
+    mandatory pre-declared required-outputs contract, satisfied by
+    distinct output artifacts with lineage to the inputs. Omitted
+    contract, generic {"v": 1}, upstream digest re-labelled as the
+    output digest, and lineage-free artifacts never pass."""
+    summary = _is_summary_task(task)
+    contract = task.get("required_outputs")
+    if summary and not contract:
+        return ("summary_output_contract_omitted",
+                "summary task has no pre-declared required_outputs "
+                "contract; the output contract must be declared at "
+                "submit time, distinct from inputs, with lineage "
+                "(REV015-003)")
+    if not contract:
+        return None
+    try:
+        entries = _validate_required_outputs(contract,
+                                             operation="verify")
+    except InvariantError as e:
+        return (e.reason, str(e))
+    materials = _source_materials(state, task, out, ev, artifact_base)
+    input_digests = set(dep_digests) | {m["digest"] for m in materials
+                                        if m["digest"]}
+    input_paths = {os.path.realpath(_resolve_artifact_path(
+        m["path"], artifact_base)) for m in materials}
+    self_files = [(path, digest, data, parsed)
+                  for _pre, path, digest, data, parsed in
+                  _declared_artifact_files(out, artifact_base)
+                  if _is_self_prefix(_pre)]
+    lineage = {d.lower() for record in [out] + list(ev)
+               for pre, d in _declared_digest_occurrences(record)
+               if _is_source_prefix(pre) and _is_sha256(d)}
+    for _pre, _p, _d, _data, parsed in _declared_artifact_files(
+            out, artifact_base):
+        if parsed is not None:
+            lineage |= {d for pre, d, _hp in
+                        _embedded_digest_claims(parsed)
+                        if _is_source_prefix(pre)}
+    used = set()
+    for entry in entries:
+        want_path = entry.get("artifact_path") or entry.get("path")
+        chosen = None
+        for idx, (path, digest, data, parsed) in enumerate(self_files):
+            if idx in used:
+                continue
+            if want_path and path != want_path and \
+                    os.path.basename(path) != os.path.basename(want_path):
+                continue
+            chosen = (idx, path, digest, data, parsed)
+            break
+        if chosen is None:
+            return ("required_output_missing",
+                    f"required output {entry.get('name') or want_path!r} "
+                    "has no declared output artifact file; a generic "
+                    "output or a bare upstream digest never satisfies "
+                    "the pre-declared contract (REV015-003)")
+        idx, path, digest, data, parsed = chosen
+        used.add(idx)
+        if digest in input_digests or os.path.realpath(
+                _resolve_artifact_path(path, artifact_base)) \
+                in input_paths:
+            return ("required_output_not_distinct",
+                    "required output artifact is an input/upstream "
+                    "artifact; outputs must be distinct from inputs "
+                    "(REV015-003)")
+        fields = entry.get("fields") or entry.get("required_fields")
+        if fields is None:
+            metric = entry.get("metric") or entry.get("measurement")
+            if metric:
+                fields = [metric]
+            elif summary:
+                fields = ["summary"]
+            else:
+                fields = []
+        if fields:
+            if not isinstance(parsed, dict):
+                return ("required_output_fields_missing",
+                        f"required output artifact {path!r} is not a "
+                        f"JSON object carrying {list(fields)} "
+                        "(REV015-003)")
+            present = {_canon_key(k): v for k, v in parsed.items()}
+            for field in fields:
+                canon = _canon_key(field)
+                # metric field aliases satisfy the metric field
+                ok = canon in present or any(
+                    _METRIC_KEYS.get(k) == _metric_name(field)
+                    for k in present)
+                if not ok or present.get(canon) is None or (
+                        isinstance(present.get(canon), str)
+                        and not present[canon].strip()):
+                    return ("required_output_fields_missing",
+                            f"required output artifact {path!r} lacks "
+                            f"required field {field!r}; a generic "
+                            "artifact never satisfies the contract "
+                            "(REV015-003)")
+        want_lineage = entry.get("lineage_sha256") \
+            or entry.get("source_sha256")
+        if task.get("deps"):
+            if not (lineage & set(dep_digests)):
+                return ("required_output_lineage_missing",
+                        "required output carries no lineage digest "
+                        "matching an upstream dependency artifact "
+                        "(REV015-003)")
+            if digest in lineage:
+                return ("required_output_not_distinct",
+                        "output artifact digest equals its lineage/"
+                        "upstream digest (REV015-003)")
+        if want_lineage and _is_sha256(want_lineage) \
+                and want_lineage.lower() not in lineage:
+            return ("required_output_lineage_missing",
+                    "required output lineage does not match the "
+                    "pre-declared source digest (REV015-003)")
+    return None
+
+
+_PLACEHOLDERS = {"", "unknown", "none", "null", "tbd", "placeholder",
+                 "head", "main", "master", "latest", "n/a", "na", "-"}
+
+
+def _provenance_fields(records):
+    """Canonical provenance field map from provenance records and
+    flat declarations anywhere in output/evidence/artifact content."""
+    aliases = {
+        "kernel_revision": "revision", "kernel_commit": "revision",
+        "revision": "revision",
+        "git_revision": "revision", "kernel_version": "revision",
+        "source_revision": "revision",
+        "config_path": "config_path", "kernel_config_path": "config_path",
+        "config_sha256": "config_sha256",
+        "kernel_config_sha256": "config_sha256",
+        "config_digest": "config_sha256",
+        "config_name": "config_name", "defconfig": "config_name",
+        "config": "config", "kernel_config": "config",
+        "arch": "arch", "architecture": "arch", "target_arch": "arch",
+        "toolchain": "toolchain", "compiler": "toolchain",
+        "cross_compile": "toolchain", "cross_compiler": "toolchain",
+        "argv": "argv", "command_argv": "argv", "args": "argv",
+        "output_artifact": "output_artifact",
+        "kernel_output": "output_artifact",
+        "image_path": "output_path", "vmlinux_path": "output_path",
+        "output_path": "output_path",
+        "image_sha256": "output_sha256",
+        "vmlinux_sha256": "output_sha256",
+        "output_sha256": "output_sha256",
+    }
+    fields, conflicts = {}, set()
+    def put(name, val):
+        if name in fields and fields[name] != val:
+            conflicts.add(name)
+        fields.setdefault(name, val)
+    def scan(container):
+        for key, val in container.items():
+            canon = _canon_key(key)
+            if canon in ("kernel_provenance", "execution_provenance",
+                         "provenance", "build_provenance",
+                         "kernel_build") and isinstance(val, dict):
+                scan(val)
+            elif canon in aliases:
+                put(aliases[canon], val)
+    for record in records:
+        for container in _walk_records(record):
+            if container is not None:
+                scan(container)
+    return fields, conflicts
+
+
+def _kernel_provenance_failure(state, task, evidence, artifact_base):
+    """REV015-002: a kernel-build PASS needs trusted execution
+    provenance -- kernel revision, config identity, arch, toolchain,
+    argv and the actual output artifact -- and a command that
+    actually compiled (never dry-run, no-op or config-only)."""
+    out = task.get("output")
+    own_parsed = [parsed for record in [out] + list(evidence or [])
+                  for _pre, _p, _d, _data, parsed in
+                  _declared_artifact_files(record, artifact_base)
+                  if parsed is not None]
+    commands = [cmd for e in (evidence or []) if isinstance(e, dict)
+                for cmd in _record_commands(e)]
+    fields, conflicts = _provenance_fields(
+        [out] + list(evidence or []) + own_parsed)
+    argv_decl = fields.get("argv")
+    analyses = [_kernel_command_analysis(c) for c in commands]
+    if isinstance(argv_decl, (list, tuple)) and argv_decl:
+        analyses.append(_kernel_command_analysis(
+            [str(a) for a in argv_decl]))
+    qualifying = [a for a in analyses if a[0] and not a[1] and not a[2]]
+    if not qualifying:
+        if any(a[1] for a in analyses):
+            return ("kernel_dry_run",
+                    "kernel-build command is a dry run (-n/--dry-run): "
+                    "recipes were printed, nothing was compiled "
+                    "(REV015-002)")
+        if any(a[2] for a in analyses):
+            return ("kernel_config_only",
+                    "kernel-build command is configuration-only "
+                    "(defconfig/oldconfig): no compilation ran "
+                    "(REV015-002)")
+        return ("kernel_command_not_relevant",
+                "kernel-build task requires a relevant kernel-build "
+                "command, generic command does not qualify "
+                "(REV013-005)")
+    _rel, _dry, _cfg, cmd_argv, cmd_vars = qualifying[0]
+    if conflicts:
+        return ("kernel_provenance_conflict",
+                f"contradictory kernel provenance fields "
+                f"{sorted(conflicts)} (REV015-002)")
+    missing = []
+    revision = fields.get("revision")
+    if not isinstance(revision, str) \
+            or revision.strip().lower() in _PLACEHOLDERS \
+            or len(revision.strip()) < 4:
+        missing.append("kernel revision")
+    # config identity: path+digest validated, or digest+name
+    config = fields.get("config")
+    if isinstance(config, dict):
+        for k, v in config.items():
+            canon = _canon_key(k)
+            if canon in ("path", "config_path"):
+                fields.setdefault("config_path", v)
+            elif canon in ("sha256", "config_sha256", "digest"):
+                fields.setdefault("config_sha256", v)
+            elif canon in ("name", "config_name", "defconfig"):
+                fields.setdefault("config_name", v)
+    elif isinstance(config, str) and config.strip() \
+            and config.strip().lower() not in _PLACEHOLDERS:
+        fields.setdefault("config_name", config.strip())
+    config_sha = fields.get("config_sha256")
+    config_path = fields.get("config_path")
+    if not _is_sha256(config_sha):
+        missing.append("config sha256")
+    elif config_path:
+        resolved = _resolve_artifact_path(str(config_path), artifact_base)
+        _config_data = None
+        if os.path.isfile(resolved):
+            with open(resolved, "rb") as _f:
+                _config_data = _f.read()
+        if _config_data is None or hashlib.sha256(
+                _config_data).hexdigest() != config_sha.lower():
+            return ("kernel_config_identity_mismatch",
+                    "declared kernel config file does not match its "
+                    "provenance sha256 (REV015-002)")
+    elif not (isinstance(fields.get("config_name"), str)
+              and fields["config_name"].strip()):
+        missing.append("config name/path")
+    arch = fields.get("arch") or cmd_vars.get("ARCH")
+    if not isinstance(arch, str) \
+            or arch.strip().lower() in _PLACEHOLDERS:
+        missing.append("arch")
+    toolchain = fields.get("toolchain") \
+        or cmd_vars.get("CROSS_COMPILE") or cmd_vars.get("CC")
+    if not isinstance(toolchain, str) \
+            or toolchain.strip().lower() in _PLACEHOLDERS:
+        missing.append("toolchain")
+    if argv_decl is not None:
+        if not isinstance(argv_decl, (list, tuple)) or not argv_decl \
+                or any(not isinstance(a, str) or not a.strip()
+                       for a in argv_decl):
+            return ("kernel_argv_malformed",
+                    "provenance argv must be a non-empty list of "
+                    "strings (REV015-002)")
+        rel, dry, cfg, _a, _v = _kernel_command_analysis(
+            [str(a) for a in argv_decl])
+        if dry:
+            return ("kernel_dry_run",
+                    "provenance argv is a dry run (REV015-002)")
+        if cfg or not rel:
+            return ("kernel_config_only" if cfg
+                    else "kernel_command_not_relevant",
+                    "provenance argv is not a kernel compilation "
+                    "(REV015-002)")
+        cmd_argvs = {tuple(a[3]) for a in qualifying if a[3]}
+        if cmd_argvs and tuple(str(a) for a in argv_decl) \
+                not in cmd_argvs:
+            return ("kernel_argv_mismatch",
+                    "provenance argv does not match the executed "
+                    "kernel-build command argv (REV015-002)")
+    # output artifact: actual built file, digest-bound, distinct
+    out_candidates = []
+    oa = fields.get("output_artifact")
+    if isinstance(oa, dict):
+        opath = oa.get("path") or oa.get("artifact_path")
+        osha = oa.get("sha256") or oa.get("artifact_sha256")
+        if opath:
+            out_candidates.append((opath, osha))
+    if fields.get("output_path"):
+        out_candidates.append((fields["output_path"],
+                               fields.get("output_sha256")))
+    for record in [out] + list(evidence or []):
+        for pre, path, digest, _data, _parsed in \
+                _declared_artifact_files(record, artifact_base):
+            if _is_self_prefix(pre):
+                out_candidates.append((path, digest))
+    kernel_names = ("image", "bzimage", "zimage", "vmlinux", "uimage",
+                    "fitimage")
+    output_ok, output_seen = False, False
+    for path, digest in out_candidates:
+        if not isinstance(path, str) or not _is_sha256(digest):
+            continue
+        output_seen = True
+        base = os.path.basename(path).lower()
+        if not (base in kernel_names or base.endswith(
+                (".ko", ".dtb", ".img")) or "image" in base
+                or "vmlinux" in base):
+            continue
+        if _is_sha256(config_sha) and digest.lower() == config_sha.lower():
+            continue
+        resolved = _resolve_artifact_path(path, artifact_base)
+        if os.path.isfile(resolved):
+            with open(resolved, "rb") as _f:
+                data = _f.read()
+            if data and hashlib.sha256(data).hexdigest() \
+                    == digest.lower():
+                output_ok = True
+                break
+    if not output_ok:
+        missing.append("output artifact (built Image/vmlinux/modules "
+                       "file with matching sha256)"
+                       if not output_seen else
+                       "valid kernel output artifact identity")
+    if missing:
+        return ("kernel_provenance_incomplete",
+                "kernel-build PASS lacks trusted execution provenance: "
+                + ", ".join(missing)
+                + " (kernel revision/config/arch/toolchain/argv/"
+                  "output artifact required, REV015-002)")
+    return None
+
+
+def _execution_reason(message):
+    """Exact reason code for an execution-identity failure
+    (REV015-005): same invariant family, distinct reasons."""
+    msg = str(message)
+    if "exit_code is null" in msg:
+        return "exit_code_null"
+    if "without exit_code" in msg:
+        return "exit_code_missing"
+    if "is not integer 0" in msg:
+        return "exit_code_not_zero"
+    if "success=" in msg:
+        return "success_not_true"
+    if "command must be" in msg or "command missing" in msg:
+        return "command_missing"
+    if "failure/not-tested" in msg:
+        return "failure_status"
+    if "not a pass state" in msg or "not a normalised pass" in msg:
+        return "status_not_pass"
+    if "not a valid execution status" in msg:
+        return "status_malformed"
+    if "provider" in msg:
+        return "provider_not_qualifying"
+    if "carries error" in msg:
+        return "record_carries_error"
+    if "no meaningful execution identity" in msg:
+        return "execution_identity_missing"
+    return "evidence_execution_identity"
+
+
+
 def validate_task_artifacts(state, task, output=None, evidence=None,
                             artifact_base=None):
     """REV012-001/002 + IV-017 atomic artifact-identity validation:
@@ -1270,15 +2113,35 @@ def validate_task_artifacts(state, task, output=None, evidence=None,
         dep_digests |= _task_artifact_digests(dep)
     def _is_source(prefix):
         return _is_source_prefix(prefix)
+    # REV015-001: an explicit source file declaration (path+digest,
+    # digest-validated above) is a legitimate source binding for
+    # trusted recomputation even without a dependency task; a bare
+    # source digest with neither dependency nor file still fails.
+    _explicit_source_digests = {
+        digest for record in [out] + list(ev)
+        for pre, _path, digest, _data, _parsed in
+        _declared_artifact_files(record, artifact_base)
+        if _is_source(pre)}
+    for record in [out] + list(ev):
+        for _pre, _path, _d, _data, _parsed in \
+                _declared_artifact_files(record, artifact_base):
+            if _parsed is not None:
+                _explicit_source_digests |= {
+                    digest for pre, digest, has_path in
+                    _embedded_digest_claims(_parsed)
+                    if _is_source(pre) and has_path}
     for record in [out] + list(ev):
         for prefix, digest in _declared_digest_occurrences(record):
             if _is_source(prefix):
-                if digest.lower() not in dep_digests:
+                if digest.lower() not in dep_digests \
+                        and digest.lower() not in _explicit_source_digests:
                     raise InvariantError(
                         "I02", f"summary linkage broken: declared "
                                f"{prefix}_sha256 {digest.lower()[:12]}... "
                                "does not match any dependency artifact "
-                               "digest (REV012-002/IV-017)")
+                               "digest (REV012-002/IV-017)",
+                        reason="summary_linkage_broken",
+                        task_id=task.get("id"))
     # REV014-002/REV012-002 remaining: a summary must have its OWN
     # distinct output artifact. Reusing the upstream analysis file as
     # the summary artifact, or supplying only the upstream digest
@@ -1292,18 +2155,24 @@ def validate_task_artifacts(state, task, output=None, evidence=None,
         raise InvariantError(
             "I02", "summary reuses the upstream artifact as its own "
                    "output artifact: a distinct output artifact is "
-                   "required (REV014-002)")
+                   "required (REV014-002)",
+            reason="required_output_not_distinct",
+            task_id=task.get("id"))
     if out_source:
         if not out_self_files:
             raise InvariantError(
                 "I02", "summary supplies only the upstream digest "
                        "without its own output artifact file "
-                       "(REV014-002)")
+                       "(REV014-002)",
+                reason="required_output_missing",
+                task_id=task.get("id"))
         if out_self & out_source:
             raise InvariantError(
                 "I02", "summary output artifact digest equals the "
                        "upstream source digest: distinct output "
-                       "artifact required (REV014-002)")
+                       "artifact required (REV014-002)",
+                reason="required_output_not_distinct",
+                task_id=task.get("id"))
     # Embedded claims: a digest embedded in the artifact file's own
     # JSON content must equal the actual upstream artifact digest
     # (source claims) or the artifact's own digest (bare self claims);
@@ -1316,13 +2185,16 @@ def validate_task_artifacts(state, task, output=None, evidence=None,
                 continue
             for prefix, digest, has_path in _embedded_digest_claims(parsed):
                 if _is_source(prefix):
-                    if digest not in dep_digests:
+                    if digest not in dep_digests \
+                            and digest not in _explicit_source_digests:
                         raise InvariantError(
                             "I02", f"embedded {prefix}_sha256 "
                                    f"{digest[:12]}... in artifact "
                                    "content does not equal any actual "
                                    "upstream artifact digest "
-                                   "(REV014-002)")
+                                   "(REV014-002)",
+                            reason="embedded_source_digest_mismatch",
+                            task_id=task.get("id"))
                 elif _self(prefix) and digest != own_digest:
                     # IV-AURA-4: a sibling path to a different file
                     # does not excuse an embedded self digest that
@@ -1330,7 +2202,20 @@ def validate_task_artifacts(state, task, output=None, evidence=None,
                     raise InvariantError(
                         "I02", f"embedded {prefix}_sha256 "
                                f"{digest[:12]}... does not equal the "
-                               "artifact's actual digest (REV014-002)")
+                               "artifact's actual digest (REV014-002)",
+                        reason="embedded_self_digest_mismatch",
+                        task_id=task.get("id"))
+    # REV015-001 trusted measurement recomputation + REV015-003
+    # pre-declared summary output contract, enforced at complete,
+    # verify, status and audit alike.
+    for _failure in (_measurement_failure(state, task, out, ev,
+                                           artifact_base),
+                     _contract_failure(state, task, out, ev,
+                                       artifact_base, dep_digests)):
+        if _failure:
+            raise InvariantError("I02", _failure[1], reason=_failure[0],
+                                 task_id=task.get("id"),
+                                 from_status=task.get("status"))
     return True
 
 
@@ -1507,7 +2392,12 @@ def _validate_chain(state, task, chain, anchor):
         for entry in chain:
             if entry.get("seq", 0) <= completed.get("seq", 0):
                 continue
-            if entry.get("event") == "criteria_changed":
+            if entry.get("event") in ("criteria_changed",
+                                      "artifact_invalidated"):
+                # REV015-004: a persisted invalidation event is what
+                # permits a later fresh-review verified event for
+                # the same attempt; without it, re-verification of
+                # a verified attempt remains inconsistent.
                 pending_verified = False
                 continue
             detail = entry.get("detail") or {}
@@ -1531,6 +2421,56 @@ def _validate_chain(state, task, chain, anchor):
             or _norm(completed.get("agent_id") or "") not in maker:
         raise InvariantError("I02", "evidence chain maker does not match "
                                      "task assignee principal")
+
+
+
+def observe_artifact_invalidations(state, artifact_base=None):
+    """REV015-004: artifact invalidation is persisted, never
+    temporary. When a done/verified task's artifact (or a transitive
+    dependency's) no longer matches its declared identity, record a
+    persisted invalidation event, bump the task's invalidation and
+    evidence generations, and return it to awaiting-fresh-review.
+    Restoring the original bytes afterwards does NOT restore
+    verified: only a fresh review (new decision bound to the new
+    generation) can. Returns newly invalidated task ids."""
+    failures = {}
+    for task in list(state.get("tasks", {}).values()):
+        if task.get("status") not in ("done", "verified"):
+            continue
+        try:
+            validate_task_artifacts(state, task,
+                                    artifact_base=artifact_base)
+        except InvariantError as e:
+            failures[task.get("id")] = e
+    newly = []
+    for tid, error in failures.items():
+        task = state["tasks"][tid]
+        reason = getattr(error, "reason", None) or "artifact_invalidated"
+        if task.get("stale_artifact") and task.get("status") == "done" \
+                and task.get("invalidated_reason") == str(error):
+            continue  # already persisted for this exact invalidation
+        previous = task.get("status")
+        task["invalidation_generation"] = \
+            task.get("invalidation_generation", 0) + 1
+        task["evidence_generation"] = \
+            task.get("evidence_generation", 0) + 1
+        task["stale_artifact"] = True
+        task["invalidated_reason"] = str(error)
+        task["recorded_status"] = previous
+        if previous == "verified":
+            task["status"] = "done"
+            task["verdict"] = None
+        task["compatibility_review"] = None
+        event = {"task_id": tid,
+                 "invalidation_generation":
+                     task["invalidation_generation"],
+                 "evidence_generation": task["evidence_generation"],
+                 "previous_status": previous,
+                 "code": getattr(error, "code", "I02"),
+                 "reason": reason, "message": str(error)}
+        state.setdefault("invalidation_events", []).append(event)
+        newly.append(tid)
+    return newly
 
 
 def accept_task(state, task_id, verifier_id, approve, reason="",
@@ -1595,7 +2535,7 @@ def accept_task(state, task_id, verifier_id, approve, reason="",
     for dep_id in task.get("deps", []):
         dep = state.get("tasks", {}).get(dep_id)
         if dep is None or dep.get("status") != "verified":
-            raise InvariantError("I03", f"dependency not verified: {dep_id}")
+            raise InvariantError("I03", f"dependency not verified: {dep_id}", reason="dependency_not_verified", operation="verify", task_id=task_id, from_status=task.get("status"), to_status="verified" if approve else "rejected")
     # --- contract/criteria binding ---
     contract_id = task.get("contract_id")
     if not isinstance(contract_id, str) or not contract_id.strip():
@@ -1625,13 +2565,13 @@ def accept_task(state, task_id, verifier_id, approve, reason="",
                                      "be supplied (five-field legacy "
                                      "binding is obsolete)")
     if expected_criteria_hash != state.get("criteria_hash"):
-        raise InvariantError("I09", "criteria hash binding mismatch")
+        raise InvariantError("I09", "criteria hash binding mismatch", reason="criteria_hash_binding_mismatch", operation="verify", task_id=task_id, from_status=task.get("status"), to_status="verified" if approve else "rejected")
     if not _is_int(expected_criteria_version):
         raise InvariantError("I09", "binding required: "
                                      "expected_criteria_version must "
                                      "always be supplied as an integer")
     if expected_criteria_version != version:
-        raise InvariantError("I09", "criteria version binding mismatch")
+        raise InvariantError("I09", "criteria version binding mismatch", reason="criteria_version_binding_mismatch", operation="verify", task_id=task_id, from_status=task.get("status"), to_status="verified" if approve else "rejected")
     if not _is_int(expected_evidence_generation):
         raise InvariantError("I09", "binding required: "
                                      "expected_evidence_generation must "
@@ -1677,13 +2617,21 @@ def accept_task(state, task_id, verifier_id, approve, reason="",
                 "I02", f"decision_id {decision_id!r} already recorded "
                        "in the evidence chain: reuse is rejected (IV-021)")
     # --- principal + independent review (001) ---
-    verifier = _registered_role(state, verifier_id, REVIEWER_ROLES)
+    # REV015-005 exact attribution: self-approval is checked before
+    # reviewer-role authorisation, so a maker verifying their own
+    # work is rejected for self-approval, never concealed behind a
+    # same-family role rejection.
     maker_closure = identity_closure(state, task.get("assignee") or "",
                                      task.get("maker_identities") or ())
     verifier_closure = identity_closure(state, verifier_id)
     if verifier_closure & maker_closure:
         raise InvariantError("I01", "self-approval forbidden: verifier is "
-                                     "the maker principal (alias-resolved)")
+                                     "the maker principal (alias-resolved)",
+                             reason="self_approval", operation="verify",
+                             task_id=task_id,
+                             from_status=task.get("status"),
+                             to_status="verified" if approve else "rejected")
+    verifier = _registered_role(state, verifier_id, REVIEWER_ROLES)
     canons = set(_agent_sets(state))
     if len(verifier_closure & canons) > 1 or len(maker_closure & canons) > 1:
         raise InvariantError("I01", "alias collision in registry: principal "
@@ -1766,7 +2714,11 @@ def accept_task(state, task_id, verifier_id, approve, reason="",
                 if _ef:
                     raise InvariantError(
                         "I02", "contradictory/incomplete evidence cannot "
-                               f"qualify (REV010-002): {_ef}")
+                               f"qualify (REV010-002): {_ef}",
+                        reason=_execution_reason(_ef),
+                        operation="verify", task_id=task_id,
+                        from_status=task.get("status"),
+                        to_status="verified")
                 if e.get("output_hash") not in (None, task.get("output_hash")):
                     raise InvariantError("I02", "evidence bound to another output")
             qualifying = _qualifying_evidence(state, task)
@@ -1816,7 +2768,11 @@ def accept_task(state, task_id, verifier_id, approve, reason="",
                            for e in pool):
                     raise InvariantError(
                         "I10", "mock/synthetic evidence cannot satisfy "
-                               "real requirement (REV010-002)")
+                               "real requirement (REV010-002)",
+                        reason="mock_evidence_cannot_satisfy_real",
+                        operation="verify", task_id=task_id,
+                        from_status=task.get("status"),
+                        to_status="verified")
                 out = task.get("output")
                 if isinstance(out, dict) and _provider_norm(out) in \
                         ("mock", "synthetic"):
@@ -1841,13 +2797,20 @@ def accept_task(state, task_id, verifier_id, approve, reason="",
                 if not any(not _is_noop_command(c) for c in _commands):
                     raise InvariantError(
                         "I10", "generic no-op command cannot satisfy "
-                               "real requirement (REV013-005)")
-                if _task_is_kernel_build(task) and not any(
-                        _kernel_build_command(c) for c in _commands):
-                    raise InvariantError(
-                        "I10", "kernel-build task requires a relevant "
-                               "kernel-build command, generic command "
-                               "does not qualify (REV013-005)")
+                               "real requirement (REV013-005)",
+                        reason="noop_command_cannot_satisfy_real",
+                        operation="verify", task_id=task_id,
+                        from_status=task.get("status"),
+                        to_status="verified")
+                if _task_is_kernel_build(task):
+                    _kf = _kernel_provenance_failure(
+                        state, task, pool, artifact_base)
+                    if _kf:
+                        raise InvariantError(
+                            "I10", _kf[1], reason=_kf[0],
+                            operation="verify", task_id=task_id,
+                            from_status=task.get("status"),
+                            to_status="verified")
         else:
             # Engine path: the complete hash-chained log is the evidence;
             # a real requirement still needs real task evidence.
@@ -1860,14 +2823,13 @@ def accept_task(state, task_id, verifier_id, approve, reason="",
                                              "verified on chain evidence alone")
     if approve and _task_is_kernel_build(task) \
             and not task.get("requires_real"):
-        _commands = [cmd for e in (task.get("evidence") or [])
-                     if isinstance(e, dict)
-                     for cmd in _record_commands(e)]
-        if not any(_kernel_build_command(c) for c in _commands):
+        _kf = _kernel_provenance_failure(
+            state, task, task.get("evidence") or [], artifact_base)
+        if _kf:
             raise InvariantError(
-                "I10", "kernel-build task requires a relevant "
-                       "kernel-build command, generic command does "
-                       "not qualify (REV013-005)")
+                "I10", _kf[1], reason=_kf[0], operation="verify",
+                task_id=task_id, from_status=task.get("status"),
+                to_status="verified")
     # --- all validation passed: mutate atomically ---
     # REV010-004/REV009-005: independently persisted unique decision
     # record bound to the full snapshot; when human approval is
@@ -1883,6 +2845,8 @@ def accept_task(state, task_id, verifier_id, approve, reason="",
                 "lease_generation":
                     task.get("completed_lease_generation"),
                 "verifier": verifier, "approve": approve,
+                "invalidation_generation":
+                    task.get("invalidation_generation", 0),
                 "human_approver": human,
                 "human_approved": human_approved if approve else None,
                 "human_approval_required": task_human_required}
@@ -1906,12 +2870,19 @@ def accept_task(state, task_id, verifier_id, approve, reason="",
                        "criteria_version": version,
                        "human_approver": human,
                        "decision_id": decision_id,
-                       "human_approved": human_approved if approve else None}
+                       "human_approved": human_approved if approve else None,
+                       "invalidation_generation":
+                           task.get("invalidation_generation", 0)}
     task["criteria_version"] = version
     task["criteria_hash"] = state.get("criteria_hash")
     if approve:
         task["stale_criteria"] = False
         task["stale_evidence_hashes"] = []
+        # REV015-004: fresh review after a persisted invalidation
+        # clears the stale flag; the generation stays as history and
+        # the decision record above is bound to it.
+        task["stale_artifact"] = False
+        task["invalidated_reason"] = None
     return task
 
 
@@ -1988,7 +2959,7 @@ class InvariantMachine:
         for d in t["deps"]:
             dep = self.state["tasks"].get(d)
             if dep is None or dep["status"] != "verified":
-                raise InvariantError("I03", f"dependency not verified: {d}")
+                raise InvariantError("I03", f"dependency not verified: {d}", reason="dependency_not_verified", operation="claim", task_id=t.get("id"), from_status=t.get("status"), to_status="running")
 
     def _check_not_cancelled(self, t):
         if t["status"] == "cancelled":
@@ -2008,7 +2979,8 @@ class InvariantMachine:
 
     def submit(self, task_id, role, deps=(), idempotency_key=None,
                requires_real=False, contract_id=None,
-               human_approval_required=False):
+               human_approval_required=False, required_outputs=None,
+               output_contract=None, measurement=None):
         if not isinstance(requires_real, bool) \
                 or not isinstance(human_approval_required, bool):
             raise InvariantError("I02", "requires_real/human_approval_required"
@@ -2024,17 +2996,36 @@ class InvariantMachine:
         if contract_id is not None and not _identity_ok(contract_id):
             raise InvariantError("I02", "contract_id must be a non-empty identity")
         contract_id = contract_id or task_id
+        # REV015-003/001: output contract + measurement spec are
+        # pre-declared at submit time and bound into idempotency.
+        if required_outputs is not None and output_contract is not None \
+                and required_outputs != output_contract:
+            raise InvariantError(
+                "I02", "contradictory required_outputs/output_contract "
+                       "declarations (REV015-003)",
+                reason="output_contract_conflict", operation="submit",
+                task_id=task_id, to_status="pending")
+        required_outputs = _validate_required_outputs(
+            required_outputs if required_outputs is not None
+            else output_contract, operation="submit")
+        measurement = _validate_measurement_spec(measurement,
+                                                 operation="submit")
         payload = {"task_id": task_id, "role": role, "deps": list(deps),
                    "requires_real": requires_real,
                    "contract_id": contract_id,
-                   "human_approval_required": human_approval_required}
+                   "human_approval_required": human_approval_required,
+                   "required_outputs": required_outputs,
+                   "measurement": measurement}
         if idempotency_key is not None:
             seen = self.state["idempotency"].get(idempotency_key)
             if seen is not None:
                 if seen["payload_hash"] != _hash(payload):
                     raise InvariantError(
                         "I08", f"idempotency key {idempotency_key} reused "
-                               "with a different payload")
+                               "with a different payload",
+                        reason="idempotency_payload_conflict",
+                        operation="submit", task_id=task_id,
+                        to_status="pending")
                 return copy.deepcopy(self.state["tasks"][seen["task_id"]])
         if task_id in self.state["tasks"]:
             raise InvariantError("I08", f"duplicate task {task_id}")
@@ -2052,6 +3043,10 @@ class InvariantMachine:
              "human_approval_required": human_approval_required,
              "requires_real": requires_real,
              "rejected_output_hash": None, "reassessment": None,
+             "required_outputs": required_outputs,
+             "measurement": measurement,
+             "invalidation_generation": 0, "stale_artifact": False,
+             "invalidated_reason": None,
              "verdict": None, "stale_criteria": False,
              "stale_evidence_hashes": [], "compatibility_review": None,
              "evidence_generation": 0}
@@ -2063,6 +3058,7 @@ class InvariantMachine:
 
     def claim(self, task_id, agent_id, role, lease_seconds=300,
               reassessment=None):
+        observe_artifact_invalidations(self.state, self.artifact_base)
         t = self._task(task_id)
         self._check_not_cancelled(t)
         if t["role"] != role:
@@ -2145,7 +3141,7 @@ class InvariantMachine:
                                 or not isinstance(exp, (int, float))
                                 or not math.isfinite(exp)
                                 or exp < self.clock()):
-            raise InvariantError("I04", "lease expired/invalid")
+            raise InvariantError("I04", "lease expired/invalid", reason="lease_expired", operation="complete", task_id=t.get("id"), from_status=t.get("status"), to_status="done")
 
     def heartbeat(self, task_id, agent_id, lease_generation=None,
                   extend_seconds=300):
@@ -2161,6 +3157,7 @@ class InvariantMachine:
 
     def complete(self, task_id, agent_id, output, evidence=(),
                  lease_generation=None):
+        observe_artifact_invalidations(self.state, self.artifact_base)
         t = self._task(task_id)
         self._check_not_cancelled(t)
         self._validate_completion(t, agent_id, lease_generation)
@@ -2199,10 +3196,20 @@ class InvariantMachine:
         return copy.deepcopy(t)
 
     def verify(self, task_id, verifier_id, approve, reason="", **binding):
-        """Delegates to the authoritative atomic accept_task (REV008)."""
+        """Delegates to the authoritative atomic accept_task (REV008).
+        REV015-004: observed artifact invalidation is persisted
+        before acceptance, so a binding captured before the
+        invalidation is obsolete and restoring bytes cannot restore
+        verified without this fresh review."""
+        observe_artifact_invalidations(self.state, self.artifact_base)
         binding["artifact_base"] = self.artifact_base
-        task = accept_task(self.state, task_id, verifier_id, approve,
-                           reason=reason, **binding)
+        try:
+            task = accept_task(self.state, task_id, verifier_id, approve,
+                               reason=reason, **binding)
+        except InvariantError as e:
+            e.operation = e.operation or "verify"
+            e.task_id = e.task_id or task_id
+            raise
         return copy.deepcopy(task)
 
     accept = verify
@@ -2302,7 +3309,7 @@ class InvariantMachine:
                     or not math.isfinite(val):
                 raise InvariantError("I07", f"{k} is not a finite number")
         if self.state["budget_used"] + amount > self.state["budget_limit"]:
-            raise InvariantError("I07", "budget exceeded; stop/escalate")
+            raise InvariantError("I07", "budget exceeded; stop/escalate", reason="budget_exceeded", operation="spend")
         self.state["budget_used"] += amount
         return self.state["budget_used"]
 
@@ -2355,6 +3362,8 @@ class InvariantMachine:
         return self.state["criteria_version"]
 
     def check(self, now=None):
+        # REV015-004: auditing observes and persists invalidation.
+        observe_artifact_invalidations(self.state, self.artifact_base)
         return check_state(self.state,
                            now=self.clock() if now is None else now,
                            artifact_base=self.artifact_base)
@@ -2540,7 +3549,11 @@ def check_state(state, now=None, artifact_base=None):
                 v.append(("I02", f"{tid} artifact identity audit failed: "
                                  f"{e}"))
         # I03
-        if status in ("running", "done", "verified"):
+        if status in ("running", "done", "verified") and not (
+                status == "done" and t.get("stale_artifact")):
+            # REV015-004: an invalidated done task awaiting fresh
+            # review legitimately has an invalidated dependency;
+            # verify order (dependency first) is enforced at accept.
             for d in t.get("deps", []):
                 dep = tasks.get(d)
                 if dep is None or dep.get("status") != "verified":
@@ -2585,13 +3598,33 @@ def check_state(state, now=None, artifact_base=None):
                     if isinstance(e, dict) for c in _record_commands(e)):
                 v.append(("I10", f"{tid} real requirement met only by "
                                  "a generic no-op command (REV013-005)"))
-            if _task_is_kernel_build(t) and not any(
-                    _kernel_build_command(c)
-                    for e in (t.get("evidence") or [])
-                    if isinstance(e, dict) for c in _record_commands(e)):
-                v.append(("I10", f"{tid} kernel-build verified without "
-                                 "a relevant kernel-build command "
-                                 "(REV013-005)"))
+            if _task_is_kernel_build(t):
+                _kf = _kernel_provenance_failure(
+                    state, t, t.get("evidence") or [], artifact_base)
+                if _kf:
+                    v.append(("I10", f"{tid} kernel-build verified: "
+                                     f"{_kf[1]}"))
+            # REV015-004: verified while a persisted invalidation is
+            # outstanding, or with a decision bound to an older
+            # invalidation generation, is tamper/restore-without-
+            # fresh-review, never PASS.
+            if t.get("stale_artifact"):
+                v.append(("I02", f"{tid} verified with outstanding "
+                                 "persisted artifact invalidation "
+                                 f"generation "
+                                 f"{t.get('invalidation_generation', 0)} "
+                                 "without fresh review (REV015-004)"))
+            _inv_gen = t.get("invalidation_generation", 0)
+            if _inv_gen:
+                _dec = (state.get("decisions") or {}).get(
+                    (t.get("verdict") or {}).get("decision_id")) or {}
+                if _dec.get("invalidation_generation", 0) != _inv_gen:
+                    v.append(("I02", f"{tid} verified decision is not "
+                                     "bound to invalidation generation "
+                                     f"{_inv_gen}; restoring artifact "
+                                     "bytes does not restore verified "
+                                     "without fresh review "
+                                     "(REV015-004)"))
     seen_decisions = {}
     for t in tasks.values():
         did = (t.get("verdict") or {}).get("decision_id")

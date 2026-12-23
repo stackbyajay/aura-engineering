@@ -229,18 +229,47 @@ class Rev013005ProviderAndRelevance(unittest.TestCase):
         for cmd in ("make -C linux-next ARCH=arm64 defconfig Image",
                     "make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- Image",
                     "make -C kernel modules dtbs"):
-            m = machine()  # positive controls
-            t = done(m, "kernel-build", requires_real=True,
-                     evidence=[dict(EV[0], command=cmd, provider="ollama")])
-            m.verify("kernel-build", "ver", True, **bind(m, t))
+            with tempfile.TemporaryDirectory() as d:
+                # REV015-002 positive: trusted execution provenance
+                p = pathlib.Path(d)
+                (p / "Image").write_bytes(b"kernel-image-bytes")
+                (p / "config").write_text("CONFIG_ARM64=y\n")
+                prov = {"kernel_revision": "abc1234def5678",
+                        "config_path": str(p / "config"),
+                        "config_sha256": sha(p / "config"),
+                        "arch": "arm64",
+                        "toolchain": "aarch64-linux-gnu-gcc",
+                        "output_artifact": {
+                            "path": str(p / "Image"),
+                            "sha256": sha(p / "Image")}}
+                m = machine(); m.artifact_base = d
+                t = done(m, "kernel-build", requires_real=True,
+                         evidence=[dict(EV[0], command=cmd,
+                                        provider="ollama",
+                                        kernel_provenance=prov)])
+                m.verify("kernel-build", "ver", True, **bind(m, t))
         g = good(); g["claims"][0].update(kind="kernel-build",
                                           requires_real=True)
         for e in g["evidence"]:
             e["command"] = "true"
         self.assertIn("REV013-005", {c for c, _ in validate(g)})
-        g["evidence"][0]["command"] = \
-            "make -C linux-next ARCH=arm64 defconfig Image"
-        self.assertNotIn("REV013-005", {c for c, _ in validate(g)})
+        with tempfile.TemporaryDirectory() as d:
+            p = pathlib.Path(d)
+            (p / "Image").write_bytes(b"kernel-image-bytes")
+            (p / "config").write_text("CONFIG_ARM64=y\n")
+            g["evidence"][0]["command"] = \
+                "make -C linux-next ARCH=arm64 defconfig Image"
+            g["evidence"][0]["kernel_provenance"] = {
+                "kernel_revision": "abc1234def5678",
+                "config_path": str(p / "config"),
+                "config_sha256": sha(p / "config"), "arch": "arm64",
+                "toolchain": "aarch64-linux-gnu-gcc",
+                "argv": ["make", "-C", "linux-next", "ARCH=arm64",
+                         "defconfig", "Image"],
+                "output_artifact": {"path": str(p / "Image"),
+                                    "sha256": sha(p / "Image")}}
+            self.assertNotIn("REV013-005", {c for c, _ in validate(g)})
+            self.assertNotIn("REV015-002", {c for c, _ in validate(g)})
 
 
 class Rev014001TrustedArtifact(unittest.TestCase):
@@ -309,8 +338,14 @@ class Rev014001TrustedArtifact(unittest.TestCase):
             self.assertEqual(shown["status"], "invalidated")
             self.assertEqual(shown["recorded_status"], "verified")
             self.assertIn("artifact_invalid", shown)
-            with self.assertRaises(EngineError):  # reload also rejects
-                Engine(f"{d}/s.json", f"{d}/ev.jsonl")
+            # REV015-004: reload loads the persisted invalidation;
+            # restoring bytes without fresh review stays invalidated
+            e2 = Engine(f"{d}/s.json", f"{d}/ev.jsonl")
+            self.assertEqual(e2.status()["tasks"]["w:a"]["status"],
+                             "invalidated")
+            p.write_text('{"functions": 3, "summary": "ok"}')
+            self.assertEqual(e2.status()["tasks"]["w:a"]["status"],
+                             "invalidated")
 
 
 class Rev014002EmbeddedAndDistinct(unittest.TestCase):
@@ -320,7 +355,9 @@ class Rev014002EmbeddedAndDistinct(unittest.TestCase):
         summary = p / "summary.json"; summary.write_text(summary_content)
         e = engine(d, [{"id": "analysis", "title": "A", "role": "dev"},
                        {"id": "summary", "title": "S", "role": "dev",
-                        "deps": ["analysis"]}])
+                        "deps": ["analysis"],
+                        "required_outputs": [{"name": "summary",
+                                              "fields": ["summary"]}]}])
         c = e.claim("w:analysis", "maker", "dev")
         out = e.complete("w:analysis", "maker",
                          {"artifact_path": str(analysis),
@@ -379,6 +416,8 @@ class Rev014002EmbeddedAndDistinct(unittest.TestCase):
             summary.write_text(json.dumps(
                 {"summary": "ok", "source_sha256": "b" * 64}))
             g = good()
+            g["claims"][0]["required_outputs"] = [
+                {"name": "summary", "fields": ["summary"]}]
             g["tasks"] = [{"id": "analysis", "status": "verified",
                            "output": {"artifact_path": str(analysis),
                                       "artifact_sha256": sha(analysis)}}]

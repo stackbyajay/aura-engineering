@@ -110,10 +110,25 @@ class IvAura2CommandRelevance(unittest.TestCase):
                     "cd linux-next && make -j8",
                     "make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- Image",
                     "make -C kernel modules dtbs"):
-            m = machine()  # positive controls
-            t = done(m, "kernel-build", requires_real=True,
-                     evidence=[dict(EV[0], command=cmd, provider="ollama")])
-            m.verify("kernel-build", "ver", True, **bind(m, t))
+            with tempfile.TemporaryDirectory() as d:
+                # REV015-002 positive: trusted execution provenance
+                p = pathlib.Path(d)
+                (p / "Image").write_bytes(b"kernel-image-bytes")
+                (p / "config").write_text("CONFIG_ARM64=y\n")
+                prov = {"kernel_revision": "abc1234def5678",
+                        "config_path": str(p / "config"),
+                        "config_sha256": sha(p / "config"),
+                        "arch": "arm64",
+                        "toolchain": "aarch64-linux-gnu-gcc",
+                        "output_artifact": {
+                            "path": str(p / "Image"),
+                            "sha256": sha(p / "Image")}}
+                m = machine(); m.artifact_base = d
+                t = done(m, "kernel-build", requires_real=True,
+                         evidence=[dict(EV[0], command=cmd,
+                                        provider="ollama",
+                                        kernel_provenance=prov)])
+                m.verify("kernel-build", "ver", True, **bind(m, t))
 
     def test_iv_aura_2_noop_chains_not_real(self):
         for cmd in ("echo ok && true", "ls", "cat /dev/null", "sleep 0",
@@ -206,7 +221,9 @@ class IvAura4EmbeddedDistinct(unittest.TestCase):
                  output={"artifact_path": str(analysis),
                          "artifact_sha256": sha(analysis)})
         m.verify("analysis", "ver", True, **bind(m, t))
-        m.submit("summary", "dev", deps=["analysis"])
+        m.submit("summary", "dev", deps=["analysis"],
+                 required_outputs=[{"name": "summary",
+                                    "fields": ["summary"]}])
         c = m.claim("summary", "maker", "dev")
         out = {"artifact_path": str(summary),
                "artifact_sha256": sha(summary),
@@ -251,6 +268,8 @@ class IvAura4EmbeddedDistinct(unittest.TestCase):
                 {"summary": "ok", "artifact_path": str(analysis),
                  "artifact_sha256": sha(analysis)}))
             g = good()
+            g["claims"][0]["required_outputs"] = [
+                {"name": "summary", "fields": ["summary"]}]
             g["tasks"] = [{"id": "analysis", "status": "verified",
                            "output": {"artifact_path": str(analysis),
                                       "artifact_sha256": sha(analysis)}}]

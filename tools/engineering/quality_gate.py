@@ -1276,6 +1276,267 @@ def validate(m, base_dir=None):
     elif _out_source and (_out_self_files & _out_source):
         v.append(("REV014-002","summary output artifact digest equals the upstream source digest: distinct output artifact required"))
 
+    # ---- GOV-EVIDENCE-015 (REV015-001..004) ----
+    # 001 trusted measurement recomputation; 002 kernel execution
+    # provenance (dry-run/config-only never compilation); 003
+    # pre-declared summary output contract distinct from inputs with
+    # lineage; 004 persisted invalidation generation (restoring
+    # bytes without fresh review never restores PASS).
+    import re as _re
+    def _count_functions(_text):
+        _text=_re.sub(r"/\*.*?\*/"," ",_text,flags=_re.S)
+        _text=_re.sub(r"//[^\n]*"," ",_text)
+        _text=_re.sub(r'"(?:\\.|[^"\\])*"','""',_text)
+        _n=len(_re.findall(r"(?m)^[ \t]*(?:async[ \t]+)?def[ \t]+[A-Za-z_]\w*[ \t]*\(",_text))
+        _n+=len(_re.findall(r"(?m)^[ \t]*func[ \t]+(?:\([^)]*\)[ \t]*)?[A-Za-z_]\w*[ \t]*\(",_text))
+        _n+=len(_re.findall(r"(?m)^[ \t]*(?:pub[ \t]+)?(?:async[ \t]+)?fn[ \t]+[A-Za-z_]\w*[ \t]*\(",_text))
+        _n+=len(_re.findall(r"\bfunction[ \t]+[A-Za-z_$][\w$]*[ \t]*\(",_text))
+        if _n: return _n
+        for _mt in _re.finditer(r"([A-Za-z_]\w*)[ \t]*\([^;{}]*\)\s*(?:const[ \t]*)?(?:->[^{;]+)?\{",_text):
+            if _mt.group(1) in ("if","for","while","switch","return","sizeof","catch","else","do"): continue
+            _pre=_text[:_mt.start()]
+            if _pre.count("{")-_pre.count("}")!=0: continue
+            _before=_re.split(r"[;}]",_pre[_pre.rfind("\n")+1:].strip())[-1].strip()
+            if _before and not _re.search(r"[\w\*>\]]$",_before): continue
+            if "=" in _before or "(" in _before: continue
+            _n+=1
+        return _n
+    _METRIC={"functions":"functions","function_count":"functions","num_functions":"functions","total_functions":"functions","lines":"lines","line_count":"lines","findings_count":"findings","num_findings":"findings"}
+    def _resolve(_path):
+        _fp=Path(_path)
+        if not _fp.is_absolute() and base_dir and not _fp.is_file(): _fp=Path(base_dir)/_path
+        return _fp
+    def _file_data(_path):
+        try:
+            _fp=_resolve(_path)
+            return _fp.read_bytes() if _fp.is_file() else None
+        except Exception:
+            return None
+    def _declared_files(_rec):
+        _out=[]
+        for _cont in _walk(_rec):
+            if _cont is None: continue
+            _paths,_digests=_container(_cont)
+            for _pre,_path in _paths.items():
+                if _pre in _digests and isinstance(_path,str) and _is_sha(_digests[_pre]):
+                    _out.append((_pre,_path,_digests[_pre].lower(),_file_data(_path)))
+        return _out
+    def _parsed(_data):
+        if _data is None or _data.lstrip()[:1] not in (b"{",b"["): return None
+        try: return strict_json_loads(_data.decode("utf-8"))
+        except Exception: return None
+    def _recompute(_metric,_data):
+        if _data is None: return None
+        _p=_parsed(_data)
+        if isinstance(_p,dict):
+            for _k,_val in _p.items():
+                if _METRIC.get(_canon_key(_k))==_metric and isinstance(_val,int) and not isinstance(_val,bool) and _val>=0: return _val
+            if _metric=="findings" and isinstance(_p.get("findings"),list): return len(_p["findings"])
+            return None
+        try: _text=_data.decode("utf-8")
+        except Exception: return None
+        if _metric=="functions": return _count_functions(_text)
+        if _metric=="lines": return len(_text.splitlines())
+        return None
+    _output_rec=m.get("output") if isinstance(m.get("output"),dict) else {}
+    _own_parsed=[_parsed(_data) for _pre,_path,_d,_data in _declared_files(_output_rec)+[f for _e in evidence for f in _declared_files(_e)]]
+    _own_parsed=[_p for _p in _own_parsed if _p is not None]
+    def _claims_measurements(_rec,_d=0):
+        if _d>50: return
+        if isinstance(_rec,dict):
+            for _k,_val in _rec.items():
+                if _canon_key(_k) in ("required_outputs","output_contract","measurement","kernel_provenance","execution_provenance","provenance"): continue
+                if _METRIC.get(_canon_key(_k)) and isinstance(_val,int) and not isinstance(_val,bool):
+                    yield (_METRIC[_canon_key(_k)],_val)
+                yield from _claims_measurements(_val,_d+1)
+        elif isinstance(_rec,list):
+            for _i in _rec: yield from _claims_measurements(_i,_d+1)
+    _meas_claims=list(_claims_measurements(_output_rec))+[c for _e in evidence for c in _claims_measurements(_e)]+[c for _p in _own_parsed for c in _claims_measurements(_p)]
+    _materials=[]; _explicit=False
+    for _rec in [_output_rec]+list(evidence)+_own_parsed:
+        for _pre,_path,_d,_data in _declared_files(_rec):
+            if _is_src_pre(_pre): _materials.append(_data); _explicit=True
+        for _cont in _walk(_rec):
+            if _cont is None: continue
+            for _k,_val in _cont.items():
+                if _canon_key(_k) in ("source","input","source_file","input_file") and isinstance(_val,str):
+                    _materials.append(_file_data(_val)); _explicit=True
+    for _t in (m.get("tasks") or []):
+        if isinstance(_t,dict):
+            for _pre,_path,_d,_data in _declared_files(_t.get("output")):
+                _materials.append(_data)
+    _claim_texts=" ".join(str(_c.get(_k) or "") for _c in claims for _k in ("kind","id","title"))+" "+str(m.get("task_id") or "")+" "+str(m.get("kind") or "")
+    _analysis=bool(set(_re.split(r"[^a-z]+",_claim_texts.lower()))&{"analysis","analyse","analyze","measurement","measure","count","audit","metrics"})
+    _summary=bool(set(_re.split(r"[^a-z]+",_claim_texts.lower()))&{"summary"}) or bool(_out_source)
+    if GO or any(_c.get("status")=="PASS" for _c in claims):
+        if not _meas_claims and _analysis and (_explicit or _materials):
+            if any(_recompute(_metric,_data) is not None for _metric in ("functions","findings","lines") for _data in _materials) or _explicit:
+                v.append(("REV015-001","measurement artifact declares no measurement recomputed from source; generic artifact never qualifies"))
+        for _metric,_val in _meas_claims:
+            if not (_explicit or _materials): continue
+            _recomputed=[_r for _data in _materials for _r in [_recompute(_metric,_data)] if _r is not None]
+            if not _recomputed:
+                v.append(("REV015-001",f"claimed {_metric}={_val} cannot be recomputed from any declared source/dependency artifact; digest alone never proves a measurement"))
+            elif any(_r!=_val for _r in _recomputed):
+                v.append(("REV015-001",f"claimed {_metric}={_val} != trusted recomputation {sorted(set(_recomputed))} from source bytes"))
+    # 002 kernel provenance
+    def _kernel_analysis(_cmd):
+        _segs=_segments(_cmd); _tree=False; _best=(False,False,False,None,{})
+        for _argv in _segs:
+            _prog=os.path.basename(_argv[0]).lower()
+            if _prog=="cd" and len(_argv)>1:
+                _tree="linux" in _argv[1].lower() or "kernel" in _argv[1].lower(); continue
+            if _prog not in ("make","gmake","kbuild"): continue
+            _targets=[]; _vars={}; _seg_tree=_tree or _prog=="kbuild"; _dry=False; _i=1
+            while _i<len(_argv):
+                _a=_argv[_i]
+                if _a=="-C" and _i+1<len(_argv):
+                    _seg_tree=_seg_tree or "linux" in _argv[_i+1].lower() or "kernel" in _argv[_i+1].lower(); _i+=2; continue
+                if _a.startswith("-C") and len(_a)>2:
+                    _seg_tree=_seg_tree or "linux" in _a[2:].lower() or "kernel" in _a[2:].lower()
+                elif _a in ("-f","--file","--makefile","-o","-W","-I","-j","-l"):
+                    _i+=2; continue
+                elif _a.startswith("--"):
+                    if _a[2:].split("=",1)[0].lower() in ("dry-run","just-print","recon","touch","question"): _dry=True
+                elif _a.startswith("-") and len(_a)>1 and _a[1].isalpha():
+                    if any(_f in _a[1:].rstrip("0123456789") for _f in "ntq"): _dry=True
+                elif "=" in _a and _a.split("=",1)[0].replace("_","").isalnum():
+                    _vars[_a.split("=",1)[0].upper()]=_a.split("=",1)[1]
+                    if _a.split("=",1)[0].upper() in ("MAKEFLAGS","MFLAGS") and _re.search(r"(^|\s)-[a-z]*n[a-z]*(\s|$)|--dry-run",_a.split("=",1)[1]): _dry=True
+                else: _targets.append(_a.lower())
+                _i+=1
+            _config=bool(_targets) and all(_t in ("defconfig","oldconfig","menuconfig","nconfig","xconfig","gconfig","allnoconfig","allyesconfig","allmodconfig","tinyconfig","randconfig","savedefconfig","localmodconfig","olddefconfig","syncconfig","test","check","clean","mrproper","help","install","docs","tags","cscope") or _t.endswith("_defconfig") for _t in _targets)
+            _kt=[_t for _t in _targets if _t in ("image","bzimage","zimage","vmlinux","modules","dtbs","all","dtb","uimage","fitimage") or _t.endswith((".ko",".dtb",".img")) or (_seg_tree and _t.endswith(".o"))]
+            _rel=bool(_kt and not _config and not (set(_kt)=={"all"} and not (_seg_tree or "ARCH" in _vars or "CROSS_COMPILE" in _vars))) or (_seg_tree and (not _targets or set(_targets)<={"all"}))
+            if _rel and not _dry: return (True,False,False,_argv,_vars)
+            if (_rel or _config or _dry) and (_best[3] is None or (_rel and not _best[0])): _best=(_rel,_dry,_config,_argv,_vars)
+        return _best
+    for _c in claims:
+        if _c.get("status")!="PASS": continue
+        if not _is_kernel_build(_c.get("kind"),_c.get("id"),_c.get("title"),m.get("task_type"),m.get("kind"),m.get("task_id")): continue
+        _bound=[ev_by_id[_eid] for _eid in (_c.get("evidence_ids") or []) if _eid in ev_by_id]
+        _cmds=[_cmd for _e in _bound for _cmd in _commands(_e)]
+        _analyses=[_kernel_analysis(_cmd) for _cmd in _cmds]
+        _qual=[_a for _a in _analyses if _a[0] and not _a[1] and not _a[2]]
+        if not _qual:
+            if any(_a[1] for _a in _analyses): v.append(("REV015-002",f"kernel-build claim {_c.get('id')} command is a dry run (-n/--dry-run): nothing was compiled"))
+            elif any(_a[2] for _a in _analyses): v.append(("REV015-002",f"kernel-build claim {_c.get('id')} command is configuration-only (defconfig/oldconfig): no compilation ran"))
+            continue
+        _fields={}
+        _aliases={"kernel_revision":"revision","kernel_commit":"revision","revision":"revision","git_revision":"revision","kernel_version":"revision","config_path":"config_path","kernel_config_path":"config_path","config_sha256":"config_sha256","kernel_config_sha256":"config_sha256","config_name":"config_name","defconfig":"config_name","config":"config","kernel_config":"config","arch":"arch","architecture":"arch","target_arch":"arch","toolchain":"toolchain","compiler":"toolchain","cross_compile":"toolchain","argv":"argv","command_argv":"argv","output_artifact":"output_artifact","image_path":"output_path","vmlinux_path":"output_path","output_path":"output_path","image_sha256":"output_sha256","vmlinux_sha256":"output_sha256","output_sha256":"output_sha256"}
+        def _scan_prov(_cont):
+            for _k,_val in _cont.items():
+                _ck=_canon_key(_k)
+                if _ck in ("kernel_provenance","execution_provenance","provenance","build_provenance","kernel_build") and isinstance(_val,dict): _scan_prov(_val)
+                elif _ck in _aliases: _fields.setdefault(_aliases[_ck],_val)
+        for _rec in [_output_rec,_c]+_bound+_own_parsed:
+            for _cont in _walk(_rec):
+                if _cont is not None: _scan_prov(_cont)
+        _cfg=_fields.get("config")
+        if isinstance(_cfg,dict):
+            for _k,_val in _cfg.items():
+                if _canon_key(_k) in ("path","config_path"): _fields.setdefault("config_path",_val)
+                elif _canon_key(_k) in ("sha256","config_sha256","digest"): _fields.setdefault("config_sha256",_val)
+                elif _canon_key(_k) in ("name","config_name","defconfig"): _fields.setdefault("config_name",_val)
+        elif isinstance(_cfg,str) and _cfg.strip(): _fields.setdefault("config_name",_cfg.strip())
+        _place={"","unknown","none","null","tbd","placeholder","head","main","master","latest","n/a","-"}
+        _missing=[]
+        if not isinstance(_fields.get("revision"),str) or _fields["revision"].strip().lower() in _place or len(_fields["revision"].strip())<4: _missing.append("kernel revision")
+        if not _is_sha(_fields.get("config_sha256")): _missing.append("config sha256")
+        elif _fields.get("config_path"):
+            _data=_file_data(str(_fields["config_path"]))
+            if _data is None or _hl.sha256(_data).hexdigest()!=_fields["config_sha256"].lower(): v.append(("REV015-002","declared kernel config file does not match its provenance sha256"))
+        elif not (isinstance(_fields.get("config_name"),str) and _fields["config_name"].strip()): _missing.append("config name/path")
+        _arch=_fields.get("arch") or _qual[0][4].get("ARCH")
+        if not isinstance(_arch,str) or _arch.strip().lower() in _place: _missing.append("arch")
+        _tc=_fields.get("toolchain") or _qual[0][4].get("CROSS_COMPILE") or _qual[0][4].get("CC")
+        if not isinstance(_tc,str) or _tc.strip().lower() in _place: _missing.append("toolchain")
+        _argv=_fields.get("argv")
+        if _argv is not None:
+            if not isinstance(_argv,list) or not _argv or any(not isinstance(_a,str) or not _a.strip() for _a in _argv):
+                v.append(("REV015-002","provenance argv must be a non-empty list of strings"))
+            else:
+                _aa=_kernel_analysis(" ".join(_argv))
+                if _aa[1]: v.append(("REV015-002","provenance argv is a dry run"))
+                elif _aa[2] or not _aa[0]: v.append(("REV015-002","provenance argv is not a kernel compilation"))
+                elif tuple(_argv) not in {tuple(_a[3]) for _a in _qual if _a[3]}: v.append(("REV015-002","provenance argv does not match the executed kernel-build command argv"))
+        _out_cands=[]
+        _oa=_fields.get("output_artifact")
+        if isinstance(_oa,dict) and (_oa.get("path") or _oa.get("artifact_path")): _out_cands.append((_oa.get("path") or _oa.get("artifact_path"),_oa.get("sha256") or _oa.get("artifact_sha256")))
+        if _fields.get("output_path"): _out_cands.append((_fields["output_path"],_fields.get("output_sha256")))
+        for _rec in [_output_rec]+_bound:
+            for _pre,_path,_d,_data in _declared_files(_rec):
+                if _is_self_pre(_pre): _out_cands.append((_path,_d))
+        _out_ok=False
+        for _path,_d in _out_cands:
+            if not isinstance(_path,str) or not _is_sha(_d): continue
+            _base=os.path.basename(_path).lower()
+            if not (_base in ("image","bzimage","zimage","vmlinux","uimage","fitimage") or _base.endswith((".ko",".dtb",".img")) or "image" in _base or "vmlinux" in _base): continue
+            if _is_sha(_fields.get("config_sha256")) and _d.lower()==_fields["config_sha256"].lower(): continue
+            _data=_file_data(_path)
+            if _data and _hl.sha256(_data).hexdigest()==_d.lower(): _out_ok=True; break
+        if not _out_ok: _missing.append("output artifact (built Image/vmlinux/modules file with matching sha256)")
+        if _missing: v.append(("REV015-002",f"kernel-build claim {_c.get('id')} lacks trusted execution provenance: "+ ", ".join(_missing)+" (kernel revision/config/arch/toolchain/argv/output artifact required)"))
+    # 003 summary contract
+    if _summary and (GO or any(_c.get("status")=="PASS" for _c in claims)):
+        _contract=None
+        for _src in claims+[m]+[ _t for _t in (m.get("tasks") or []) if isinstance(_t,dict)]:
+            if isinstance(_src,dict) and (_src.get("required_outputs") or _src.get("output_contract")):
+                _contract=_src.get("required_outputs") or _src.get("output_contract"); break
+        if not _contract:
+            v.append(("REV015-003","summary has no pre-declared required_outputs contract; output contract must be declared before execution, distinct from inputs, with lineage"))
+        else:
+            _entries=_contract if isinstance(_contract,list) else [_contract]
+            _self_files=[(_path,_d,_data) for _pre,_path,_d,_data in _declared_files(_output_rec) if _is_self_pre(_pre)]
+            _lineage={_val.lower() for _pre,_val in _occurrences(_output_rec) if _is_src_pre(_pre) and _is_sha(_val)}
+            for _p in _own_parsed:
+                _lineage|={_val.lower() for _pre,_val in _occurrences(_p) if _is_src_pre(_pre) and _is_sha(_val)}
+            _used=set()
+            for _entry in _entries:
+                if isinstance(_entry,str): _entry={"name":_entry}
+                if not isinstance(_entry,dict):
+                    v.append(("REV015-003","required output declaration must be an object")); continue
+                _want=_entry.get("artifact_path") or _entry.get("path")
+                _chosen=None
+                for _idx,(_path,_d,_data) in enumerate(_self_files):
+                    if _idx in _used: continue
+                    if _want and _path!=_want and os.path.basename(_path)!=os.path.basename(str(_want)): continue
+                    _chosen=(_idx,_path,_d,_data); break
+                if _chosen is None:
+                    v.append(("REV015-003",f"required output {_entry.get('name') or _want!r} has no declared output artifact file; generic output or bare upstream digest never satisfies the contract")); continue
+                _idx,_path,_d,_data=_chosen; _used.add(_idx)
+                if _d in _dep_digests:
+                    v.append(("REV015-003","required output artifact is an input/upstream artifact; outputs must be distinct from inputs"))
+                _fields_req=_entry.get("fields") or _entry.get("required_fields") or ([_entry.get("metric") or _entry.get("measurement")] if (_entry.get("metric") or _entry.get("measurement")) else ["summary"])
+                _p=_parsed(_data)
+                if not isinstance(_p,dict):
+                    v.append(("REV015-003",f"required output artifact {_path!r} is not a JSON object carrying {_fields_req}"))
+                else:
+                    _present={_canon_key(_k):_val for _k,_val in _p.items()}
+                    for _f in _fields_req:
+                        if _canon_key(_f) not in _present and not any(_METRIC.get(_k)==_METRIC.get(_canon_key(_f)) for _k in _present):
+                            v.append(("REV015-003",f"required output artifact {_path!r} lacks required field {_f!r}; generic artifact never satisfies the contract"))
+                if (m.get("tasks") or []) and not (_lineage & _dep_digests):
+                    v.append(("REV015-003","required output carries no lineage digest matching an upstream dependency artifact"))
+                if _d in _lineage:
+                    v.append(("REV015-003","output artifact digest equals its lineage/upstream digest"))
+    # 004 persisted invalidation
+    if GO:
+        _review_gen=review.get("invalidation_generation") if isinstance(review,dict) else None
+        for _t in (m.get("tasks") or []):
+            if not isinstance(_t,dict): continue
+            if _t.get("stale_artifact") or str(_t.get("status") or "").lower()=="invalidated":
+                v.append(("REV015-004",f"task {_t.get('id')} has outstanding persisted artifact invalidation; restoring bytes without fresh review never restores PASS"))
+            _gen=_t.get("invalidation_generation")
+            if isinstance(_gen,int) and _gen>0 and _review_gen!=_gen:
+                v.append(("REV015-004",f"task {_t.get('id')} invalidation generation {_gen} is not bound by the review decision; fresh review required"))
+        for _ev in (m.get("invalidation_events") or []):
+            if isinstance(_ev,dict) and isinstance(_ev.get("invalidation_generation"),int) and _review_gen!=_ev["invalidation_generation"]:
+                v.append(("REV015-004","persisted invalidation event is not bound by the review decision; fresh review required"))
+        if m.get("stale_artifact") or m.get("artifact_invalidated"):
+            v.append(("REV015-004","manifest carries outstanding artifact invalidation; fresh review required"))
+
+
     return v
 
 def main(argv=None):

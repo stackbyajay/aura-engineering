@@ -18,6 +18,10 @@ counted as killed:
   TIMEOUT  probe timed out (original_timeout/mutant_timeout)
   NOT_RUN  mutant never executed (source_missing); mutant_executed=False
            is also set for INVALID/ERROR/TIMEOUT before the mutant stage.
+REV015-005: invariant probes assert the exact reason code,
+operation and unchanged state transition, not merely the invariant
+family -- a same-family rejection for an unrelated reason fails the
+probe on the original (ERROR), never counts as KILLED.
 Exit 0 all killed, 1 otherwise, 2 setup error.
 """
 import argparse
@@ -54,8 +58,9 @@ m.complete("a", "eng1", {"x": 1}, evidence=[{"result": "PASS","dependency_mode":
 try:
     m.verify("a", "eng1", True, **bind)
     raise AssertionError("PROBE_ASSERT:M1-I01-self-approval")
-except InvariantError:
-    pass
+except InvariantError as e:
+    assert (e.code, e.reason, e.operation) == ("I01", "self_approval", "verify"), (e.code, e.reason, e.operation)
+    assert m.state["tasks"]["a"]["status"] == "done"
 """},
     {"id": "M2-I10-mock-as-real", "file": "src/aura/invariants.py",
      "old": 'and e["dependency_mode"].strip().lower() == "real"\n'
@@ -72,8 +77,9 @@ m.complete("a", "eng1", {"x": 1},
 try:
     m.verify("a", "ver1", True, **bind)
     raise AssertionError("PROBE_ASSERT:M2-I10-mock-as-real")
-except InvariantError:
-    pass
+except InvariantError as e:
+    assert (e.code, e.reason, e.operation) == ("I10", "mock_evidence_cannot_satisfy_real", "verify"), (e.code, e.reason, e.operation)
+    assert m.state["tasks"]["a"]["status"] == "done"
 """},
     {"id": "M3-I07-budget", "file": "src/aura/invariants.py",
      "old": 'if self.state["budget_used"] + amount > self.state["budget_limit"]:',
@@ -82,8 +88,9 @@ except InvariantError:
 m = InvariantMachine(new_state(budget_limit=5))
 try:
     m.spend(6); raise AssertionError("PROBE_ASSERT:M3-I07-budget")
-except InvariantError:
-    pass
+except InvariantError as e:
+    assert (e.code, e.reason, e.operation) == ("I07", "budget_exceeded", "spend"), (e.code, e.reason, e.operation)
+    assert m.state["budget_used"] == 0
 """},
     {"id": "M4-I03-dependency", "file": "src/aura/invariants.py",
      "old": 'if dep is None or dep["status"] != "verified":',
@@ -93,8 +100,9 @@ m = InvariantMachine(new_state(budget_limit=10))
 m.register_agent("eng1",role="eng"); m.submit("a", "eng"); m.submit("b", "eng", deps=["a"])
 try:
     m.claim("b", "eng1", "eng"); raise AssertionError("PROBE_ASSERT:M4-I03-dependency")
-except InvariantError:
-    pass
+except InvariantError as e:
+    assert (e.code, e.reason, e.operation) == ("I03", "dependency_not_verified", "claim"), (e.code, e.reason, e.operation)
+    assert m.state["tasks"]["b"]["status"] == "pending"
 """},
     {"id": "M5-I04-lease-expiry", "file": "src/aura/invariants.py",
      "old": 'or exp < self.clock()):',
@@ -107,8 +115,9 @@ now[0] = 2000.0
 try:
     m.complete("a", "eng1", {"x": 1}, lease_generation=c["lease_generation"])
     raise AssertionError("PROBE_ASSERT:M5-I04-lease-expiry")
-except InvariantError:
-    pass
+except InvariantError as e:
+    assert (e.code, e.reason, e.operation) == ("I04", "lease_expired", "complete"), (e.code, e.reason, e.operation)
+    assert m.state["tasks"]["a"]["status"] == "running"
 """},
     {"id": "M6-I08-idempotency", "file": "src/aura/invariants.py",
      "old": 'if seen["payload_hash"] != _hash(payload):',
@@ -119,8 +128,9 @@ m.submit("a", "eng", idempotency_key="k1")
 try:
     m.submit("b", "eng", idempotency_key="k1")
     raise AssertionError("PROBE_ASSERT:M6-I08-idempotency")
-except InvariantError:
-    pass
+except InvariantError as e:
+    assert (e.code, e.reason, e.operation) == ("I08", "idempotency_payload_conflict", "submit"), (e.code, e.reason, e.operation)
+    assert "b" not in m.state["tasks"]
 """},
     {"id": "M7-F08-gate-self-approval", "file": "tools/engineering/quality_gate.py",
      # REV008 added a redundant F08 sweep; mutating the shared alias_set

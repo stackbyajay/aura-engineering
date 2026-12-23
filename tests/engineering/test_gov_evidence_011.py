@@ -69,7 +69,9 @@ class ArtifactIdentity(unittest.TestCase):
         summary.write_text(json.dumps({"summary": "ok"}))
         e = engine(d, [{"id": "analysis", "title": "A", "role": "dev"},
                        {"id": "summary", "title": "S", "role": "dev",
-                        "deps": ["analysis"]}])
+                        "deps": ["analysis"],
+                        "required_outputs": [{"name": "summary",
+                                              "fields": ["summary"]}]}])
         c = e.claim("w:analysis", "maker", "dev")
         out = e.complete("w:analysis", "maker",
                          {"artifact_path": str(analysis),
@@ -96,7 +98,9 @@ class ArtifactIdentity(unittest.TestCase):
             analysis.write_text('{"findings": CORRUPT')  # corrupt pre-verify
             with self.assertRaises(EngineError):
                 e.verify("w:summary", "ver", True, **acceptance_binding(out))
-            self.assertEqual(e.status()["tasks"]["w:summary"]["status"], "done")
+            shown = e.status()["tasks"]["w:summary"]
+            self.assertEqual(shown["status"], "invalidated", shown)
+            self.assertEqual(shown["recorded_status"], "done", shown)
 
     def test_rev012_002_summary_digest_swap_and_linkage(self):
         with tempfile.TemporaryDirectory() as d:
@@ -137,10 +141,16 @@ class ArtifactIdentity(unittest.TestCase):
             e.verify("w:summary", "ver", True, **acceptance_binding(out))
             self.assertEqual(e.status()["tasks"]["w:summary"]["status"],
                              "verified")
-            # post-verification modification: reload/audit fails
+            # post-verification modification: REV015-004 persisted
+            # invalidation on reload (never verified, never a brick);
+            # restoring bytes without fresh review stays invalidated
             summary.write_text(json.dumps({"summary": "tampered"}))
-            with self.assertRaises(EngineError):
-                Engine(f"{d}/s.json", f"{d}/ev.jsonl")
+            e2 = Engine(f"{d}/s.json", f"{d}/ev.jsonl")
+            self.assertEqual(e2.status()["tasks"]["w:summary"]["status"],
+                             "invalidated")
+            summary.write_text(json.dumps({"summary": "ok"}))
+            self.assertEqual(e2.status()["tasks"]["w:summary"]["status"],
+                             "invalidated")
 
     def test_missing_empty_invalid_json_rejected_at_complete(self):
         with tempfile.TemporaryDirectory() as d:
