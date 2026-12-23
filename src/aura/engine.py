@@ -364,12 +364,14 @@ class Engine:
             agents=self.state.get("agents") or {}
             if any(not (isinstance(v,dict) and v.get("role")=="admin") for v in agents.values()) \
                     or self.state.get("decisions") or self.state.get("human_decisions") \
-                    or self.state.get("confirmations"):
-                raise EngineError("state records without evidence chain: forged state (IV-021)")
+                    or self.state.get("confirmations") \
+                    or self.state.get("tasks") or self.state.get("workflows"):
+                raise EngineError("state records without evidence chain: forged state (IV-021/REV031-001 probe)")
             return
         registered={}; revoked=set(); chain_decisions={}; chain_human={}
         chain_confirmations={}
         criteria_events=[]; chain_contract_hashes={}
+        chain_workflows={}; chain_frozen={}; submit_criteria=[]
         for e in entries:
             detail=e.get("detail") or {}
             if e.get("event")=="agent_registered":
@@ -390,9 +392,21 @@ class Engine:
             elif e.get("event")=="criteria_changed":
                 criteria_events.append(detail)
             elif e.get("event")=="workflow_submitted":
-                # REV017-001/002: contract hashes anchored in chain
+                # REV017-001/002: contract hashes anchored in chain.
+                # REV031-001 probe: the submitted task/workflow set,
+                # per-task frozen identity (title/role/contract_id/
+                # qualified deps) and the criteria in force at
+                # submit are anchored too; state must match exactly.
                 for _tid,_h in (detail.get("task_contract_hashes") or {}).items():
                     chain_contract_hashes[_tid]=_h
+                _wf=e.get("task_id")
+                _ids=detail.get("tasks")
+                if isinstance(_wf,str) and isinstance(_ids,list):
+                    chain_workflows[_wf]=list(_ids)
+                for _tid,_fz in (detail.get("task_frozen") or {}).items():
+                    if isinstance(_fz,dict): chain_frozen[_tid]=_fz
+                if isinstance(detail.get("criteria_anchor"),dict):
+                    submit_criteria.append(detail["criteria_anchor"])
         for canon,info in (self.state.get("agents") or {}).items():
             if isinstance(info,dict) and info.get("role")=="admin":
                 if info.get("aliases"):
@@ -413,6 +427,34 @@ class Engine:
             _t=(self.state.get("tasks") or {}).get(_tid)
             if not isinstance(_t,dict) or _t.get("task_contract_hash")!=_h:
                 raise EngineError(f"task {_tid!r} contract hash state/chain mismatch: contract mutated after submit (REV017-001/002)")
+        # REV031-001 probe: a task/workflow present in state but
+        # never submitted in the chain is a forged contract, however
+        # internally consistent (it previously claimed/completed/
+        # verified); a submitted workflow deleted/altered in state
+        # is tamper. Legacy submit events without a task list fall
+        # back to the anchored contract-hash keys.
+        _chain_task_ids=set(chain_contract_hashes)
+        for _ids in chain_workflows.values(): _chain_task_ids.update(_ids)
+        _state_tasks=self.state.get("tasks") or {}
+        if _chain_task_ids or _state_tasks:
+            if set(_state_tasks)!=_chain_task_ids:
+                raise EngineError(
+                    "task set state/chain mismatch: forged or deleted "
+                    f"task(s) state-only={sorted(set(_state_tasks)-_chain_task_ids)} "
+                    f"chain-only={sorted(_chain_task_ids-set(_state_tasks))} "
+                    "(REV031-001 probe)")
+        if chain_workflows or self.state.get("workflows"):
+            _sw={k:list(v) if isinstance(v,list) else v
+                 for k,v in (self.state.get("workflows") or {}).items()}
+            if _sw!=chain_workflows:
+                raise EngineError("workflow set state/chain mismatch: forged, deleted or altered workflow membership (REV031-001 probe)")
+        for _tid,_fz in chain_frozen.items():
+            _t=_state_tasks.get(_tid) or {}
+            for _k in ("title","role","contract_id"):
+                if _k in _fz and _t.get(_k)!=_fz[_k]:
+                    raise EngineError(f"task {_tid!r} frozen {_k} state/chain mismatch: submit-time identity mutated (REV031-001 probe)")
+            if "deps" in _fz and list(_t.get("deps") or [])!=list(_fz["deps"]):
+                raise EngineError(f"task {_tid!r} frozen deps state/chain mismatch: dependency identity mutated after submit (REV031-001 probe)")
         if (self.state.get("decisions") or {})!=chain_decisions:
             raise EngineError("decision records state/chain mismatch: forged or deleted decision record (IV-021)")
         if (self.state.get("human_decisions") or {})!=chain_human:
@@ -420,11 +462,28 @@ class Engine:
         if (self.state.get("confirmations") or {})!=chain_confirmations:
             raise EngineError("confirmation records state/chain mismatch: forged or deleted confirmation (REV029-001 probe)")
         version=self.state.get("criteria_version",1)
-        if isinstance(version,int) and version>1:
-            if not criteria_events or criteria_events[-1].get("criteria_version")!=version \
-                    or criteria_events[-1].get("criteria_hash")!=self.state.get("criteria_hash") \
-                    or criteria_events[-1].get("criteria")!=self.state.get("criteria"):
-                raise EngineError("criteria state/chain mismatch: unrecorded criteria change (IV-021)")
+        # REV031-001 probe: criteria are frozen by the chain at
+        # EVERY version. Previously only version>1 was checked, so
+        # silently weakening v1 criteria (hash+binding recomputed)
+        # and downgrading v2->v1 (replaying a v1 confirmation) both
+        # passed. Current criteria must equal the last recorded
+        # criteria_changed event, or (no change recorded) the
+        # criteria anchored at submit; anchors disagreeing with no
+        # recorded change is tamper.
+        _crit_anchor=None
+        if criteria_events:
+            _crit_anchor=criteria_events[-1]
+        elif submit_criteria:
+            if any(_a!=submit_criteria[0] for _a in submit_criteria[1:]):
+                raise EngineError("criteria submit anchors disagree without a recorded criteria change: unrecorded criteria change (REV031-001 probe)")
+            _crit_anchor=submit_criteria[0]
+        if _crit_anchor is not None:
+            if _crit_anchor.get("criteria_version")!=version \
+                    or _crit_anchor.get("criteria_hash")!=self.state.get("criteria_hash") \
+                    or _crit_anchor.get("criteria")!=self.state.get("criteria"):
+                raise EngineError("criteria state/chain mismatch: unrecorded criteria change, weakening or downgrade (IV-021/REV031-001 probe)")
+        elif isinstance(version,int) and version>1:
+            raise EngineError("criteria state/chain mismatch: unrecorded criteria change (IV-021)")
     def _locked(self,fn):
         with open(self._lock_path,"w") as lf:
             fcntl.flock(lf,fcntl.LOCK_EX)
@@ -666,6 +725,36 @@ class Engine:
                     "acceptance_criteria (REV021-003)",
                     code="I02",reason="task_contract_conflict",
                     operation="submit_workflow")
+        # REV031-001 probe: qualification-critical declarations
+        # under unrecognised spec keys (human_approval,
+        # approval_required, must_confirm, outputs, deliverables,
+        # unknown_requirement, ...) were silently dropped, so the
+        # frozen contract enforced less than declared. Any unknown
+        # spec key that looks qualification-critical fails closed;
+        # declare it under the canonical contract keys.
+        _known_spec={"id","title","role","deps","dependencies",
+            "dependency","dependson","depends_on","prerequisites",
+            "prerequisite","contract_id","task_type","outcome",
+            "required_outputs","output_contract","measurement",
+            "task_contract","acceptance_criteria","requires_real",
+            "human_approval_required","confirmation_required",
+            "mandatory_confirmation","confirmation_gate"}
+        _crit_tokens={"approval","approve","confirm","confirmation",
+            "criteria","criterion","output","outputs","deliverable",
+            "deliverables","measurement","measure","contract",
+            "requirement","requirements","gate","real","human",
+            "acceptance","artifact","artifacts"}
+        for _k in sp:
+            _ck=str(_k).strip().lower().replace("-","_")
+            if _ck in _known_spec: continue
+            if set(_ck.split("_")) & _crit_tokens:
+                raise EngineError(
+                    f"spec {_k!r} declares a qualification-critical "
+                    "requirement outside the immutable contract "
+                    "schema; declare it via the canonical contract "
+                    "keys or it fails closed (REV031-001 probe)",
+                    code="I02",reason="task_contract_unknown_field",
+                    operation="submit_workflow")
         _conf_values=[sp[k] for k in ("confirmation_required",
                                       "mandatory_confirmation",
                                       "confirmation_gate") if k in sp]
@@ -791,7 +880,7 @@ class Engine:
                     "reassessment":None}
             self.state["workflows"][workflow_key]=ids
             self.state.setdefault("workflow_specs",{})[workflow_key]=payload_hash
-            self._append("workflow_submitted",agent_id,workflow_key,{"tasks":ids,"task_contract_hashes":{tid:_hash(_contracts[tid]) for tid in ids}})
+            self._append("workflow_submitted",agent_id,workflow_key,{"tasks":ids,"task_contract_hashes":{tid:_hash(_contracts[tid]) for tid in ids},"task_frozen":{tid:{"title":self.state["tasks"][tid]["title"],"role":self.state["tasks"][tid]["role"],"contract_id":self.state["tasks"][tid]["contract_id"],"deps":list(self.state["tasks"][tid]["deps"])} for tid in ids},"criteria_anchor":{"criteria":copy.deepcopy(self.state.get("criteria")),"criteria_hash":self.state.get("criteria_hash"),"criteria_version":self.state.get("criteria_version",1)}})
             return list(ids)
         return self._locked(fn)
     def _observe_invalidations(self):

@@ -1,0 +1,69 @@
+REV031-001 contract-freeze probe failing-before (exact definition UNAVAILABLE, label only; provisional class probe)
+AURA HEAD d2d0267 branch engineering-framework-v1.1; KRI wt HEAD 4de0ea3
+
+BLOCKED contract-only mutate (hash stale) @claim: EngineError: persisted state violates invariants on load: [('I02', 'w:work task contract does not match its submit-time hash; a contract declared or mutated after execution 
+BLOCKED contract+mirrors+rehash @claim: EngineError: task 'w:work' contract hash state/chain mismatch: contract mutated after submit (REV017-001/002)
+BLOCKED mirror-only weaken @claim: EngineError: persisted state violates invariants on load: [('I02', 'w:work task human_approval_required mirror does not match the immutable task contract (REV019-002)')]
+BLOCKED delete contract+hash @claim: EngineError: task 'w:work' contract hash state/chain mismatch: contract mutated after submit (REV017-001/002)
+BLOCKED unknown contract field+rehash @claim: EngineError: task 'w:work' contract hash state/chain mismatch: contract mutated after submit (REV017-001/002)
+BLOCKED role mutate @claim(as maker/dev): EngineError: role mismatch: need verifier
+BYPASS title mutate @claim: claim ok status=running
+BLOCKED contract_id mutate @verify: EngineError: I02: no complete qualifying evidence bound to output, attempt, lease generation, contract and criteria
+BLOCKED criteria v1 weaken+rehash+binding @claim: EngineError: confirmation is bound to superseded criteria; re-confirmation under the current criteria hash+version is required before implementation (REV029-001 probe)
+BLOCKED criteria v1 weaken @verify: EngineError: I01: confirmation is bound to superseded criteria; re-confirmation under the current criteria hash+version is required before implementation (REV029-001 probe)
+INFO forged extra task in workflow @status: status tasks=['w:forged', 'w:work'] criteria=[] v=1
+INFO forged workflow+task @status: status tasks=['evil:work', 'w:work'] criteria=[] v=1
+BLOCKED forged-task claim: contract requires confirmation before implementation and no valid confirmation record bound to this contract hash and current criteria exists (REV029-001 probe)
+BLOCKED forged done task verify: I02: evidence chain incomplete for this attempt: submitted/claimed/completed events bound to attempt, lease generation and output hash are required
+change_criteria methods: ['change_criteria']
+change_criteria err Engine.change_criteria() got an unexpected keyword argument 'reviewer_id'
+ after change v 1 []
+BYPASS claim after criteria change w/ stale confirmation
+BLOCKED criteria downgrade: task not claimable: running
+SPEC-ALIAS {'human_approval': True}: accepted contract={'acceptance_criteria': ['x'], 'deps': [], 'human_approval_required': False, 'measurement': None, 'required_outputs': None, 'requires_real': False, 'task_type': None, 'version': 1}
+SPEC-ALIAS {'approval_required': True}: accepted contract={'acceptance_criteria': ['x'], 'deps': [], 'human_approval_required': False, 'measurement': None, 'required_outputs': None, 'requires_real': False, 'task_type': None, 'version': 1}
+SPEC-ALIAS {'requires_human_approval': True}: accepted contract={'acceptance_criteria': ['x'], 'deps': [], 'human_approval_required': False, 'measurement': None, 'required_outputs': None, 'requires_real': False, 'task_type': None, 'version': 1}
+SPEC-ALIAS {'must_confirm': True}: accepted contract={'acceptance_criteria': ['x'], 'deps': [], 'human_approval_required': False, 'measurement': None, 'required_outputs': None, 'requires_real': False, 'task_type': None, 'version': 1}
+SPEC-ALIAS {'confirmation': True}: accepted contract={'acceptance_criteria': ['x'], 'deps': [], 'human_approval_required': False, 'measurement': None, 'required_outputs': None, 'requires_real': False, 'task_type': None, 'version': 1}
+SPEC-ALIAS {'real_execution': True}: accepted contract={'acceptance_criteria': ['x'], 'deps': [], 'human_approval_required': False, 'measurement': None, 'required_outputs': None, 'requires_real': False, 'task_type': None, 'version': 1}
+SPEC-ALIAS {'outputs': ['a.txt']}: accepted contract={'acceptance_criteria': ['x'], 'deps': [], 'human_approval_required': False, 'measurement': None, 'required_outputs': None, 'requires_real': False, 'task_type': None, 'version': 1}
+SPEC-ALIAS {'deliverables': ['a.txt']}: accepted contract={'acceptance_criteria': ['x'], 'deps': [], 'human_approval_required': False, 'measurement': None, 'required_outputs': None, 'requires_real': False, 'task_type': None, 'version': 1}
+SPEC-ALIAS {'acceptance_criteria': ['x'], 'unknown_requirement': 'must do Y'}: accepted contract={'acceptance_criteria': ['x'], 'deps': [], 'human_approval_required': False, 'measurement': None, 'required_outputs': None, 'requires_real': False, 'task_type': None, 'version': 1}
+NESTED {'id': 'work', 'title': 'Do', 'role': 'dev', 'required_outputs': [{'path': 'a.txt', 'secret_requirement': 'signed'}]} -> contract {'acceptance_criteria': None, 'deps': [], 'human_approval_required': False, 'measurement': None, 'required_outputs': [{'path': 'a.txt', 'secret_requirement': 'signed'}], 'requires_real': False, 'task_type': None, 'version': 1}
+NESTED BLOCKED {'id': 'work', 'title': 'Do', 'role': 'dev', 'measurement': {'metric': 'functions', 'source_content': 'def f(): pass', 'secret_requirement': 'x'}} I02: measurement declares no source identity: the intended source (source_path+source_sha256 or source_task) must be bound in the immutable 
+NESTED BLOCKED {'id': 'work', 'title': 'Do', 'role': 'dev', 'task_contract': {'acceptance_criteria': ['x'], 'nested': {'human_approval_required': True}}} I02: unknown task_contract field(s) ['nested']: qualification-critical fields must be declared in the canonical contract schema or the contr
+
+BYPASS forged-task (no chain submit) claim+complete: done
+BYPASS forged-task verify: verified
+BYPASS dep namespace swap w:a->x:a claim: running ['x:a']
+BLOCKED criteria v1 weaken verify: I02: no complete qualifying evidence bound to output, attempt, lease generation, contract and criteria
+change_criteria -> 2
+BLOCKED stale confirmation: confirmation is bound to superseded criteria; re-confirmation under the current criteria hash+version is required before
+BYPASS criteria downgrade v2->v1 confirmation replay claim: running
+BLOCKED contract swap: task 'w:a' contract hash state/chain mismatch: contract mutated after submit (REV017-001/002)
+BLOCKED resubmit workflow_specs mutation: idempotency key 'w' reused with different workflow requirements
+IM methods: ['accept', 'add_evidence', 'admin_id', 'artifact_base', 'cancel', 'change_criteria', 'check', 'claim', 'clock', 'compatibility_review', 'complete', 'from_dict', 'heartbeat', 'record_confirmation', 'register_agent', 'revoke_agent', 'spend', 'state', 'submit', 'to_dict', 'verify']
+good manifest keys: ['acceptance_criteria', 'approvals', 'claims', 'commit', 'evidence', 'evidence_generation', 'execution', 'findings', 'implementer', 'mandatory_independent_review_requirements', 'metrics', 'project', 'review', 'review_required', 'task_id', 'verdict']
+good violations: []
+QG baseline: BYPASS(no violations)
+QG manifest contract hash != contract: BYPASS(no violations)
+QG manifest contract+correct hash, human_approval but no human record?: BYPASS(no violations)
+QG manifest contract unknown field+rehash: [('F29', 'secret-like value at task_contract.secret_requirement must be redacted'), ('REV019-002', "manifest task contract declares unknown qualification-critical field(s) ['secret_requirement']; unknown fields fail closed, never silently dropped from the immutable contract")]
+ manifest tasks: None
+QG inspect tasks: BYPASS(no violations)
+
+BYPASS criteria v1 weaken pre-claim full verify: verified ['weakened-v1']
+BYPASS role mutate kernel-eng->dev claim: running
+BYPASS workflow entry deleted claim: running
+QG claim contract hash mismatch + human/conf gates unenforced: [('REV019-002', "claim C1 task contract declares unknown qualification-critical field(s) ['confirmation_required']; unknown fields fail closed, never silently dropped from the immutable contract")]
+QG claim acceptance mirror != contract: [('REV021-003', 'claim C1.acceptance_criteria acceptance criteria exist outside the immutable contract (no contract carries them exactly); criteria outside the contract never qualify'), ('REV019-002', 'claim C1.acceptance_criteria acceptance criteria are not bound in the immutable contract (REV021-003)'), ('REV022-004', "claim C1.acceptance_criteria acceptance criteria are not carried by this claim/task's own immutable contract; criteria borrowed from another contract never qualify (REV022-004)")]
+QG manifest contract deps ghost: BYPASS
+QG manifest contract declared_at future/unknown field: BYPASS
+good claim: {"id": "C1", "status": "PASS", "evidence_ids": ["E1", "E2"], "required_levels": ["L2", "L4"]}
+good evidence ts fields: [{}, {}]
+
+KRI-QG baseline: BYPASS
+KRI-QG manifest contract hash mismatch+human/conf+ghost deps: [('REV019-002', "manifest task contract declares unknown qualification-critical field(s) ['confirmation_required']; unknown fields fail closed, never silently dropped from the immutable contract"), ('REV021-003', "manifest contract declares dependencies ['ghost'] that are not execution dependencies []; contract-only dependencies beside an empty execution dependency list never satisfy the contract"), ('REV019-003', "manifest contract declares dependencies ['ghost'] that are not execution dependencies []; contract-only dependencies beside an empty execution dependency list never satisfy the contract")]
+KRI-QG claim contract hash mismatch: BYPASS
+KRI-QG unknown field+future declared_at: [('REV019-002', "manifest task contract declares unknown qualification-critical field(s) ['secret_requirement']; unknown fields fail closed, never silently dropped from the immutable contract")]
+KRI-QG claim mirror != contract: [('REV021-003', '$.claims[0].acceptance_criteria acceptance criteria exist outside the immutable contract and are not mirrored exactly inside it; criteria outside the contract never qualify'), ('REV019-002', '$.claims[0].acceptance_criteria acceptance criteria exist outside the immutable contract and are not mirrored exactly inside it; criteria outside the contract never qualify')]

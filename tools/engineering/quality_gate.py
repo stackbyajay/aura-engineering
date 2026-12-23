@@ -3097,7 +3097,7 @@ def validate(m, base_dir=None):
         if not isinstance(node,dict): return []
         return [(_k,_val) for _k,_val in node.items()
                 if _canon_key(_k) in names]
-    _KNOWN19={"version","task_type","outcome","type","kind","required_outputs","output_contract","measurement","function_names","source","source_path","source_content","source_sha256","source_task","dependency_task","acceptance_criteria","acceptance","criteria","requires_real","real_required","real_execution_required","requires_real_execution","human_approval_required","mandatory_human_approval","deps","dependencies","declared_at","phase","pre_execution","contract_generation","added_after_execution"}
+    _KNOWN19={"version","task_type","outcome","type","kind","required_outputs","output_contract","measurement","function_names","source","source_path","source_content","source_sha256","source_task","dependency_task","acceptance_criteria","acceptance","criteria","requires_real","real_required","real_execution_required","requires_real_execution","human_approval_required","mandatory_human_approval","confirmation_required","mandatory_confirmation","confirmation_gate","deps","dependencies","declared_at","phase","pre_execution","contract_generation","added_after_execution"}
     _KNOWN_TYPES21={"analysis","measurement","measure","count","metrics","deliverable","summary","synopsis","abstract","overview","recap","digest","briefing","report","writeup","write_up","generic","task","work","do_work","general","misc","other","todo","job","activity","default","implementation","development","engineering","kernel_build","build","compilation","test","testing","verification","validation","qualification","review","research","design","documentation","deployment","investigation","audit","code","fix","bugfix","feature","integration","analysis_measurement"}
     _TYPE_TOKENS21={"analysis","measurement","measure","count","metrics","deliverable","summary","synopsis","abstract","overview","recap","digest","briefing","report","writeup","kernel","build","implementation","development","engineering","compilation","test","testing","verification","validation","qualification","review","research","design","documentation","deployment","investigation","audit","code","fix","bugfix","feature","integration","generic","task","work","general"}
     def _known_type21(_t):
@@ -3353,6 +3353,161 @@ def validate(m, base_dir=None):
                 v.append(("REV021-001",f"negative probe {_pid} state {_key} changed during rejected operation"))
                 v.append(("REV022-003",f"negative probe {_pid} state {_key} changed during rejected operation (lossless comparison; absent-vs-null and normalised-key collisions never hide a change, REV022-003)"))
 
+
+    # ---- REV031-001 probe: manifest contract freeze ----
+    # Exact REV031-001 definition pending; provisional class fix.
+    # A declared contract is frozen only if (a) any declared
+    # contract hash actually hashes that contract (a mutated
+    # contract with a stale/foreign hash previously passed),
+    # (b) contract deps resolve to manifest tasks / execution
+    # deps (ghost contract deps passed), (c) declared_at is not
+    # in the future or after the evidence it supposedly preceded
+    # (post-hoc contract), and (d) human-approval/confirmation
+    # gates declared INSIDE the contract are actually satisfied
+    # by a bound record, not silently unenforced.
+    def _ck31(_k):
+        return "_".join(str(_k).strip().lower().replace("-"," ").split())
+    _contract_keys31={"task_contract","pre_execution_contract",
+        "execution_contract","outcome_contract",
+        "deliverable_contract","contract"}
+    _containers31=[("manifest",m)] \
+        +[(f"claim {_c.get('id')}",_c) for _c in claims
+          if isinstance(_c,dict)] \
+        +[(f"task {_t.get('id')}",_t)
+          for _t in (m.get("tasks") or []) if isinstance(_t,dict)]
+    _task_ids31={_t.get("id") for _t in (m.get("tasks") or [])
+                 if isinstance(_t,dict) and isinstance(_t.get("id"),str)}
+    def _ts31(_val):
+        if isinstance(_val,(int,float)) and not isinstance(_val,bool):
+            return float(_val)
+        if isinstance(_val,str) and _val.strip():
+            try:
+                import datetime as _dt
+                _d=_dt.datetime.fromisoformat(
+                    _val.strip().replace("Z","+00:00"))
+                if _d.tzinfo is None:
+                    _d=_d.replace(tzinfo=_dt.timezone.utc)
+                return _d.timestamp()
+            except Exception:
+                return None
+        return None
+    _ev_ts31=[_ts31(_e.get(_k)) for _e in evidence
+              if isinstance(_e,dict)
+              for _k in ("timestamp","ts","created_at","completed_at",
+                         "finished_at","date","time")]
+    _ev_ts31=[_t for _t in _ev_ts31 if _t is not None]
+    import time as _time31
+    _now31=_time31.time()
+    def _human_ok31():
+        for _src in (m.get("approvals"),m.get("review"),m):
+            if isinstance(_src,dict) and (
+                    _src.get("human_approved") is True
+                    or (isinstance(_src.get("human_approver"),str)
+                        and _src["human_approver"].strip())
+                    or (isinstance(_src.get("human"),str)
+                        and _src["human"].strip()
+                        and _src.get("human_approved") is True)):
+                return True
+        _apps=m.get("approvals")
+        if isinstance(_apps,list):
+            return any(isinstance(_a,dict) and (
+                _a.get("human_approved") is True
+                or _a.get("human") is True) for _a in _apps)
+        return False
+    def _conf_ok31(_digest):
+        _recs=[]
+        for _k in ("confirmations","confirmation_records",
+                   "confirmation"):
+            _val=m.get(_k)
+            if isinstance(_val,dict):
+                _recs.extend(_val.values() if _val and all(
+                    isinstance(_x,dict) for _x in _val.values())
+                    else [_val])
+            elif isinstance(_val,list):
+                _recs.extend(_val)
+        return any(isinstance(_r,dict)
+                   and _r.get("confirmed") is True
+                   and str(_r.get("task_contract_hash")
+                           or _r.get("contract_hash") or "").lower()
+                   ==_digest for _r in _recs)
+    for _where31,_cont31 in _containers31:
+        _contracts31=[_val for _k,_val in _cont31.items()
+                      if _ck31(_k) in _contract_keys31
+                      and isinstance(_val,dict) and _val]
+        _hashes31=[(_k,_val) for _k,_val in _cont31.items()
+                   if _ck31(_k) in ("task_contract_hash",
+                                    "contract_hash")]
+        if _hashes31 and not _contracts31 and (
+                GO or _cont31.get("status")=="PASS"):
+            v.append(("REV031-001",
+                f"{_where31} declares a contract hash with no "
+                "contract; an unverifiable freeze never qualifies "
+                "(REV031-001 probe)"))
+        for _contract31 in _contracts31:
+            try:
+                _digest31=hashlib.sha256(json.dumps(
+                    _contract31,sort_keys=True).encode()).hexdigest()
+            except Exception:
+                continue
+            for _hk31,_hv31 in _hashes31:
+                if not isinstance(_hv31,str) \
+                        or _hv31.strip().lower()!=_digest31:
+                    v.append(("REV031-001",
+                        f"{_where31} {_hk31} does not hash its "
+                        "declared contract; a contract mutated "
+                        "after its hash was frozen never qualifies "
+                        "(REV031-001 probe)"))
+            _declared31=_ts31(_contract31.get("declared_at")
+                              or _contract31.get("declaredAt"))
+            if _declared31 is not None and (
+                    _declared31>_now31+86400
+                    or (_ev_ts31 and _declared31>min(_ev_ts31))):
+                v.append(("REV031-001",
+                    f"{_where31} contract declared_at is in the "
+                    "future or after the evidence it supposedly "
+                    "preceded; a post-hoc contract never qualifies "
+                    "(REV031-001 probe)"))
+            _cdeps31=[]
+            for _k,_val in _contract31.items():
+                if _ck31(_k) in ("deps","dependencies") \
+                        and isinstance(_val,(list,tuple)):
+                    _cdeps31=[str(_d) for _d in _val]
+            _edeps31=set()
+            for _k,_val in _cont31.items():
+                if _ck31(_k) in ("deps","dependencies") \
+                        and isinstance(_val,(list,tuple)):
+                    _edeps31={str(_d) for _d in _val}
+            for _d31 in _cdeps31:
+                _short31=[_t for _t in _task_ids31
+                          if _t==_d31 or _t.split(":")[-1]==_d31]
+                if _d31 not in _edeps31 and len(_short31)!=1 \
+                        and (GO or _cont31.get("status")=="PASS"):
+                    v.append(("REV031-001",
+                        f"{_where31} contract dep {_d31!r} does "
+                        "not resolve to a manifest task or "
+                        "execution dep; ghost contract dependencies "
+                        "never qualify (REV031-001 probe)"))
+            _get31=lambda *names: next(
+                (_val for _k,_val in _contract31.items()
+                 if _ck31(_k) in names),None)
+            if (_get31("human_approval_required",
+                       "mandatory_human_approval") is True
+                    and (GO or _cont31.get("status")=="PASS")
+                    and not _human_ok31()):
+                v.append(("REV031-001",
+                    f"{_where31} contract requires human approval "
+                    "but no human approval record satisfies it; "
+                    "a gate declared in the frozen contract is "
+                    "never silently unenforced (REV031-001 probe)"))
+            if (_get31("confirmation_required",
+                       "mandatory_confirmation",
+                       "confirmation_gate") is True
+                    and (GO or _cont31.get("status")=="PASS")
+                    and not _conf_ok31(_digest31)):
+                v.append(("REV031-001",
+                    f"{_where31} contract requires confirmation "
+                    "but no confirmation record bound to this "
+                    "contract hash satisfies it (REV031-001 probe)"))
 
     return v
 

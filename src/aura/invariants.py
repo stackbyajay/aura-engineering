@@ -2135,6 +2135,23 @@ def _effective_contract(task):
                       "task confirmation_required mirror is not in "
                       "the immutable task contract (REV029-001 probe)")
     if "deps" in contract:
+        # REV031-001 probe: qualified deps must stay in the task's
+        # own workflow namespace; swapping w:a -> x:a (same local
+        # id, already verified elsewhere) previously satisfied the
+        # contract deps mirror and borrowed the other workflow's
+        # verified dependency.
+        _tid = task.get("id")
+        if isinstance(_tid, str) and ":" in _tid:
+            _prefix = _tid.split(":", 1)[0] + ":"
+            for _d in task.get("deps") or []:
+                if not (isinstance(_d, str)
+                        and _d.startswith(_prefix)
+                        and ":" not in _d[len(_prefix):]):
+                    return None, ("task_contract_tampered",
+                                  f"task dep {_d!r} is outside the "
+                                  "task's workflow namespace; "
+                                  "dependency identity is frozen "
+                                  "at submit (REV031-001 probe)")
         task_deps = sorted({str(d).split(":")[-1]
                             for d in task.get("deps") or []})
         if task_deps != sorted(contract["deps"] or []):
