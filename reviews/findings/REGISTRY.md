@@ -15,3 +15,10 @@ Source: GOV-REV-003/004. Status FIXED_PENDING_VERIFICATION until independent re-
 | ALT002 | PASS evidence without command (was NEW002) | P1 | FIXED_PENDING_VERIFICATION | test_new002_pass_no_command |
 | ALT003 | criteria change self-review (was NEW003) | P1 | FIXED_PENDING_VERIFICATION | test_new003_criteria_self_review |
 | ALT004 | VERIFIED_CLOSED without bound PASS evidence (was NEW004) | P1 | FIXED_PENDING_VERIFICATION | test_new004_closed_without_evidence |
+| NEW005 | null/non-bool mandatory/real_required/review_required silently optional; non-string N/A justification | P0 | FIXED_PENDING_VERIFICATION | test_new005_mandatory_non_bool |
+| NEW006 | missing/CONDITIONAL/unknown/rejecting-variant review decision supports GO; decision masks verdict | P0 | FIXED_PENDING_VERIFICATION | test_new006_review_decision_variants |
+| NEW007 | list/blank identity (approvals/implementer/aliases/change_reviewed_by/closed_by/accepted_by) evades self-approval | P1 | FIXED_PENDING_VERIFICATION | test_new007_identity_type_confusion |
+| NEW008 | mock/synthetic level L4+ (no integration_level) satisfies real/deployment levels; L4+ PASS without dependency_mode=real; invalid integration_level | P0 | FIXED_PENDING_VERIFICATION | test_new008_mock_levels |
+| NEW009 | stripped contract/criteria binding on evidence/review; blank/non-string project/task/commit/criteria/contract identity | P0 | FIXED_PENDING_VERIFICATION | test_new009_contract_criteria_binding |
+| NEW010 | malformed typed fields crash validator or bypass (severity/kind/level list, string numerics/timestamps/artifact) | P1 | FIXED_PENDING_VERIFICATION | test_new010_malformed_types_no_crash |
+| NEW011 | GO with all mandatory N/A (justified) + only optional PASS; no mandatory PASS | P1 | FIXED_PENDING_VERIFICATION | test_new011_no_mandatory_pass |
