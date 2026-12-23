@@ -1647,7 +1647,10 @@ def _bind_source_identity(spec, artifact_base, operation, deps,
                 reason="measurement_source_contract_omitted",
                 operation=operation)
         dep_ids = {str(d) for d in (deps or ())}
-        if dep_ids and source_task not in dep_ids and not any(
+        # REV019-003: source_task not declared as a dependency is
+        # never accepted, including when no dependencies are
+        # declared at all (empty deps cannot bind a source task).
+        if source_task not in dep_ids and not any(
                 d.split(":")[-1] == source_task for d in dep_ids):
             raise InvariantError(
                 "I02", f"{what} source_task {source_task!r} is not a "
@@ -1760,10 +1763,57 @@ def _normalize_required_outputs_contract(value, artifact_base,
     return entries
 
 
+_CONTRACT_KNOWN_KEYS = {
+    "version", "task_type", "outcome", "type", "kind",
+    "required_outputs", "output_contract", "measurement",
+    "source", "source_path", "source_content", "source_sha256", "source_task",
+    "dependency_task", "acceptance_criteria", "acceptance",
+    "criteria", "requires_real", "real_execution_required",
+    "requires_real_execution", "human_approval_required",
+    "mandatory_human_approval", "deps", "dependencies"}
+_GENERIC_TASK_TYPES = {"generic", "task", "work", "do_work",
+                       "general", "misc", "other", "todo", "job",
+                       "activity", "default"}
+
+
+def _norm_acceptance(value, operation, task_id):
+    if value is None:
+        return None
+    if isinstance(value, str):
+        if not value.strip():
+            raise InvariantError(
+                "I02", "acceptance_criteria must not be blank "
+                       "(REV019-002)",
+                reason="task_contract_malformed",
+                operation=operation, task_id=task_id)
+        return value.strip()
+    if isinstance(value, (list, tuple)):
+        if not value or any(
+                not (isinstance(x, str) and x.strip())
+                and not (isinstance(x, dict) and x)
+                for x in value):
+            raise InvariantError(
+                "I02", "acceptance_criteria list must carry "
+                       "non-blank criteria (REV019-002)",
+                reason="task_contract_malformed",
+                operation=operation, task_id=task_id)
+        return copy.deepcopy(list(value))
+    if isinstance(value, dict) and value:
+        return copy.deepcopy(value)
+    raise InvariantError(
+        "I02", "acceptance_criteria must be a non-empty string, "
+               "list or object (REV019-002)",
+        reason="task_contract_malformed", operation=operation,
+        task_id=task_id)
+
+
 def _build_task_contract(task_id=None, title=None, task_type=None,
                          required_outputs=None, measurement=None,
                          task_contract=None, artifact_base=None,
-                         operation="submit", deps=()):
+                         operation="submit", deps=(),
+                         acceptance_criteria=None,
+                         requires_real=None,
+                         human_approval_required=None):
     """Build the immutable pre-execution contract from the submit
     declaration. Returns the contract dict; raises InvariantError
     when a deliverable/measurement requirement is hinted or declared
@@ -1779,6 +1829,26 @@ def _build_task_contract(task_id=None, title=None, task_type=None,
                 reason="task_contract_malformed", operation=operation,
                 task_id=task_id)
         declared = copy.deepcopy(task_contract)
+        # REV019-002: unknown qualification-critical contract
+        # fields fail closed; silently dropping a declared
+        # requirement from the immutable contract (and its hash)
+        # would let materially different contracts normalise to
+        # the same contract.
+        _unknown = sorted(set(declared) - _CONTRACT_KNOWN_KEYS)
+        if _unknown:
+            raise InvariantError(
+                "I02", f"unknown task_contract field(s) {_unknown}: "
+                       "qualification-critical fields must be "
+                       "declared in the canonical contract schema "
+                       "or the contract fails closed (REV019-002)",
+                reason="task_contract_unknown_field",
+                operation=operation, task_id=task_id)
+        if "version" in declared and declared["version"] != 1:
+            raise InvariantError(
+                "I02", "unsupported task_contract version "
+                       f"{declared['version']!r} (REV019-002)",
+                reason="task_contract_malformed",
+                operation=operation, task_id=task_id)
     def _pick(key, explicit, *alts):
         value = declared.get(key)
         for alt in alts:
@@ -1803,13 +1873,53 @@ def _build_task_contract(task_id=None, title=None, task_type=None,
     raw_required = _pick("required_outputs", required_outputs,
                          "output_contract")
     raw_measurement = _pick("measurement", measurement)
+    # REV019-002: acceptance criteria and authority requirements
+    # (real execution, mandatory human approval) are part of the
+    # immutable contract and its hash, never dropped.
+    acceptance_norm = _norm_acceptance(
+        _pick("acceptance_criteria", acceptance_criteria,
+              "acceptance", "criteria"), operation, task_id)
+    def _authority(key, explicit, *alts):
+        value = _pick(key, explicit, *alts)
+        if value is None:
+            return False
+        if not isinstance(value, bool):
+            raise InvariantError(
+                "I02", f"{key} must be boolean (REV019-002)",
+                reason="task_contract_malformed",
+                operation=operation, task_id=task_id)
+        return value
+    requires_real_norm = _authority(
+        "requires_real", requires_real, "real_execution_required",
+        "requires_real_execution")
+    human_approval_norm = _authority(
+        "human_approval_required", human_approval_required,
+        "mandatory_human_approval")
+    declared_deps = _pick("deps", list(deps) if deps else None,
+                          "dependencies")
+    if declared_deps is not None and (
+            isinstance(declared_deps, str)
+            or not isinstance(declared_deps, (list, tuple))
+            or any(not _identity_ok(d) for d in declared_deps)):
+        raise InvariantError(
+            "I02", "contract deps must be a list of task ids "
+                   "(REV019-002/003)",
+            reason="task_contract_malformed", operation=operation,
+            task_id=task_id)
+    deps_norm = sorted({str(d) for d in (declared_deps or [])})
+    if deps and set(deps_norm) != {str(d) for d in deps}:
+        raise InvariantError(
+            "I02", "contract deps do not match declared task "
+                   "dependencies (REV019-003)",
+            reason="task_contract_conflict", operation=operation,
+            task_id=task_id)
     # a contract-level source binds the measurement source identity
     if isinstance(raw_measurement, dict) and any(
             declared.get(k) is not None for k in (
-                "source", "source_path", "source_sha256",
+                "source", "source_path", "source_content", "source_sha256",
                 "source_task")):
         raw_measurement = copy.deepcopy(raw_measurement)
-        for key in ("source", "source_path", "source_sha256",
+        for key in ("source", "source_path", "source_content", "source_sha256",
                     "source_task"):
             if raw_measurement.get(key) is None \
                     and declared.get(key) is not None:
@@ -1847,9 +1957,29 @@ def _build_task_contract(task_id=None, title=None, task_type=None,
                    "its intended source identity (REV017-001)",
             reason="measurement_contract_omitted",
             operation=operation, task_id=task_id)
+    # REV019-002: a generic task / declared contract without
+    # substantive requirements (required outputs, measurement or
+    # acceptance criteria) enforces nothing and never qualifies.
+    if not required_norm and measurement_norm is None \
+            and acceptance_norm is None \
+            and not requires_real_norm \
+            and not human_approval_norm and (
+                task_contract is not None
+                or norm_type in _GENERIC_TASK_TYPES):
+        raise InvariantError(
+            "I02", "generic task has no substantive contract: "
+                   "required_outputs, measurement or "
+                   "acceptance_criteria must be declared in the "
+                   "immutable pre-execution contract (REV019-002)",
+            reason="task_contract_not_substantive",
+            operation=operation, task_id=task_id)
     return {"version": 1, "task_type": norm_type,
             "required_outputs": required_norm,
-            "measurement": measurement_norm}
+            "measurement": measurement_norm,
+            "acceptance_criteria": acceptance_norm,
+            "requires_real": requires_real_norm,
+            "human_approval_required": human_approval_norm,
+            "deps": deps_norm}
 
 
 def _effective_contract(task):
@@ -1873,7 +2003,14 @@ def _effective_contract(task):
                 "task_type": _norm_task_type(task.get("task_type"))
                 if isinstance(task.get("task_type"), str) else None,
                 "required_outputs": task.get("required_outputs"),
-                "measurement": task.get("measurement")}, None
+                "measurement": task.get("measurement"),
+                "acceptance_criteria":
+                    task.get("acceptance_criteria"),
+                "requires_real": task.get("requires_real", False),
+                "human_approval_required":
+                    task.get("human_approval_required", False),
+                "deps": sorted({str(d).split(":")[-1]
+                                for d in task.get("deps") or []})}, None
     if not isinstance(contract, dict) or not contract:
         return None, ("task_contract_tampered",
                       "persisted task contract is malformed "
@@ -1890,6 +2027,24 @@ def _effective_contract(task):
             return None, ("task_contract_tampered",
                           f"task {key} mirror does not match the "
                           "immutable task contract (REV017-001/002)")
+    # REV019-002: acceptance/authority mirrors must match the
+    # hash-bound contract when present (legacy v1 contracts
+    # without these keys synthesise from mirrors, never drop a
+    # declared requirement silently in new contracts).
+    for key in ("acceptance_criteria", "requires_real",
+                "human_approval_required"):
+        if key in contract and task.get(key, False if key !=
+                "acceptance_criteria" else None) != contract[key]:
+            return None, ("task_contract_tampered",
+                          f"task {key} mirror does not match the "
+                          "immutable task contract (REV019-002)")
+    if "deps" in contract:
+        task_deps = sorted({str(d).split(":")[-1]
+                            for d in task.get("deps") or []})
+        if task_deps != sorted(contract["deps"] or []):
+            return None, ("task_contract_tampered",
+                          "task deps mirror does not match the "
+                          "immutable task contract (REV019-003)")
     return contract, None
 
 
@@ -3906,12 +4061,16 @@ class InvariantMachine:
         return _registered_role(self.state, agent_id, roles)
 
     def submit(self, task_id, role, deps=(), idempotency_key=None,
-               requires_real=False, contract_id=None,
-               human_approval_required=False, required_outputs=None,
+               requires_real=None, contract_id=None,
+               human_approval_required=None, required_outputs=None,
                output_contract=None, measurement=None, title=None,
-               task_type=None, outcome=None, task_contract=None):
-        if not isinstance(requires_real, bool) \
-                or not isinstance(human_approval_required, bool):
+               task_type=None, outcome=None, task_contract=None,
+               acceptance_criteria=None):
+        if (requires_real is not None
+                and not isinstance(requires_real, bool)) \
+                or (human_approval_required is not None
+                    and not isinstance(human_approval_required,
+                                       bool)):
             raise InvariantError("I02", "requires_real/human_approval_required"
                                          " must be boolean")
         if not _identity_ok(task_id) or not _identity_ok(role):
@@ -3944,14 +4103,21 @@ class InvariantMachine:
             if required_outputs is not None else output_contract,
             measurement=measurement, task_contract=task_contract,
             artifact_base=self.artifact_base, operation="submit",
-            deps=list(deps))
+            deps=list(deps),
+            acceptance_criteria=acceptance_criteria,
+            requires_real=requires_real,
+            human_approval_required=human_approval_required)
         required_outputs = contract["required_outputs"]
         measurement = contract["measurement"]
+        requires_real = contract["requires_real"]
+        human_approval_required = contract["human_approval_required"]
+        acceptance_criteria = contract["acceptance_criteria"]
         payload = {"task_id": task_id, "role": role, "deps": list(deps),
                    "requires_real": requires_real,
                    "contract_id": contract_id,
                    "human_approval_required": human_approval_required,
                    "title": title,
+                   "acceptance_criteria": acceptance_criteria,
                    "task_contract": contract,
                    "required_outputs": required_outputs,
                    "measurement": measurement}
@@ -3981,6 +4147,7 @@ class InvariantMachine:
              "criteria_version": self.state.get("criteria_version", 1),
              "human_approval_required": human_approval_required,
              "requires_real": requires_real,
+             "acceptance_criteria": acceptance_criteria,
              "rejected_output_hash": None, "reassessment": None,
              "title": title,
              "task_type": contract["task_type"],

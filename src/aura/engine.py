@@ -142,7 +142,7 @@ class Engine:
             t.setdefault("criteria_hash",data["criteria_hash"])
             t.setdefault("criteria_version",data["criteria_version"])
             t.setdefault("human_approval_required",False)
-            t.setdefault("requires_real",False)
+            t.setdefault("requires_real",False); t.setdefault("acceptance_criteria",None)
             t.setdefault("stale_criteria",False); t.setdefault("stale_evidence_hashes",[])
             t.setdefault("compatibility_review",None); t.setdefault("chain_evidence",True); t.setdefault("evidence_generation",0)
             t.setdefault("required_outputs",None); t.setdefault("measurement",None)
@@ -593,7 +593,11 @@ class Engine:
                 task_contract=sp.get("task_contract"),
                 artifact_base=self.artifact_base,
                 operation="submit_workflow",
-                deps=list(sp.get("deps",[])))
+                deps=list(sp.get("deps",[])),
+                acceptance_criteria=sp.get("acceptance_criteria"),
+                requires_real=sp.get("requires_real"),
+                human_approval_required=sp.get(
+                    "human_approval_required"))
         except InvariantError as e:
             raise _engine_error(e,"submit_workflow") from e
     def _spec_payload(self,workflow_key,specs):
@@ -603,8 +607,9 @@ class Engine:
             norm.append({"id":sp["id"],"title":sp["title"],"role":sp["role"],
                 "deps":sorted(sp.get("deps",[])),
                 "contract_id":sp.get("contract_id") or workflow_key,
-                "requires_real":sp.get("requires_real",False),
-                "human_approval_required":sp.get("human_approval_required",False),
+                "requires_real":_contract["requires_real"],
+                "human_approval_required":_contract["human_approval_required"],
+                "acceptance_criteria":_contract["acceptance_criteria"],
                 "task_contract":_contract,
                 "required_outputs":_contract["required_outputs"],
                 "measurement":_contract["measurement"]})
@@ -635,7 +640,8 @@ class Engine:
                             "contract_id":t.get("contract_id") or workflow_key,
                             "requires_real":t.get("requires_real",False),
                             "human_approval_required":t.get("human_approval_required",False),
-                            "task_contract":t.get("task_contract") or {"version":1,"task_type":t.get("task_type"),"required_outputs":t.get("required_outputs"),"measurement":t.get("measurement")},
+                            "acceptance_criteria":t.get("acceptance_criteria"),
+                            "task_contract":t.get("task_contract") or {"version":1,"task_type":t.get("task_type"),"required_outputs":t.get("required_outputs"),"measurement":t.get("measurement"),"acceptance_criteria":t.get("acceptance_criteria"),"requires_real":t.get("requires_real",False),"human_approval_required":t.get("human_approval_required",False),"deps":sorted(d.split(":",1)[1] for d in t["deps"])},
                             "required_outputs":t.get("required_outputs"),
                             "measurement":t.get("measurement")})
                     seen=_hash(sorted(legacy,key=lambda x:x["id"]))
@@ -662,8 +668,9 @@ class Engine:
                     "contract_id":sp.get("contract_id") or workflow_key,
                     "criteria_hash":self.state.get("criteria_hash"),
                     "criteria_version":self.state.get("criteria_version",1),
-                    "human_approval_required":sp.get("human_approval_required",False),
-                    "requires_real":sp.get("requires_real",False),
+                    "human_approval_required":_contract["human_approval_required"],
+                    "requires_real":_contract["requires_real"],
+                    "acceptance_criteria":_contract["acceptance_criteria"],
                     "stale_criteria":False,"stale_evidence_hashes":[],
                     "task_type":_contract["task_type"],
                     "task_contract":copy.deepcopy(_contract),
