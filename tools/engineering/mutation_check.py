@@ -441,8 +441,8 @@ assert any("baseline definition sha256" in x for x in failures), \\
 """},
     {"id": "M17-REV020-003-omitted-mandatory-list",
      "file": "tools/engineering/quality_gate.py",
-     "old": "    if _policy_required and not _policy_occurrences:",
-     "new": "    if False and _policy_required and not _policy_occurrences:",
+     "old": "    if _policy_required and not any(",
+     "new": "    if False and _policy_required and not any(",
      "probe": """
 from quality_gate import validate
 m = {"commit": "c1", "verdict": "GO", "implementer": "muse",
@@ -474,8 +474,8 @@ assert "REV020-002" in codes, \\
 """},
     {"id": "M19-REV021-001-lossless-snapshot",
      "file": "tools/engineering/quality_gate.py",
-     "old": "            return {str(_canon_key(_k) or _k):_canon_value21(_sub) for _k,_sub in sorted(_val.items(),key=lambda kv:str(kv[0]))}",
-     "new": "            return {str(_canon_key(_k) or _k):_canon_value21(_sub) for _k,_sub in sorted(_val.items(),key=lambda kv:str(kv[0])) if _canon_key(_k) not in ('generation','secondary_status')}",
+     "old": '            return ["dict",_items]',
+     "new": '            return ["dict",[_kv for _kv in _items if _kv[0] not in (["str","generation"],["str","secondary_status"])]]',
      "probe": """
 import hashlib
 from quality_gate import validate
@@ -590,6 +590,188 @@ codes = {c for c, _ in validate(m, base_dir=".")}
 assert "REV021-004" in codes, \\
     "PROBE_ASSERT:M22-REV021-004-pooled-producer-decls"
 """},
+    {"id": "M23-REV022-001-registry-pin",
+     "file": "tools/engineering/review_intake_check.py",
+     "old": "    if hashlib.sha256(anchor_bytes).hexdigest() != \\",
+     "new": "    if False and hashlib.sha256(anchor_bytes).hexdigest() != \\",
+     "probe": """
+import hashlib, json, pathlib
+from review_intake_check import check
+root = pathlib.Path(".")
+(root / "reviews/findings").mkdir(parents=True)
+(root / "reviews/intake").mkdir(parents=True)
+""" + CANON_REGISTRY_PROBE + """
+write_registry([("REV016-001", "P0")])
+failures = check(root)
+assert any("registry_anchor.json bytes do not match" in f
+           and "REV022-001" in f for f in failures), \
+    "PROBE_ASSERT:M23-REV022-001-registry-pin"
+"""},
+    {"id": "M24-REV022-002-receipt-pin",
+     "file": "tools/engineering/quality_gate.py",
+     "old": "        if not _pin_ok:",
+     "new": "        if False and not _pin_ok:",
+     "probe": """
+import hashlib, json, pathlib
+from quality_gate import validate
+d = pathlib.Path("reviews/intake/GOV-REV-019")
+d.mkdir(parents=True)
+report = "REV019-001 (P3): substituted\\n"
+(d / "report.md").write_text(report)
+digest = hashlib.sha256(report.encode()).hexdigest()
+mir = [{"id": f"MIR-00{i}", "mandatory": True, "enabled": True}
+       for i in range(1, 6)]
+(d / "intake.json").write_text(json.dumps(
+    {"review_id": "GOV-REV-019", "score": 100,
+     "report": "report.md", "report_sha256": digest,
+     "findings": [{"id": "REV019-001", "severity": "P3",
+                   "definition": "substituted"}],
+     "mandatory_independent_review_requirements": mir}))
+m = {"commit": "c1", "verdict": "GO", "implementer": "muse",
+     "mandatory_independent_review_requirements": mir,
+     "review_intake": {"review_id": "GOV-REV-019",
+                       "report": "reviews/intake/GOV-REV-019/report.md",
+                       "report_sha256": digest, "score": 100,
+                       "findings": ["REV019-001"]},
+     "claims": [], "evidence": [], "findings": [], "metrics": {},
+     "execution": {}, "acceptance_criteria": {}}
+codes = {c for c, _ in validate(m, base_dir=".")}
+assert "REV022-002" in codes, \
+    "PROBE_ASSERT:M24-REV022-002-receipt-pin"
+"""},
+    {"id": "M25-REV022-003-lossless-string",
+     "file": "tools/engineering/quality_gate.py",
+     "old": '            return ["str",_val]',
+     "new": '            return ["str",_val.strip()]',
+     "probe": """
+import hashlib
+from quality_gate import validate
+anchor = hashlib.sha256(b"anchor").hexdigest()
+snap = {"criteria_version": 1, "criteria_hash": "crit1",
+        "registry_anchor": anchor, "manifest_generation": 1,
+        "evidence_generation": 1, "task_status": "pending",
+        "evidence_anchor": {"sha256": anchor, "note": " x "}}
+after = dict(snap)
+after["evidence_anchor"] = {"sha256": anchor, "note": "x"}
+m = {"commit": "c1", "verdict": "GO", "implementer": "muse",
+     "mandatory_independent_review_requirements": [
+         {"id": f"MIR-00{i}", "mandatory": True, "enabled": True}
+         for i in range(1, 6)],
+     "negative_probes": [{"id": "NP1", "operation": "weaken",
+                          "result": "REJECTED",
+                          "reason_code": "I99:x",
+                          "expected_reason_code": "I99:x",
+                          "before": snap, "after": after}],
+     "claims": [], "evidence": [], "findings": [], "metrics": {},
+     "execution": {}, "acceptance_criteria": {}}
+codes = {c for c, _ in validate(m)}
+assert "REV022-003" in codes, \
+    "PROBE_ASSERT:M25-REV022-003-lossless-string"
+"""},
+    {"id": "M26-REV022-004-borrowed-criteria",
+     "file": "tools/engineering/quality_gate.py",
+     "old": "_contracts_here=[_c for _w,_c,_cid in _all_contracts21 if _cid==id(_cont)]",
+     "new": "_contracts_here=[_c for _w,_c,_cid in _all_contracts21]",
+     "probe": """
+from quality_gate import validate
+m = {"commit": "c1", "verdict": "GO", "implementer": "muse",
+     "mandatory_independent_review_requirements": [
+         {"id": f"MIR-00{i}", "mandatory": True, "enabled": True}
+         for i in range(1, 6)],
+     "claims": [{"id": "C1", "status": "PASS",
+                 "acceptance_criteria": ["done means x"]},
+                {"id": "C2", "status": "PASS",
+                 "task_contract": {
+                     "task_type": "analysis",
+                     "acceptance_criteria": ["done means x"]}}],
+     "evidence": [], "findings": [], "metrics": {},
+     "execution": {}, "acceptance_criteria": {}}
+codes = {c for c, _ in validate(m)}
+assert "REV022-004" in codes, \
+    "PROBE_ASSERT:M26-REV022-004-borrowed-criteria"
+"""},
+    {"id": "M27-REV022-005-pooled-ownership",
+     "file": "tools/engineering/quality_gate.py",
+     "old": "        _multi_owner=len(_source_owners)>1",
+     "new": "        _multi_owner=False",
+     "probe": """
+import hashlib, pathlib
+from quality_gate import validate
+def sha(p):
+    return hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest()
+pathlib.Path("a.json").write_text('{"functions": 1}')
+pathlib.Path("b.json").write_text('{"functions": 1, "x": 2}')
+pathlib.Path("out.json").write_text(
+    '{"functions": 1, "note": "work"}')
+def claim(cid, dep):
+    return {"id": cid, "status": "PASS", "kind": "measurement",
+            "deps": [dep],
+            "measurement": {"metric": "functions",
+                            "source_task": dep},
+            "task_contract": {
+                "task_type": "measurement", "deps": [dep],
+                "measurement": {"metric": "functions",
+                                "source_task": dep},
+                "required_outputs": [{"name": "functions",
+                                      "fields": ["functions"]}]}}
+m = {"commit": "c1", "verdict": "GO", "implementer": "muse",
+     "mandatory_independent_review_requirements": [
+         {"id": f"MIR-00{i}", "mandatory": True, "enabled": True}
+         for i in range(1, 6)],
+     "claims": [claim("C1", "analysis"), claim("C2", "other")],
+     "tasks": [{"id": "analysis", "status": "verified",
+                "output": {"artifact_path": "a.json",
+                           "artifact_sha256": sha("a.json")}},
+               {"id": "other", "status": "verified",
+                "output": {"artifact_path": "b.json",
+                           "artifact_sha256": sha("b.json")}}],
+     "output": {"artifact_path": "out.json",
+                "artifact_sha256": sha("out.json"),
+                "source_sha256": sha("a.json"),
+                "upstream_sha256": sha("b.json")},
+     "evidence": [], "findings": [], "metrics": {},
+     "execution": {}, "acceptance_criteria": {}}
+codes = {c for c, _ in validate(m, base_dir=".")}
+assert "REV022-005" in codes, \
+    "PROBE_ASSERT:M27-REV022-005-pooled-ownership"
+"""},
+    {"id": "M28-REV022-006-policy-scope",
+     "file": "tools/engineering/quality_gate.py",
+     "old": "            _in_scope for _w, _r, _in_scope",
+     "new": "            True for _w, _r, _in_scope",
+     "probe": """
+from quality_gate import validate
+mir = [{"id": f"MIR-00{i}", "mandatory": True, "enabled": True}
+       for i in range(1, 6)]
+m = {"commit": "c1", "verdict": "GO", "implementer": "muse",
+     "claims": [], "findings": [], "metrics": {},
+     "execution": {}, "acceptance_criteria": {},
+     "evidence": [{"id": "E1",
+                   "mandatory_independent_review_requirements":
+                       mir}]}
+codes = {c for c, _ in validate(m)}
+assert "REV022-006" in codes, \
+    "PROBE_ASSERT:M28-REV022-006-policy-scope"
+"""},
+    {"id": "M29-REV022-004-authority-alias-builder",
+     "file": "src/aura/invariants.py",
+     "old": "        if values and any(",
+     "new": "        if False and values and any(",
+     "probe": """
+from invariants import _build_task_contract, InvariantError
+try:
+    _build_task_contract(task_contract={
+        "task_type": "analysis",
+        "acceptance_criteria": ["x"],
+        "requires_real": True,
+        "real_execution_required": False})
+    raise AssertionError(
+        "PROBE_ASSERT:M29-REV022-004-authority-alias-builder")
+except InvariantError as e:
+    assert e.reason == "task_contract_conflict", \
+        "PROBE_ASSERT:M29-REV022-004-authority-alias-builder"
+"""},
+
 ]
 
 

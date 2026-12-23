@@ -1891,18 +1891,24 @@ def _build_task_contract(task_id=None, title=None, task_type=None,
                 reason="task_contract_malformed",
                 operation=operation, task_id=task_id)
     def _pick(key, explicit, *alts):
-        value = declared.get(key)
-        for alt in alts:
-            if value is None:
-                value = declared.get(alt)
-        if explicit is not None and value is not None \
-                and explicit != value:
+        # REV022-004: every alias present must agree -- picking
+        # the first alias silently would let contradictory
+        # authority/criteria/type declarations qualify under
+        # whichever value happened to be read first.
+        values = [declared[k] for k in (key,) + alts
+                  if declared.get(k) is not None]
+        if explicit is not None:
+            values.append(explicit)
+        if values and any(
+                type(v) is not type(values[0]) or v != values[0]
+                for v in values[1:]):
             raise InvariantError(
                 "I02", f"contradictory {key} declarations in task "
-                       "contract (REV017-002)",
+                       f"contract: aliases {values!r} disagree "
+                       "(REV017-002/REV022-004)",
                 reason="task_contract_conflict", operation=operation,
                 task_id=task_id)
-        return explicit if explicit is not None else value
+        return values[0] if values else None
     raw_type = _pick("task_type", task_type, "outcome", "type",
                      "kind")
     try:

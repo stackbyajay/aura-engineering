@@ -56,6 +56,18 @@ severity P0-P3 present, non-empty definition/source/regression,
 exact known key sets, strict JSON (non-finite numbers such as
 1e999 rejected in registry, baseline and anchor alike).
 
+REV022-001 coordinated registry substitution: registry data
+cannot authenticate itself. The exact registry_anchor.json and
+REGISTRY.md bytes are pinned in CANONICAL_REGISTRY_PINS in this
+checker code (the anchor in turn binds registry.json and
+registry_baseline.json bytes). Coordinated replacement of a
+definition/status/fixture_refs with regenerated baseline+anchor
+therefore fails without a deliberate, separately reviewed
+checker-code pin update -- which is the coordinator registry-sync
+step, never an implementation-agent edit. Fixture references are
+additionally structural (repo AURA/KRI, canonical relative path)
+and AURA references must exist in a full repo root.
+
 Registry files are read-only here (coordinator-owned); a lone
 aggregate REV<nnn> placeholder is accepted only while exact-id
 sync is pending -- a partial exact sync fails. Exit 0 = PASS,
@@ -164,6 +176,19 @@ CANONICAL_INTAKE_PINS = {
         }},
 }
 
+# REV022-001 canonical registry pins: sha256 of the exact
+# registry_anchor.json / REGISTRY.md bytes. Updated only
+# deliberately, in a separately reviewed coordinator sync, when
+# the registry itself is synced. A coordinated data-only
+# substitution (definition/status/fixture_refs + regenerated
+# baseline + anchor) cannot update these.
+CANONICAL_REGISTRY_PINS = {
+    "registry_anchor.json":
+        "4260092012d6223d6ed9f9b8c1ec40c6ae3add72f32468d5f220cf0e4cd3fc7e",
+    "REGISTRY.md":
+        "3d75ea6438cc82470bbae9bf7868eae7b66d2a1a34f0f4096429642f0e4c376e",
+}
+
 _INTAKE_KEYS = {"review_id", "score", "report", "report_sha256",
                 "findings", "mandatory_independent_review_requirements"}
 _FINDING_KEYS = {"id", "severity", "definition"}
@@ -218,7 +243,13 @@ def _nonempty_str(value):
         and value == value.strip()
 
 
-def _validate_registry_record(entry, failures, superseded=False):
+_FIXTURE_PATH_RE = re.compile(
+    r"^(?:tests|reviews|src|tools|docs|evidence)/"
+    r"[A-Za-z0-9_][A-Za-z0-9_.\-/]*$")
+
+
+def _validate_registry_record(entry, failures, superseded=False,
+                              root=None):
     """REV020-001/004 strict registry record. Returns id or None."""
     label = "superseded registry" if superseded else "registry"
     if not isinstance(entry, dict):
@@ -268,16 +299,42 @@ def _validate_registry_record(entry, failures, superseded=False):
                 f"{fid}: registry {key} must be a non-empty "
                 "string (REV020-004 malformed record)")
     refs = entry.get("fixture_refs")
+    # REV022-001: fixture references are structural, never free
+    # text -- exactly {repo: AURA|KRI, path: canonical relative
+    # path}, no duplicates, and an AURA reference must name a
+    # real non-symlink file in a full repo root (a partial
+    # reviews-only copy is still bound by the registry pin).
     def _ref_ok(r):
-        return _nonempty_str(r) or (
-            isinstance(r, dict) and set(r) == {"repo", "path"}
-            and _nonempty_str(r.get("repo"))
-            and _nonempty_str(r.get("path")))
+        if not (isinstance(r, dict) and set(r) == {"repo", "path"}
+                and r.get("repo") in ("AURA", "KRI")
+                and isinstance(r.get("path"), str)
+                and _FIXTURE_PATH_RE.match(r["path"])
+                and ".." not in r["path"].split("/")
+                and "//" not in r["path"]
+                and not r["path"].endswith("/")):
+            return False
+        if r["repo"] == "AURA" and root is not None \
+                and (root / "tests").is_dir():
+            target = root / r["path"]
+            if target.is_symlink() or not target.is_file() \
+                    or target.resolve().parent != \
+                    (root / r["path"]).parent.resolve() \
+                    or root.resolve() not in \
+                    target.resolve().parents:
+                return False
+        return True
     if refs is not None and (not isinstance(refs, list)
-                             or any(not _ref_ok(r) for r in refs)):
+                             or any(not _ref_ok(r) for r in refs)
+                             or len({json.dumps(r, sort_keys=True)
+                                     for r in refs
+                                     if isinstance(r, dict)})
+                             != len(refs)):
         failures.append(
             f"{fid}: registry fixture_refs must be a list of "
-            "{repo, path} references (REV020-004)")
+            "unique {repo: AURA|KRI, path: canonical relative "
+            "path} references naming real AURA files; fabricated "
+            "fixture references are rejected "
+            "(REV020-004/REV022-001)")
     if "disposition_reason" in entry and not _nonempty_str(
             entry.get("disposition_reason")):
         failures.append(
@@ -381,12 +438,38 @@ def _check(root):
         baseline_bytes = baseline_path.read_bytes()
         baseline = _strict_json_loads(
             baseline_bytes.decode("utf-8"))
+        anchor_bytes = anchor_path.read_bytes()
         anchor = _strict_json_loads(
-            anchor_path.read_bytes().decode("utf-8"))
+            anchor_bytes.decode("utf-8"))
     except Exception as e:
         return [f"cannot read registry/baseline/anchor "
                 f"(strict JSON, non-finite numbers rejected): {e} "
                 "(REV020-004 malformed record)"]
+    # REV022-001: registry data cannot authenticate itself; the
+    # anchor (binding registry+baseline) and REGISTRY.md bytes
+    # are pinned in checker code. Coordinated definition/status/
+    # fixture substitution with regenerated baseline+anchor
+    # fails here without a deliberate checker pin update.
+    if hashlib.sha256(anchor_bytes).hexdigest() != \
+            CANONICAL_REGISTRY_PINS["registry_anchor.json"]:
+        failures.append(
+            "registry_anchor.json bytes do not match the "
+            "canonical registry pin in checker code; coordinated "
+            "registry data substitution without a deliberate, "
+            "separately reviewed pin update is rejected "
+            "(REV022-001)")
+    registry_md_path = root / "reviews/findings/REGISTRY.md"
+    if not _contained_components(
+            root, ("reviews", "findings", "REGISTRY.md")) \
+            or not registry_md_path.is_file() \
+            or hashlib.sha256(
+                registry_md_path.read_bytes()).hexdigest() != \
+            CANONICAL_REGISTRY_PINS["REGISTRY.md"]:
+        failures.append(
+            "REGISTRY.md missing, escaping, or not matching the "
+            "canonical registry pin in checker code; coordinated "
+            "registry data substitution is rejected "
+            "(REV022-001)")
     if not isinstance(registry, dict) or set(registry) != {
             "registry_version", "findings", "superseded_history",
             "history_notes"} \
@@ -457,7 +540,7 @@ def _check(root):
                 "definition digest (REV020-001/004)")
     definitions = {}
     for entry in registry["findings"]:
-        fid = _validate_registry_record(entry, failures)
+        fid = _validate_registry_record(entry, failures, root=root)
         if fid is None:
             continue
         registry_ids.append(fid)
@@ -495,7 +578,7 @@ def _check(root):
         if isinstance(baseline, dict) else None
     for entry in registry["superseded_history"]:
         fid = _validate_registry_record(entry, failures,
-                                        superseded=True)
+                                        superseded=True, root=root)
         if fid is None:
             continue
         superseded_ids.append(fid)

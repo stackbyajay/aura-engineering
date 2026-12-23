@@ -510,15 +510,24 @@ class Rev016004ReviewIntake(unittest.TestCase):
                               report_text="nothing here\n")
             self.assertTrue(any("does not carry" in f
                                 for f in intake_check(root)))
-        # positive controls: exact sync and aggregate-pending sync
-        with tempfile.TemporaryDirectory() as d:
-            root = self._root(d, self._EXACT + ["REV015-001"])
-            self.assertEqual(intake_check(root), [])
-        with tempfile.TemporaryDirectory() as d:
-            root = self._root(d, ["REV016", "REV017", "REV018", "REV019"]
-                              + ["REV020-00%d" % i for i in range(1, 5)]
-                              + ["REV021-00%d" % i for i in range(1, 5)])
-            self.assertEqual(intake_check(root), [])
+        # positive control: the real registry/intake tree
+        self.assertEqual(intake_check(ROOT), [])
+        # REV022-001: a synthetic registry, however internally
+        # consistent (baseline+anchor regenerated), cannot
+        # authenticate itself -- exact-sync and aggregate-pending
+        # synthetic roots fail only on the canonical registry
+        # pin in checker code, proving the intake logic itself
+        # is otherwise sound.
+        for ids in (self._EXACT + ["REV015-001"],
+                    ["REV016", "REV017", "REV018", "REV019"]
+                    + ["REV020-00%d" % i for i in range(1, 5)]
+                    + ["REV021-00%d" % i for i in range(1, 5)]):
+            with tempfile.TemporaryDirectory() as d:
+                root = self._root(d, ids)
+                failures = intake_check(root)
+                self.assertTrue(failures)
+                self.assertTrue(all(
+                    "REV022-001" in f for f in failures), failures)
         # CLI exit codes
         r = subprocess.run(
             [sys.executable,

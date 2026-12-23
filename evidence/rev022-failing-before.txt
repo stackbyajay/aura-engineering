@@ -1,0 +1,29 @@
+HEAD baefcbf91b56a42ada6852cc8683734e3d33aea1 (branch engineering-framework-v1.1)
+Exact GOV-REV-022 definitions as supplied in packet (83/100), not redefined.
+== REV022-001 coordinated registry substitution ==
+coordinated definition+status+fixture_refs, baseline+anchor regenerated, no checker change failures: []
+== REV022-002 fabricated durable receipt ==
+fabricated receipt, no registry, relative codes: []
+fabricated receipt, absolute path, no base codes: []
+substituted severity/score100 receipt codes: []
+== REV022-003 snapshot canonicalisation ==
+nested string strip change: []
+colliding normalised keys x-y 1->999 hidden by x_y: []
+absent-vs-null extra field added: []
+tuple-vs-list / serialisation extra: n/a-json
+list [1,2] -> tuple (1,2): []
+nested int-key {1:'a'} -> str-key {'1':'a'}: []
+sha case change in nested string: []
+== REV022-004 borrowed criteria / authority aliases ==
+C1 outside criteria borrowed from C2 contract codes: []
+C1 contract w/o criteria, borrowed from C2 codes: []
+contradictory authority aliases gate codes: []
+contradictory authority aliases builder accepted: {'version': 1, 'task_type': 'analysis', 'required_outputs': None, 'measurement': None, 'acceptance_criteria': ['x'], 'requires_real': True, 'human_approval_required': True, 'deps': []}
+== REV022-005 multi-contract / workflow identity ==
+dep w2:analysis vs source w1:analysis (unique suffix) codes: []
+two contracts, globally pooled source+upstream, no ownership codes: []
+two contracts same source, one pooled declaration reused codes: []
+== REV022-006 mandatory policy scope/content ==
+requirements list inside unrelated evidence object codes: []
+canonical ids, substituted descriptions codes: []
+required=false policy section codes: []
