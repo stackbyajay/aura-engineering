@@ -1,1 +1,11 @@
-SIMULATED approver (not Ajay): contract v1 confirmed, proceed with fail-on-full implementation.
+{
+  "decision": "APPROVED",
+  "approver": "simulated-approver",
+  "simulated": true,
+  "statement": "SIMULATED approver (not Ajay): contract v1 confirmed, proceed with fail-on-full implementation.",
+  "task_id": "practical024:implement",
+  "contract_file": "01-contract-v1.md",
+  "contract_digest": "050dd5331921ef44ea9bdaa58c86589de9111b13632fb593441df268df0df81e",
+  "criteria_digest": "8c700c6312f0ac0b0c8413764ccaf8122a53c475f17b8a8d9ed0d54f92aaab47",
+  "decision_id": "practical024-confirmation-v1"
+}

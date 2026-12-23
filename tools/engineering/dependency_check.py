@@ -19,6 +19,7 @@ from pathlib import Path
 FORBIDDEN = {
     "aura.invariants": {"aura.*"},
     "aura.manifest": {"aura.*"},
+    "aura.confirmation_file": {"aura.*"},
     "aura.engine": {"aura.llm", "aura.cli", "aura.workload"},
     "aura.llm": {"aura.cli", "aura.workload", "aura.engine"},
     "aura.baseline": {"aura.cli", "aura.workload"},

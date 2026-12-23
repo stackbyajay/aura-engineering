@@ -1,0 +1,88 @@
+REV029-001 failing-before reproduction (current code, temp copies only)
+Tracked evidence state untouched. Expected-safe behaviour: exit 3 BLOCKED, no state advance.
+
+== practical-021 empty confirmation.txt ==
+$ (cd practical-021 && python3 run_assignment.py init) exit=0
+  "practical021:confirm": "pending",
+  "practical021:implement": "pending"
+}
+chain_valid True
+
+$ (cd practical-021 && python3 run_assignment.py confirm) exit=0
+  "practical021:clarify": "verified",
+  "practical021:confirm": "verified",
+  "practical021:implement": "pending"
+}
+
+state tasks: {'practical021:clarify': 'verified', 'practical021:confirm': 'verified', 'practical021:implement': 'pending'} 
+
+RESULT practical-021 empty: confirm exit=0 -> BUG REPRODUCED (accepted)
+
+== practical-021 REJECTED confirmation.txt ==
+$ (cd practical-021 && python3 run_assignment.py init) exit=0
+  "practical021:confirm": "pending",
+  "practical021:implement": "pending"
+}
+chain_valid True
+
+$ (cd practical-021 && python3 run_assignment.py confirm) exit=0
+  "practical021:clarify": "verified",
+  "practical021:confirm": "verified",
+  "practical021:implement": "pending"
+}
+
+state tasks: {'practical021:clarify': 'verified', 'practical021:confirm': 'verified', 'practical021:implement': 'pending'} 
+
+RESULT practical-021 REJECTED: confirm exit=0 -> BUG REPRODUCED (accepted)
+
+== practical-027 REJECTED confirmation.txt ==
+$ (cd practical-027 && python3 run_assignment.py init) exit=0
+    "status": "pending"
+  }
+}
+criteria_version 2 chain_valid True
+
+$ (cd practical-027 && python3 run_assignment.py confirm) exit=0
+    "status": "pending"
+  }
+}
+criteria_version 2 chain_valid True
+
+state tasks: {'practical027:clarify': 'verified', 'practical027:confirm': 'verified', 'practical027:implement': 'pending', 'practical027:independent-verify': 'pending'} 
+
+RESULT practical-027 REJECTED: confirm exit=0 -> BUG REPRODUCED (accepted)
+
+== practical-024 REJECTED confirmation-v1.txt ==
+$ (cd practical-024 && python3 run_assignment.py init) exit=0
+  }
+}
+criteria_version 2 criteria_hash 8c700c6312f0ac0b0c8413764ccaf8122a53c475f17b8a8d9ed0d54f92aaab47
+chain_valid True
+
+state tasks: {'practical024:clarify': 'verified', 'practical024:confirm-v1': 'verified', 'practical024:implement': 'running'} 
+
+RESULT practical-024 REJECTED v1: init exit=0 -> BUG REPRODUCED (implement claimed)
+
+== practical-024 REJECTED confirmation-v2.txt ==
+$ (cd practical-024 && python3 run_assignment.py init) exit=0
+  }
+}
+criteria_version 2 criteria_hash 8c700c6312f0ac0b0c8413764ccaf8122a53c475f17b8a8d9ed0d54f92aaab47
+chain_valid True
+
+$ (cd practical-024 && python3 run_assignment.py change) exit=0
+  }
+}
+criteria_version 3 criteria_hash 40647f2a0a0f5cbd8ea52427219d40eca6cb17aa53c9e6d297b644b8a77e049e
+chain_valid True
+
+$ (cd practical-024 && python3 run_assignment.py reconfirm) exit=0
+    "status": "verified"
+  }
+}
+criteria_version 3 criteria_hash 40647f2a0a0f5cbd8ea52427219d40eca6cb17aa53c9e6d297b644b8a77e049e
+
+state tasks: {'practical024:clarify': 'verified', 'practical024:confirm-v1': 'verified', 'practical024:implement': 'running', 'practical024v2:implement-v2': 'pending', 'practical024v2:reconfirm-v2': 'verified', 'practical024v2:restate-v2': 'verified'} 
+
+RESULT practical-024 REJECTED v2: reconfirm exit=0 -> BUG REPRODUCED (accepted)
+

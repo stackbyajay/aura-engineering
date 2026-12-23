@@ -4,8 +4,15 @@
 Phases (each a fresh process, state persisted under state/):
   init        register agents, submit workflow, complete+verify clarify,
               attempt early implement claim (must be rejected)
-  confirm     requires confirmation.txt (simulated approver); without it
-              exits 3 BLOCKED; with it completes+verifies confirm task
+  confirm     requires a structured confirmation.txt (JSON,
+              decision=APPROVED exactly, registered simulated
+              approver distinct from maker/verifier, digests of
+              the current contract+criteria; REV029-001). Empty/
+              REJECTED/stale/unauthorised/malformed exits 3
+              BLOCKED with no state advance. On success the
+              confirmation is recorded in the engine gate
+              (implement declares confirmation_required) before
+              the confirm task is completed+verified
   crash-claim claim implement with 2s lease, then SIGKILL self
   finish      restart Engine (recovery), reclaim, gcc+tests for real,
               complete, distinct verifier verifies, print final status
@@ -17,6 +24,9 @@ import hashlib, json, os, pathlib, signal, subprocess, sys
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "src"))
+from aura.confirmation_file import (ConfirmationBlocked,
+                                    load_confirmation,
+                                    record_from_file)
 from aura.engine import Engine, EngineError, acceptance_binding
 
 STATE = HERE / "state" / "state.json"
@@ -32,6 +42,7 @@ SPECS = [
      "acceptance_criteria": ["explicit confirmation recorded before implement"]},
     {"id": "implement", "title": "Implement SPSC int16 ring buffer in C11",
      "role": "engineering", "deps": ["confirm"], "task_type": "implementation",
+     "confirmation_required": True,
      "acceptance_criteria": ["gcc -Wall -Wextra -Werror exit 0",
                              "unit tests exit 0",
                              "fail-on-full and FIFO wraparound tested"]},
@@ -48,6 +59,11 @@ def phase_init():
     eng.register_agent("agent-product", role="product")
     eng.register_agent("agent-engineer", role="engineering")
     eng.register_agent("agent-verifier", role="verifier", authority="admin")
+    # SIMULATED approver (not Ajay; human authentication NOT
+    # established): registered human-role identity, distinct from
+    # maker (agent-engineer) and verifier (agent-verifier).
+    eng.register_agent("simulated-approver", role="human",
+                       authority="admin")
     ids = eng.submit_workflow(WF, SPECS, agent_id="agent-orchestrator")
     show("submitted", ids)
     clar = (HERE / "01-clarification.md").read_bytes()
@@ -78,15 +94,44 @@ def phase_init():
     return 0
 
 def phase_confirm():
-    conf = HERE / "confirmation.txt"
-    if not conf.exists():
-        print("BLOCKED: confirmation.txt absent; implementation not authorised")
+    # Validate the file before touching engine state at all.
+    try:
+        load_confirmation(
+            HERE / "confirmation.txt", task_id=f"{WF}:implement",
+            contract_path=HERE / "01-clarification.md",
+            criteria=SPECS[2]["acceptance_criteria"], decision_id="practical021-confirmation-1",
+            maker_ids=("agent-engineer", "agent-product"),
+            verifier_ids=("agent-verifier",))
+    except ConfirmationBlocked as e:
+        print(e)
         return 3
-    text = conf.read_text()
     eng = engine()
+    try:
+        # REV029-001: structured validation + engine record first;
+        # any empty/REJECTED/stale/unauthorised/malformed file
+        # blocks here, before the confirm task advances.
+        data, record = record_from_file(
+            eng, HERE / "confirmation.txt",
+            task_id=f"{WF}:implement",
+            contract_path=HERE / "01-clarification.md",
+            criteria=SPECS[2]["acceptance_criteria"],
+            decision_id="practical021-confirmation-1",
+            maker_ids=("agent-engineer", "agent-product"),
+            verifier_ids=("agent-verifier",))
+    except ConfirmationBlocked as e:
+        print(e)
+        return 3
+    print(f"confirmation recorded in engine gate: {record['decision_id']} "
+          f"approver={record['approver']} (SIMULATED, not Ajay)")
     c = eng.claim(f"{WF}:confirm", "agent-product", "product")
     done = eng.complete(f"{WF}:confirm", "agent-product", {
-        "confirmation": text.strip(),
+        "confirmation": data["statement"],
+        "decision": data["decision"],
+        "approver": data["approver"],
+        "simulated": True,
+        "contract_digest": data["contract_digest"],
+        "criteria_digest": data["criteria_digest"],
+        "decision_id": data["decision_id"],
         "confirmation_origin": "SIMULATED approver file, not Ajay",
     }, lease_generation=c["lease_generation"])
     eng.verify(f"{WF}:confirm", "agent-verifier", True,

@@ -11,6 +11,7 @@ forbidden import + non-stdlib import + impure invariants).
 |---|---|---|---|
 | `src/aura/invariants.py` | I01–I10 state machine + pure audit `check_state` | stdlib only | any `aura.*` (pure) |
 | `src/aura/manifest.py` | firmware manifest validation | stdlib only | any `aura.*` |
+| `src/aura/confirmation_file.py` | structured confirmation-file validation for practical drivers (REV029-001); records via the engine gate passed in, imports no engine code | stdlib only | any `aura.*` |
 | `src/aura/engine.py` | multi-agent execution, anchored hash-chained evidence log, lease generations, principal registry; verify delegates to `invariants.accept_task` | stdlib, `invariants` | `llm`, `cli`, `workload` |
 | `src/aura/llm.py` | Ollama (localhost-only) / mock / fault modes | stdlib | `engine`, `cli`, `workload` |
 | `src/aura/baseline.py`, `kernel_review.py` | paired trials, synthetic kernel qualification | stdlib | `cli`, `workload` |

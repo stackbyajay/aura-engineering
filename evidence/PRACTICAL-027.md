@@ -72,3 +72,23 @@ qualification claim.
 - Large-file performance/memory at scale NOT TESTED (streaming
   by construction + generator-input test only); latency, Docker,
   CI NOT TESTED.
+
+## REV029-001 driver correction (structured confirmation)
+The historical run above predates this fix: the driver then checked
+only that `confirmation.txt` existed, so "REJECTED — do not
+implement" authorised implementation (failing-before:
+`evidence/rev029-drivers-failing-before.txt`, temp copies). The
+driver now requires a structured JSON confirmation (decision
+exactly `APPROVED`, approver exactly the registered
+`simulated-approver` distinct from maker/verifier,
+`simulated: true` with a SIMULATED/not-Ajay statement, current
+contract + criteria digests, expected decision_id), validated by
+`src/aura/confirmation_file.py` before any state advance and
+recorded via `Engine.record_confirmation` (`implement` declares
+`confirmation_required`). Empty/REJECTED/stale/unauthorised/
+malformed exits 3 BLOCKED with no state advance; regression +
+positive-control tests in
+`tests/engineering/test_rev029_drivers.py`. Tracked `state/` and
+`logs/` remain the historical pre-fix run. Human authentication
+is NOT established: simulated approver only. NOT
+merged/deployed; independent verification pending.

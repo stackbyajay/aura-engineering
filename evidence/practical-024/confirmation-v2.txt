@@ -1,1 +1,11 @@
-SIMULATED approver (not Ajay): contract v2 confirmed, proceed with drop-oldest + dropped counter; v1 criteria superseded.
+{
+  "decision": "APPROVED",
+  "approver": "simulated-approver",
+  "simulated": true,
+  "statement": "SIMULATED approver (not Ajay): contract v2 confirmed, proceed with drop-oldest + dropped counter; v1 criteria superseded.",
+  "task_id": "practical024v2:implement-v2",
+  "contract_file": "03-contract-v2.md",
+  "contract_digest": "d2169bead1fbb9f57216c1b99a0bd73840b29717f179ce1e6fcc06a2925db8c5",
+  "criteria_digest": "40647f2a0a0f5cbd8ea52427219d40eca6cb17aa53c9e6d297b644b8a77e049e",
+  "decision_id": "practical024-confirmation-v2"
+}

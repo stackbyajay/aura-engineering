@@ -1,1 +1,11 @@
-CONFIRMED restated goal in 01-clarification.md (SIMULATED approver for practical qualification; not Ajay)
+{
+  "decision": "APPROVED",
+  "approver": "simulated-approver",
+  "simulated": true,
+  "statement": "CONFIRMED restated goal in 01-clarification.md (SIMULATED approver for practical qualification; not Ajay)",
+  "task_id": "practical021:implement",
+  "contract_file": "01-clarification.md",
+  "contract_digest": "c2dd45a366997f040318eaca89ff6921707c1f85b905d5e06c5f906acb611641",
+  "criteria_digest": "b5cda74831db50d24009417af31b270bd5645f0b3036dc451257713f2b7029c7",
+  "decision_id": "practical021-confirmation-1"
+}

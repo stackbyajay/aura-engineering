@@ -108,3 +108,25 @@ gcc -std=c11 -Wall -Wextra -Werror -O2 -o /tmp/test_spsc_ring \
 Re-verified 2026-12-23 in packet028: gcc exit 0, test exit 0
 (10/10 PASS lines). Approver remains SIMULATED (above); real
 Ollama remains NOT TESTED.
+
+## REV029-001 driver correction (structured confirmation)
+The historical run above predates this fix: the driver then checked
+only that `confirmation.txt` existed, so an empty file -- and even
+"REJECTED — do not implement" -- authorised implementation
+(failing-before: `evidence/rev029-drivers-failing-before.txt`,
+temp copies). The driver now requires a structured JSON
+confirmation (decision exactly `APPROVED`, approver exactly the
+registered `simulated-approver` distinct from maker/verifier,
+`simulated: true` with a SIMULATED/not-Ajay statement, current
+contract + criteria digests, expected decision_id), validated by
+`src/aura/confirmation_file.py` before any state advance and
+recorded via `Engine.record_confirmation` (`implement` declares
+`confirmation_required`). Empty/REJECTED/stale/unauthorised/
+malformed exits 3 BLOCKED with no state advance; regression +
+positive-control tests in
+`tests/engineering/test_rev029_drivers.py`. Tracked `state/` and
+`logs/` remain the historical pre-fix run; a fresh run (delete
+`state/` first, keep the structured `confirmation.txt`) uses the
+new gate. Human authentication is NOT established: simulated
+approver only. NOT merged/deployed; independent verification
+pending.

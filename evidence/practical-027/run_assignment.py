@@ -9,8 +9,15 @@ Phases:
               clarify -> confirm -> implement -> independent-verify;
               clarify completed+verified; early implement claim
               must be rejected (confirm not yet verified)
-  confirm     exit 3 BLOCKED until confirmation.txt exists
-              (SIMULATED approver); then complete+verify confirm
+  confirm     exit 3 BLOCKED unless confirmation.txt is a valid
+              structured confirmation (JSON, decision=APPROVED
+              exactly, registered SIMULATED approver distinct
+              from maker/verifier, current contract+criteria
+              digests; REV029-001: empty/REJECTED/stale/
+              unauthorised/malformed blocks with no state
+              advance); on success record it in the engine gate
+              (implement declares confirmation_required), then
+              complete+verify confirm
   crash-claim claim implement with 2s lease, write partial
               marker, sleep (shell SIGKILLs this process)
   finish      fresh Engine recovers expired-lease implement,
@@ -33,6 +40,8 @@ import time
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "src"))
+from aura.confirmation_file import (  # noqa: E402
+    ConfirmationBlocked, load_confirmation, record_from_file)
 from aura.engine import Engine, EngineError, acceptance_binding  # noqa: E402
 
 STATE = HERE / "state" / "state.json"
@@ -59,7 +68,7 @@ SPECS = [
      "acceptance_criteria": ["explicit confirmation recorded"]},
     {"id": "implement", "title": "Implement streaming log parser",
      "role": "engineering", "deps": ["confirm"],
-     "task_type": "implementation",
+     "task_type": "implementation", "confirmation_required": True,
      "acceptance_criteria": CRITERIA[:2]},
     {"id": "independent-verify",
      "title": "Independent held-out verification",
@@ -119,6 +128,11 @@ def phase_init():
                        authority="admin")
     eng.register_agent("agent-criteria-reviewer", role="reviewer",
                        authority="admin")
+    # SIMULATED approver (not Ajay; human authentication NOT
+    # established): registered human-role identity, distinct from
+    # maker (agent-engineer) and verifier (agent-verifier).
+    eng.register_agent("simulated-approver", role="human",
+                       authority="admin")
     version = eng.change_criteria(
         CRITERIA, reviewed_by="agent-criteria-reviewer")
     print(f"contract criteria frozen: criteria_version={version}")
@@ -148,18 +162,47 @@ def phase_init():
 
 
 def phase_confirm():
-    conf = HERE / "confirmation.txt"
-    if not conf.exists():
-        print("BLOCKED: confirmation.txt absent (SIMULATED "
-              "approver has not confirmed the contract)")
+    # Validate the file before touching engine state at all.
+    try:
+        load_confirmation(
+            HERE / "confirmation.txt", task_id="practical027:implement",
+            contract_path=HERE / "02-contract.md",
+            criteria=CRITERIA, decision_id="practical027-confirmation-1",
+            maker_ids=("agent-engineer", "agent-product"),
+            verifier_ids=("agent-verifier",))
+    except ConfirmationBlocked as e:
+        print(e)
         return 3
     eng = engine()
+    try:
+        # REV029-001: structured validation + engine record first;
+        # any empty/REJECTED/stale/unauthorised/malformed file
+        # blocks here, before the confirm task advances.
+        data, record = record_from_file(
+            eng, HERE / "confirmation.txt",
+            task_id="practical027:implement",
+            contract_path=HERE / "02-contract.md",
+            criteria=CRITERIA,
+            decision_id="practical027-confirmation-1",
+            maker_ids=("agent-engineer", "agent-product"),
+            verifier_ids=("agent-verifier",))
+    except ConfirmationBlocked as e:
+        print(e)
+        return 3
+    print(f"confirmation recorded in engine gate: "
+          f"{record['decision_id']} approver={record['approver']} "
+          "(SIMULATED, not Ajay)")
     complete_verify(eng, "practical027:confirm", "agent-product",
                     "product", {
-                        "confirmation": conf.read_text().strip(),
+                        "confirmation": data["statement"],
+                        "decision": data["decision"],
+                        "approver": data["approver"],
+                        "simulated": True,
                         "confirmation_origin":
                             "SIMULATED approver file, not Ajay",
-                        "contract_digest": digest("02-contract.md"),
+                        "contract_digest": data["contract_digest"],
+                        "criteria_digest": data["criteria_digest"],
+                        "decision_id": data["decision_id"],
                     })
     show(eng)
     return 0

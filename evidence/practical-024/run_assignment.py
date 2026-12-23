@@ -15,8 +15,18 @@ Phases (fresh process each, state under state/):
             completing old implement rejected; submit v2 workflow
             restate-v2 -> reconfirm-v2 -> implement-v2, verify
             restate-v2, early implement-v2 claim must be rejected
-  reconfirm exit 3 BLOCKED until confirmation-v2.txt exists
-            (SIMULATED approver); then complete+verify reconfirm-v2
+  reconfirm exit 3 BLOCKED unless confirmation-v2.txt is a valid
+            structured confirmation (JSON, decision=APPROVED
+            exactly, registered SIMULATED approver distinct from
+            maker/verifier, current v2 contract+criteria digests;
+            REV029-001). Empty/REJECTED/stale (e.g. the v1
+            confirmation)/unauthorised/malformed blocks with no
+            state advance. Same structured gate for
+            confirmation-v1.txt in init (validated before any
+            state is created). On success the confirmation is
+            recorded in the engine gate (implement/implement-v2
+            declare confirmation_required) before the confirm
+            task is completed+verified
   finish    claim implement-v2, gcc+test v2 for real, v1 test against
             v2 code must FAIL (old criteria superseded), maker
             self-verify rejected, distinct verifier verifies against
@@ -31,6 +41,9 @@ import hashlib, json, pathlib, subprocess, sys
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "src"))
+from aura.confirmation_file import (ConfirmationBlocked,
+                                    load_confirmation,
+                                    record_from_file)
 from aura.engine import Engine, EngineError, acceptance_binding
 
 STATE = HERE / "state" / "state.json"
@@ -56,7 +69,7 @@ SPECS_V1 = [
      "acceptance_criteria": ["explicit v1 confirmation recorded"]},
     {"id": "implement", "title": "Implement v1 fail-on-full ring buffer",
      "role": "engineering", "deps": ["confirm-v1"],
-     "task_type": "implementation",
+     "task_type": "implementation", "confirmation_required": True,
      "acceptance_criteria": V1_CRITERIA},
 ]
 SPECS_V2 = [
@@ -69,7 +82,7 @@ SPECS_V2 = [
      "acceptance_criteria": ["explicit v2 re-confirmation recorded"]},
     {"id": "implement-v2", "title": "Implement v2 drop-oldest ring buffer",
      "role": "engineering", "deps": ["reconfirm-v2"],
-     "task_type": "implementation",
+     "task_type": "implementation", "confirmation_required": True,
      "acceptance_criteria": V2_CRITERIA},
 ]
 
@@ -108,16 +121,44 @@ def complete_verify(eng, tid, maker, role, output, evidence=()):
     print(f"{tid} verified")
     return done
 
+def confirmation_output(data):
+    return {
+        "confirmation": data["statement"],
+        "decision": data["decision"],
+        "approver": data["approver"],
+        "simulated": True,
+        "contract_digest": data["contract_digest"],
+        "criteria_digest": data["criteria_digest"],
+        "decision_id": data["decision_id"],
+        "confirmation_origin": "SIMULATED approver file, not Ajay",
+    }
+
 def phase_init():
-    conf = HERE / "confirmation-v1.txt"
-    if not conf.exists():
-        print("BLOCKED: confirmation-v1.txt absent")
+    # REV029-001: validate the structured v1 confirmation before
+    # creating/advancing any state; empty/REJECTED/stale/
+    # unauthorised/malformed exits 3 with no state advance.
+    try:
+        load_confirmation(
+            HERE / "confirmation-v1.txt",
+            task_id="practical024:implement",
+            contract_path=HERE / "01-contract-v1.md",
+            criteria=V1_CRITERIA,
+            decision_id="practical024-confirmation-v1",
+            maker_ids=("agent-engineer", "agent-product"),
+            verifier_ids=("agent-verifier",))
+    except ConfirmationBlocked as e:
+        print(e)
         return 3
     eng = engine()
     eng.register_agent("agent-product", role="product")
     eng.register_agent("agent-engineer", role="engineering")
     eng.register_agent("agent-verifier", role="verifier", authority="admin")
     eng.register_agent("agent-criteria-reviewer", role="reviewer",
+                       authority="admin")
+    # SIMULATED approver (not Ajay; human authentication NOT
+    # established): registered human-role identity, distinct from
+    # maker (agent-engineer) and verifier (agent-verifier).
+    eng.register_agent("simulated-approver", role="human",
                        authority="admin")
     ver = eng.change_criteria(V1_CRITERIA,
                               reviewed_by="agent-criteria-reviewer")
@@ -134,11 +175,25 @@ def phase_init():
                             "caller-serialised, C11, gcc/unit-test evidence",
         "contract_v1_digest": digest("01-contract-v1.md"),
     })
+    try:
+        # Record in the engine gate before confirm-v1 advances;
+        # re-validates the file against current state.
+        data, record = record_from_file(
+            eng, HERE / "confirmation-v1.txt",
+            task_id="practical024:implement",
+            contract_path=HERE / "01-contract-v1.md",
+            criteria=V1_CRITERIA,
+            decision_id="practical024-confirmation-v1",
+            maker_ids=("agent-engineer", "agent-product"),
+            verifier_ids=("agent-verifier",))
+    except ConfirmationBlocked as e:
+        print(e)
+        return 3
+    print(f"v1 confirmation recorded in engine gate: "
+          f"{record['decision_id']} approver={record['approver']} "
+          "(SIMULATED, not Ajay)")
     complete_verify(eng, "practical024:confirm-v1", "agent-product",
-                    "product", {
-        "confirmation": conf.read_text().strip(),
-        "confirmation_origin": "SIMULATED approver file, not Ajay",
-    })
+                    "product", confirmation_output(data))
     c = eng.claim("practical024:implement", "agent-engineer", "engineering",
                   lease_seconds=86400)
     print(f"implement claimed lease_generation={c['lease_generation']} "
@@ -239,17 +294,40 @@ def phase_change():
     return 0
 
 def phase_reconfirm():
-    conf = HERE / "confirmation-v2.txt"
-    if not conf.exists():
-        print("BLOCKED: confirmation-v2.txt absent; v2 implementation "
-              "not authorised (re-confirmation gate)")
+    # Validate the file before touching engine state at all.
+    try:
+        load_confirmation(
+            HERE / "confirmation-v2.txt",
+            task_id="practical024v2:implement-v2",
+            contract_path=HERE / "03-contract-v2.md",
+            criteria=V2_CRITERIA,
+            decision_id="practical024-confirmation-v2",
+            maker_ids=("agent-engineer", "agent-product"),
+            verifier_ids=("agent-verifier",))
+    except ConfirmationBlocked as e:
+        print(e)
         return 3
     eng = engine()
+    try:
+        # REV029-001: structured validation + engine record first;
+        # empty/REJECTED/stale-v1/unauthorised/malformed blocks
+        # here, before reconfirm-v2 advances.
+        data, record = record_from_file(
+            eng, HERE / "confirmation-v2.txt",
+            task_id="practical024v2:implement-v2",
+            contract_path=HERE / "03-contract-v2.md",
+            criteria=V2_CRITERIA,
+            decision_id="practical024-confirmation-v2",
+            maker_ids=("agent-engineer", "agent-product"),
+            verifier_ids=("agent-verifier",))
+    except ConfirmationBlocked as e:
+        print(e)
+        return 3
+    print(f"v2 confirmation recorded in engine gate: "
+          f"{record['decision_id']} approver={record['approver']} "
+          "(SIMULATED, not Ajay)")
     complete_verify(eng, "practical024v2:reconfirm-v2", "agent-product",
-                    "product", {
-        "confirmation": conf.read_text().strip(),
-        "confirmation_origin": "SIMULATED approver file, not Ajay",
-    })
+                    "product", confirmation_output(data))
     print("reconfirm-v2 verified; implement-v2 now claimable")
     show_status(eng)
     return 0
