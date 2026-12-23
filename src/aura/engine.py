@@ -15,9 +15,19 @@ from .invariants import (InvariantError, InvariantMachine, accept_task, _identit
                          revoke_principal, validate_task_artifacts,
                          _canon, _criteria_binding, _hash, _norm,
                          _registered_role, _stamp_evidence,
-                         strict_json_loads)
+                         strict_json_loads,
+                         provider_agreement_failure,
+                         _declared_artifact_contents,
+                         _kernel_build_command, _record_commands,
+                         _task_is_kernel_build)
 
-class EngineError(Exception): pass
+class EngineError(Exception):
+    """IV-AURA-7: carries the invariant code as an attribute when it
+    wraps an InvariantError, so reason-code checks never parse (or
+    trust) message text."""
+    def __init__(self, message, code=None):
+        super().__init__(message)
+        self.code = code
 
 def acceptance_binding(task, decision_id=None):
     """Complete binding kwargs for verify() from the completed-task
@@ -98,7 +108,7 @@ class Engine:
         data.setdefault("decisions",{}); data.setdefault("human_decisions",{})
         # Admin authority bootstrapped only at init (REV010-005).
         try: ensure_admin(data,getattr(self,"_admin_id","admin"))
-        except InvariantError as e: raise EngineError(str(e)) from e
+        except InvariantError as e: raise EngineError(str(e), code=getattr(e, "code", None)) from e
         for t in data.get("tasks",{}).values():
             t.setdefault("evidence",[]); t.setdefault("lease_generation",0)
             t.setdefault("completed_lease_generation",None)
@@ -389,7 +399,7 @@ class Engine:
                 if self._rollback(snapshot,ev_snapshot,state_snapshot):
                     self._clear_journal()
                 # else journal remains: restart recovers from backup
-                raise EngineError(str(e)) from e
+                raise EngineError(str(e), code=getattr(e, "code", None)) from e
             except BaseException:
                 if self._rollback(snapshot,ev_snapshot,state_snapshot):
                     self._clear_journal()
@@ -586,10 +596,10 @@ class Engine:
             if isinstance(lease_seconds,bool) or not isinstance(lease_seconds,(int,float)) or not math.isfinite(lease_seconds) or lease_seconds<=0:
                 raise EngineError("lease_seconds must be finite positive (IV-005)")
             try: canon=_registered_role(self.state,agent_id,{t["role"]},code="I04",what="maker")
-            except InvariantError as e: raise EngineError(str(e)) from e
+            except InvariantError as e: raise EngineError(str(e), code=getattr(e, "code", None)) from e
             reviewer=self.state.get("criteria_reviewed_by")
             if reviewer and identity_closure(self.state,agent_id) & identity_closure(self.state,reviewer):
-                raise EngineError("I09: criteria-change reviewer cannot make work under reviewed criteria (IV-007)")
+                raise EngineError("I09: criteria-change reviewer cannot make work under reviewed criteria (IV-007)", code="I09")
             for d in t["deps"]:
                 if self.state["tasks"][d]["status"]!="verified":
                     raise EngineError(f"dependency not verified: {d}")
@@ -604,7 +614,7 @@ class Engine:
             if status=="running" and t.get("lease_expires") is not None and isinstance(t["lease_expires"],(int,float)) and math.isfinite(t["lease_expires"]) and t["lease_expires"]<time.time():
                 status="ready"; expired=True
             if status=="rejected" and (not reassessment or reassessment==t.get("reassessment")):
-                raise EngineError("I06: rejected task requires a new reassessment before re-claim (IV-002)")
+                raise EngineError("I06: rejected task requires a new reassessment before re-claim (IV-002)", code="I06")
             if status not in ("pending","ready","rejected"):
                 raise EngineError(f"task not claimable: {t['status']}")
             if expired:
@@ -652,13 +662,13 @@ class Engine:
                 if self.state["tasks"][d]["status"]!="verified":
                     raise EngineError(f"dependency not verified: {d}")
             if t.get("rejected_output_hash") is not None and _hash(output)==t["rejected_output_hash"]:
-                raise EngineError("I06: resubmitted output is identical to rejected output (IV-002)")
+                raise EngineError("I06: resubmitted output is identical to rejected output (IV-002)", code="I06")
             probe=dict(t,output_hash=_hash(output),completed_lease_generation=t.get("lease_generation"))
             try:
                 stamped=_stamp_evidence(self.state,probe,list(evidence))
                 # REV012-001/002 artifact identity at complete
                 validate_task_artifacts(self.state,t,output=output,evidence=stamped,artifact_base=self.artifact_base)
-            except InvariantError as e: raise EngineError(str(e)) from e
+            except InvariantError as e: raise EngineError(str(e), code=getattr(e, "code", None)) from e
             t["output"]=copy.deepcopy(output); t["output_hash"]=probe["output_hash"]
             t["completed_lease_generation"]=t.get("lease_generation")
             t["evidence"]=stamped; t["evidence_generation"]=t.get("evidence_generation",0)+1
@@ -744,22 +754,75 @@ class Engine:
             return copy.deepcopy(t)
         return self._locked(fn)
     def status(self):
-        """Read path revalidates artifact identity NOW (REV014-001/
-        REV012-001): a post-verification artifact modification is
-        reflected immediately on status(), not only on reload -- the
-        returned snapshot marks the task invalidated (with the
-        recorded status preserved) instead of still showing verified.
-        Persisted state is not mutated by a read."""
+        """Read path revalidates NOW (REV014-001/IV-AURA-9): persisted
+        state is reloaded under the lock (an external criteria change
+        or revocation is reflected immediately, never stale verified
+        from memory), and done/verified tasks are revalidated for
+        artifact identity, provider agreement (incl. artifact
+        content), kernel-build relevance and the full invariant
+        audit. A verified task failing revalidation is shown
+        invalidated with its recorded status preserved. Persisted
+        state is not mutated by a read."""
+        chain_error = None
+        if self.state_path.exists():
+            with open(self._lock_path, "w") as lf:
+                fcntl.flock(lf, fcntl.LOCK_EX)
+                self._recover_journal()
+                if self.state_path.exists():
+                    self.state = self._load()
+                    try:
+                        self._reconcile_chain()
+                        self._cross_check_chain_state()
+                    except EngineError as e:
+                        # tampered/truncated chain: status reports
+                        # it as invalidating, never as verified and
+                        # never silently from stale memory
+                        chain_error = str(e)
+        elif self.state.get("evidence_anchor") is not None or \
+                self.state.get("tasks") or self.state.get("workflows"):
+            raise EngineError(
+                "state file deleted after persistence: refusing to "
+                "report stale status from memory (IV-AURA-9)")
         snapshot = json.loads(json.dumps(self.state))
+        violations = check_state(self.state,
+                                 artifact_base=self.artifact_base)
         for t in self.state.get("tasks", {}).values():
-            if t.get("status") in ("done", "verified"):
-                try:
-                    validate_task_artifacts(self.state, t,
-                                            artifact_base=self.artifact_base)
-                except InvariantError as e:
-                    shown = snapshot["tasks"][t["id"]]
-                    shown["recorded_status"] = shown["status"]
-                    shown["artifact_invalid"] = str(e)
-                    if shown["status"] == "verified":
-                        shown["status"] = "invalidated"
+            if t.get("status") not in ("done", "verified"):
+                continue
+            reasons = [chain_error] if chain_error else []
+            try:
+                validate_task_artifacts(self.state, t,
+                                        artifact_base=self.artifact_base)
+            except InvariantError as e:
+                reasons.append(str(e))
+            embedded = [parsed for record in
+                        [t.get("output")] + list(t.get("evidence") or [])
+                        for _pre, _own, parsed in
+                        _declared_artifact_contents(
+                            record, self.artifact_base)
+                        if parsed is not None]
+            pf = provider_agreement_failure(
+                [t.get("output")] + list(t.get("evidence") or [])
+                + embedded)
+            if pf:
+                reasons.append(pf)
+            if _task_is_kernel_build(t) and not any(
+                    _kernel_build_command(c)
+                    for e in (t.get("evidence") or [])
+                    if isinstance(e, dict) for c in _record_commands(e)):
+                reasons.append(
+                    "kernel-build task verified without a relevant "
+                    "kernel-build command (REV013-005)")
+            if t.get("status") == "verified":
+                reasons += [f"{c}: {m}" for c, m in violations
+                            if m.startswith(f"{t['id']} ")]
+            # de-duplicate, order preserved
+            reasons = list(dict.fromkeys(reasons))
+            if reasons:
+                shown = snapshot["tasks"][t["id"]]
+                shown["recorded_status"] = shown["status"]
+                shown["artifact_invalid"] = reasons[0]
+                shown["invalidated_reason"] = "; ".join(reasons)
+                if shown["status"] == "verified":
+                    shown["status"] = "invalidated"
         return snapshot

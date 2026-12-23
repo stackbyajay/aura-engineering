@@ -8,7 +8,8 @@ REV008 reason-specific classification -- a mutant is KILLED only when the
 probe's own assertion fails on it. Everything else is classified, never
 counted as killed:
   KILLED   probe's own assertion (trusted code-object origin,
-           REV013-003) failed on mutant (reason=probe_assertion_failed)
+           REV013-003; whole-chain + observed-raise, IV-AURA-6)
+           failed on mutant (reason=probe_assertion_failed)
   SURVIVED probe passed on mutant (probe_passed_on_mutant)
   ERROR    probe failed on original (probe_failed_on_original) or the
            mutant broke the probe harness (probe_harness_error_on_mutant)
@@ -164,34 +165,48 @@ import sys, traceback
 src = open(sys.argv[1]).read()
 expected = sys.argv[2] if len(sys.argv) > 2 else ""
 _code = compile(src, "<probe>", "exec")
-# REV013-003 trusted origin: collect the probe's own code objects.
-# KILLED requires the AssertionError to originate in one of THOSE
-# exact code objects (identity, not filename/message): an unrelated
-# assertion inside the mutated implementation carrying the expected
-# marker is a harness ERROR, never KILLED, even if it forges the
-# "<probe>" filename.
+# REV013-003 trusted origin: collect the probe's own code objects
+# (held by reference, not id()). IV-AURA-6: KILLED requires ALL of
+#   (a) the marker equals this mutant's expected probe id,
+#   (b) the ENTIRE traceback chain is wrapper/probe frames -- a
+#       probe helper invoked by the mutant (intermediate mutant
+#       frame) is a harness ERROR, never KILLED, and
+#   (c) the raise was actually observed in a probe code object
+#       (sys.settrace exception event for this exception object),
+#       so a traceback that did not originate in probe code cannot
+#       qualify however it is presented.
 _probe_codes = set()
 _stack = [_code]
 while _stack:
     _c = _stack.pop()
-    if id(_c) in _probe_codes:
+    if _c in _probe_codes:
         continue
-    _probe_codes.add(id(_c))
+    _probe_codes.add(_c)
     _stack.extend(x for x in _c.co_consts if hasattr(x, "co_consts"))
+_wrapper_code = sys._getframe(0).f_code
+_raised_in_probe = set()
+def _tracer(frame, event, arg):
+    if event == "exception" and frame.f_code in _probe_codes:
+        _raised_in_probe.add(id(arg[1]))
+    return _tracer
 try:
-    exec(_code, {"__name__": "__main__"})
+    sys.settrace(_tracer)
+    try:
+        exec(_code, {"__name__": "__main__"})
+    finally:
+        sys.settrace(None)
 except AssertionError as _e:
-    # REV010-006: KILLED only when the marker EQUALS this mutant's
-    # expected probe id (PROBE_ASSERT:<expected>, optionally with a
-    # ":detail" suffix). PROBE_ASSERT:wrong or any unrelated assertion
-    # is a harness ERROR, never KILLED.
     traceback.print_exc()
     _msg = str(_e).strip()
     _want = "PROBE_ASSERT:" + expected
+    _frames = []
     _tb = _e.__traceback__
-    while _tb is not None and _tb.tb_next is not None:
+    while _tb is not None:
+        _frames.append(_tb.tb_frame.f_code)
         _tb = _tb.tb_next
-    _trusted = _tb is not None and id(_tb.tb_frame.f_code) in _probe_codes
+    _chain_trusted = bool(_frames) and all(
+        c in _probe_codes or c is _wrapper_code for c in _frames)
+    _trusted = _chain_trusted and id(_e) in _raised_in_probe
     sys.exit(42 if expected and _trusted
              and (_msg == _want or _msg.startswith(_want + ":"))
              else 43)

@@ -20,7 +20,10 @@ import argparse
 import copy
 import hashlib
 import json
+import math
+import os
 import sys
+import tempfile
 from pathlib import Path
 
 ANCHOR_NOTE = ("Pins registry+baseline; KRI test pins sha256 of this "
@@ -28,12 +31,73 @@ ANCHOR_NOTE = ("Pins registry+baseline; KRI test pins sha256 of this "
                "substitution must also edit that test.")
 
 
+def strict_json_loads(text):
+    """IV-AURA-5: registry JSON is trusted input -- duplicate keys
+    and NaN/Infinity are rejected, never silently collapsed into a
+    regenerated registry/anchor."""
+    def _pairs(pairs):
+        out = {}
+        for key, val in pairs:
+            if key in out:
+                raise ValueError(f"duplicate JSON key {key!r}")
+            out[key] = val
+        return out
+    def _constant(name):
+        raise ValueError(f"non-finite JSON constant {name}")
+    def _float(raw):
+        val = float(raw)
+        if not math.isfinite(val):
+            raise ValueError(f"non-finite JSON number {raw}")
+        return val
+    return json.loads(text, object_pairs_hook=_pairs,
+                      parse_constant=_constant, parse_float=_float)
+
+
+def _validate_finite(obj, path="registry"):
+    if isinstance(obj, float) and not math.isfinite(obj):
+        raise ValueError(f"{path} contains a non-finite value")
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if not isinstance(k, str):
+                raise ValueError(f"{path} has a non-string key {k!r}")
+            _validate_finite(v, f"{path}.{k}")
+    elif isinstance(obj, list):
+        for i, v in enumerate(obj):
+            _validate_finite(v, f"{path}[{i}]")
+
+
+def _validate_records(records, name):
+    if not isinstance(records, list):
+        raise ValueError(f"{name} must be a list of records")
+    seen = set()
+    for rec in records:
+        if not isinstance(rec, dict):
+            raise ValueError(f"{name} records must be objects")
+        rid = rec.get("id")
+        if not isinstance(rid, str) or not rid.strip():
+            raise ValueError(f"{name} record id must be a non-empty string")
+        if rid in seen:
+            raise ValueError(f"duplicate {name} id {rid!r}: finding IDs "
+                             "are unique and never redefined")
+        seen.add(rid)
+
+
 def _dedupe_notes(notes):
+    # IV-AURA-5: notes are a list of strings; a bare string is type
+    # confusion (never iterated into characters) and unhashable
+    # notes are a clean ValueError, not a crash. Whitespace variants
+    # of the same note de-duplicate to the stripped note.
+    if notes is None:
+        notes = []
+    if not isinstance(notes, list) or any(
+            not isinstance(n, str) for n in notes):
+        raise ValueError("history_notes must be a list of strings")
     out, seen = [], set()
-    for note in notes or []:
-        if note not in seen:
-            seen.add(note)
-            out.append(note)
+    for note in notes:
+        canon = note.strip()
+        if canon and canon not in seen:
+            seen.add(canon)
+            out.append(canon)
     return out
 
 
@@ -45,19 +109,30 @@ def migrate_registry(registry, note=None):
     reg = copy.deepcopy(registry)
     if not isinstance(reg, dict):
         raise ValueError("registry must be a JSON object")
+    _validate_finite(reg)
     reg.setdefault("registry_version", 2)
+    if not isinstance(reg["registry_version"], int) or isinstance(
+            reg["registry_version"], bool) or reg["registry_version"] < 1:
+        raise ValueError("registry_version must be a positive integer")
     reg.setdefault("findings", [])
     reg.setdefault("superseded_history", [])
+    _validate_records(reg["findings"], "findings")
+    _validate_records(reg["superseded_history"], "superseded_history")
     notes = _dedupe_notes(reg.get("history_notes"))
-    if note is not None and note not in notes:
-        notes.append(note)
+    if note is not None:
+        if not isinstance(note, str) or not note.strip():
+            raise ValueError("history note must be a non-empty string")
+        if note.strip() not in notes:
+            notes.append(note.strip())
     reg["history_notes"] = notes
     return reg
 
 
 def _canonical_json(obj):
+    _validate_finite(obj)
     return (json.dumps(obj, indent=2, sort_keys=True,
-                       ensure_ascii=False) + "\n").encode("utf-8")
+                       ensure_ascii=False, allow_nan=False)
+            + "\n").encode("utf-8")
 
 
 def _render_markdown(reg):
@@ -68,7 +143,8 @@ def _render_markdown(reg):
     for f in reg.get("findings", []):
         if not isinstance(f, dict):
             continue
-        cells = [str(f.get(k, "")).replace("|", "\\|").replace("\n", " ")
+        cells = [str(f.get(k, "")).replace("|", "\\|")
+                 .replace("\r", " ").replace("\n", " ")
                  for k in ("id", "definition", "severity", "status",
                            "regression")]
         lines.append("| " + " | ".join(cells) + " |")
@@ -88,6 +164,10 @@ def generate(registry, baseline, anchor_note=ANCHOR_NOTE):
     registry_baseline.json, registry_anchor.json, REGISTRY.md.
     Generating twice from the same (migrated) registry is
     byte-identical, anchor included (REV013-002)."""
+    if baseline is not None and not isinstance(baseline, dict):
+        raise ValueError("registry baseline must be a JSON object")
+    if not isinstance(anchor_note, str) or not anchor_note.strip():
+        raise ValueError("anchor note must be a non-empty string")
     reg = migrate_registry(registry)
     registry_bytes = _canonical_json(reg)
     baseline_bytes = _canonical_json(baseline or {})
@@ -107,18 +187,19 @@ def sync_directory(directory, note=None, write=False):
     generated bytes. With write=True the generated bytes are
     written; running sync again then reports no changes."""
     directory = Path(directory)
-    registry = json.loads((directory / "registry.json").read_text())
+    registry = strict_json_loads((directory / "registry.json").read_text())
     baseline_path = directory / "registry_baseline.json"
-    baseline = json.loads(baseline_path.read_text()) \
+    baseline = strict_json_loads(baseline_path.read_text()) \
         if baseline_path.exists() else {}
     anchor_path = directory / "registry_anchor.json"
     anchor_note = ANCHOR_NOTE
     if anchor_path.exists():
-        try:
-            anchor_note = json.loads(
-                anchor_path.read_text()).get("note") or ANCHOR_NOTE
-        except (ValueError, AttributeError):
-            pass
+        # IV-AURA-5: a corrupt anchor fails closed; it is never
+        # silently regenerated with a default note (tamper masking).
+        anchor = strict_json_loads(anchor_path.read_text())
+        if not isinstance(anchor, dict):
+            raise ValueError("registry anchor must be a JSON object")
+        anchor_note = anchor.get("note") or ANCHOR_NOTE
     files = generate(migrate_registry(registry, note=note), baseline,
                      anchor_note=anchor_note)
     changed = []
@@ -127,7 +208,14 @@ def sync_directory(directory, note=None, write=False):
         if not path.exists() or path.read_bytes() != data:
             changed.append(name)
             if write:
-                path.write_bytes(data)
+                fd, tmp = tempfile.mkstemp(dir=directory, suffix=".tmp")
+                try:
+                    with os.fdopen(fd, "wb") as f:
+                        f.write(data); f.flush(); os.fsync(f.fileno())
+                    os.replace(tmp, path)
+                except BaseException:
+                    Path(tmp).unlink(missing_ok=True)
+                    raise
     return changed, files
 
 

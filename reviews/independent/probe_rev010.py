@@ -15,6 +15,12 @@ only that code counts as BLOCKED -- an unrelated invariant failure
 (e.g. I99) during a protected operation is FAIL, never
 "ALL BLOCKED AS EXPECTED". Self-test
 AURA_PROBE_SELFTEST_WRONG_CODE=1 injects I99 in the first action.
+IV-AURA-7: the code is read ONLY from the exception's .code
+attribute (message text is never trusted, so a forged
+EngineError("I09: ...") is WRONG-CODE-FAIL); SystemExit/other
+BaseExceptions in an action are ERROR-FAIL, never a silent exit 0;
+the exact expected trial set must run. Self-tests
+AURA_PROBE_SELFTEST_FORGED_CODE=1 / _SYSTEM_EXIT=1 inject those.
 Exit 0 only if every bypass is blocked as expected."""
 import os, pathlib, sys, tempfile, uuid
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -46,10 +52,7 @@ def done(m, evidence=EV, **kw):
 trials = []
 def _code_of(e):
     code = getattr(e, "code", None)
-    if isinstance(code, str) and code:
-        return code
-    head = str(e).split(":", 1)[0].strip()
-    return head if head.startswith("I") and head[1:].isdigit() else None
+    return code if isinstance(code, str) and code else None
 def trial(name, setup, action, expected_code):
     """setup() prepares the fixture and returns context; action(ctx)
     performs the bypass attempt. Fixture failure != blocked, and
@@ -66,6 +69,11 @@ def trial(name, setup, action, expected_code):
         if os.environ.get("AURA_PROBE_SELFTEST_WRONG_CODE") and not trials:
             raise InvariantError("I99", "injected unrelated invariant "
                                         "failure (self-test)")
+        if os.environ.get("AURA_PROBE_SELFTEST_FORGED_CODE") and not trials:
+            raise EngineError(f"{expected_code}: forged message code "
+                              "(self-test)")
+        if os.environ.get("AURA_PROBE_SELFTEST_SYSTEM_EXIT") and not trials:
+            raise SystemExit(0)
         action(ctx)
         trials.append((name, "ALLOWED - FAIL"))
     except (InvariantError, EngineError) as e:
@@ -76,7 +84,9 @@ def trial(name, setup, action, expected_code):
             trials.append((name, f"WRONG-CODE-FAIL expected "
                                  f"{expected_code} got {_code_of(e)}: "
                                  f"{str(e)[:80]}"))
-    except Exception as e:
+    except BaseException as e:  # SystemExit etc. never exit silently
+        if isinstance(e, KeyboardInterrupt):
+            raise
         trials.append((name, f"ERROR-FAIL {type(e).__name__}: {str(e)[:80]}"))
 
 def setup1():
@@ -117,8 +127,12 @@ def setup5():
 trial("REV010-005 ordinary privileged registration", setup5,
       lambda ctx: ctx[0].register_agent("sneaky", role="verifier"), "I01")
 
+EXPECTED_TRIALS = 5
 for name, result in trials:
     print(name, "=>", result)
+if len(trials) != EXPECTED_TRIALS:
+    print(f"FAIL: expected {EXPECTED_TRIALS} trials, ran {len(trials)}")
+    sys.exit(1)
 if not all(r.startswith("BLOCKED") for _, r in trials):
     print("FAIL: not all bypasses blocked as expected (fixture/error/allowed above)")
     sys.exit(1)

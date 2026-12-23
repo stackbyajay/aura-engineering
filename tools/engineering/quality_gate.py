@@ -4,8 +4,27 @@ Validates an evidence manifest; rejects false completion (F01-F30).
 Manifest schema: see docs/engineering/ENGINEERING_FRAMEWORK.md
 Exit 0 = PASS, 1 = FAIL (gate violations), 2 = ERROR (malformed input).
 """
-import argparse, json, math, sys, unicodedata
+import argparse, json, math, os, shlex, sys, unicodedata
 from pathlib import Path
+
+_ZW_KEYS = dict.fromkeys(map(ord, "\u200b\u200c\u200d\u2060\ufeff\u00ad"), None)
+
+def _canon_key(k):
+    """Canonical declaration key (IV-017/IV-AURA-1/3): NFKC, zero-width
+    stripped, camelCase split, non-alphanumeric folded to '_'."""
+    if not isinstance(k, str):
+        return None
+    f = unicodedata.normalize("NFKC", k).translate(_ZW_KEYS)
+    spaced = []
+    for i, c in enumerate(f):
+        if c.isupper() and i and (f[i - 1].islower() or f[i - 1].isdigit()
+                                  or (f[i - 1].isupper()
+                                      and i + 1 < len(f)
+                                      and f[i + 1].islower())):
+            spaced.append(" ")
+        spaced.append(c)
+    return "_".join("".join(c if c.isalnum() else " "
+                            for c in "".join(spaced)).lower().split())
 
 def strict_json_loads(text):
     """Trusted JSON load (REV014-001): duplicate keys (exact or
@@ -13,9 +32,7 @@ def strict_json_loads(text):
     rejected, never silently collapsed/accepted."""
     _zw = dict.fromkeys(map(ord, "\u200b\u200c\u200d\u2060\ufeff\u00ad"), None)
     def _canon(k):
-        f = unicodedata.normalize("NFKC", k).translate(_zw)
-        return "_".join("".join(c if c.isalnum() else " "
-                                for c in f).lower().split())
+        return _canon_key(k)
     def _pairs(pairs):
         out, seen = {}, set()
         for key, val in pairs:
@@ -51,13 +68,31 @@ def _artifact_content_failure(parsed, _depth=0):
         return "artifact contains a non-finite value (REV014-001)"
     if isinstance(parsed, dict):
         for key, val in parsed.items():
-            canon = "_".join("".join(c if c.isalnum() else " "
-                                     for c in str(key)).lower().split())
-            if canon in _COUNT_KEYS and not (
+            canon = _canon_key(key)
+            _is_count = canon in _COUNT_KEYS or (
+                canon is not None and (
+                    canon.endswith(("_count", "_tests", "_files",
+                                    "_lines", "_errors", "_warnings",
+                                    "_functions"))
+                    or canon.startswith(("num_", "number_of_", "total_",
+                                         "count_of_"))))
+            if _is_count and not (
                     isinstance(val, int) and not isinstance(val, bool)
                     and val >= 0):
                 return (f"artifact field {key!r}={val!r} must be a "
                         "non-negative integer (REV014-001)")
+            if canon == "summary" and not (
+                    isinstance(val, str) and val.strip()):
+                return (f"artifact field {key!r}={val!r} must be a "
+                        "non-empty string (REV014-001/IV-AURA-3)")
+            if canon == "score" and not (
+                    isinstance(val, (int, float))
+                    and not isinstance(val, bool)
+                    and math.isfinite(val) and val >= 0):
+                return (f"artifact field {key!r}={val!r} must be a "
+                        "non-negative finite number (IV-AURA-3)")
+            if canon == "findings" and not isinstance(val, list):
+                return f"artifact field {key!r} must be a list (IV-AURA-3)"
             failure = _artifact_content_failure(val, _depth + 1)
             if failure:
                 return failure
@@ -179,10 +214,17 @@ def validate(m, base_dir=None):
         _t="".join(c if c.isalnum() else " " for c in _f).lower().split()
         return bool(set(_t)&{"mock","synthetic","fake","stub","simulated","simulation","dummy","testdouble","double"}) or "".join(_t) in {"mock","synthetic","fake","stub","simulated","simulation","dummy","testdouble","double"}
     def _providers(rec,_d=0):
+        # IV-AURA-1: canonical provider key variants count
         if _d>50: return
         if isinstance(rec,dict):
-            if "provider" in rec: yield rec.get("provider")
-            for _val in rec.values(): yield from _providers(_val,_d+1)
+            for _k,_val in rec.items():
+                _ck=_canon_key(_k)
+                if _ck in ("provider","provider_name","provider_id",
+                           "provider_type","llm_provider","model_provider",
+                           "ai_provider","service_provider") or (
+                        _ck and _ck.endswith("_provider")):
+                    yield _val
+                yield from _providers(_val,_d+1)
         elif isinstance(rec,list):
             for _i in rec: yield from _providers(_i,_d+1)
     if isinstance(m.get("verdict"),str): m["verdict"]=_norm(m["verdict"])
@@ -1003,16 +1045,79 @@ def validate(m, base_dir=None):
             for _x in _rec.values(): yield from _commands(_x,_d+1)
         elif isinstance(_rec,list):
             for _x in _rec: yield from _commands(_x,_d+1)
+    def _segments(_cmd):
+        # IV-AURA-2: shell-segment parsing; relevance from invoked
+        # program/targets, never substrings in echo/comments/chains
+        try:
+            _lex=shlex.shlex(str(_cmd),posix=True,punctuation_chars=";&|()")
+            _lex.whitespace_split=True; _lex.commenters="#"
+            _toks=list(_lex)
+        except ValueError:
+            return []
+        _segs=[]; _cur=[]
+        for _t in _toks:
+            if _t in ("&&","||",";","|","&","(",")"):
+                if _cur: _segs.append(_cur)
+                _cur=[]
+            else: _cur.append(_t)
+        if _cur: _segs.append(_cur)
+        _out=[]
+        for _seg in _segs:
+            _argv=list(_seg)
+            while _argv and (("=" in _argv[0] and not _argv[0].startswith("=")
+                    and _argv[0].split("=",1)[0].replace("_","").isalnum())
+                    or os.path.basename(_argv[0]) in ("sudo","command","env","nice")):
+                _argv.pop(0)
+                while _argv and _argv[0].startswith("-"): _argv.pop(0)
+            if _argv: _out.append(_argv)
+        return _out
     def _noop(_cmd):
-        _c=" ".join(str(_cmd).strip().lower().split())
-        if _c in ("true",":","exit 0","exit","pwd","whoami","date"): return True
-        return (_c.startswith(("echo ","printf ")) or _c in ("echo","printf")) and not any(t in _c for t in ("&&",";","|",">","$("))
+        _segs=_segments(_cmd)
+        if not _segs: return True
+        for _argv in _segs:
+            _prog=os.path.basename(_argv[0]).lower()
+            if _prog in ("true",":","echo","printf","pwd","whoami","date",
+                         "ls","cat","head","tail","sleep","test","[","exit",
+                         "cd","export","set","umask","hostname","id",
+                         "uname","basename","dirname"):
+                continue
+            if _prog.startswith("python") and len(_argv)>=3 and _argv[1]=="-c" \
+                    and _argv[2].strip() in ("","pass","import sys; sys.exit(0)","raise SystemExit(0)"):
+                continue
+            return False
+        return True
     def _kernel_cmd(_cmd):
         if _noop(_cmd): return False
-        _c=" "+" ".join(str(_cmd).strip().lower().split())+" "
-        if " kbuild" in _c: return True
-        if " make " not in _c: return False
-        return any(t in _c for t in ("kernel","linux","defconfig","oldconfig"," image","vmlinux"," modules"," dtbs","arch=","cross_compile",".config"," bzimage"," zimage"))
+        _tree=False
+        for _argv in _segments(_cmd):
+            _prog=os.path.basename(_argv[0]).lower()
+            if _prog=="cd" and len(_argv)>1:
+                _tree="linux" in _argv[1].lower() or "kernel" in _argv[1].lower()
+                continue
+            if _prog=="kbuild": return True
+            if _prog not in ("make","gmake"): continue
+            _targets=[]; _vars={}; _seg_tree=_tree; _i=1
+            while _i<len(_argv):
+                _a=_argv[_i]
+                if _a=="-C" and _i+1<len(_argv):
+                    _seg_tree=_seg_tree or "linux" in _argv[_i+1].lower() or "kernel" in _argv[_i+1].lower()
+                    _i+=2; continue
+                if _a.startswith("-C") and len(_a)>2:
+                    _seg_tree=_seg_tree or "linux" in _a[2:].lower() or "kernel" in _a[2:].lower()
+                elif _a.startswith("-"): pass
+                elif "=" in _a and _a.split("=",1)[0].replace("_","").isalnum():
+                    _vars[_a.split("=",1)[0].upper()]=_a.split("=",1)[1]
+                else: _targets.append(_a.lower())
+                _i+=1
+            _kt=[_t for _t in _targets if _t in ("image","bzimage","zimage","vmlinux","modules","dtbs","defconfig","oldconfig","all","dtb","uimage","fitimage")
+                 or _t.endswith((".ko",".dtb",".img")) or (_seg_tree and _t.endswith(".o"))]
+            if _kt and not set(_targets)<={"test","check","clean","mrproper","help","install","docs","htmldocs","tags","cscope"}:
+                if set(_kt)=={"all"} and not (_seg_tree or "ARCH" in _vars or "CROSS_COMPILE" in _vars):
+                    continue
+                return True
+            if _seg_tree and (not _targets or set(_targets)<={"all"}):
+                return True
+        return False
     def _is_kernel_build(*_texts):
         for _t in _texts:
             if not isinstance(_t,str): continue
@@ -1035,9 +1140,7 @@ def validate(m, base_dir=None):
     # under base_dir (traversal/symlink escape never qualifies).
     import hashlib as _hl, os as _os
     def _ckey(_k):
-        if not isinstance(_k,str): return None
-        _f=_ud.normalize("NFKC",_k).translate(_ZW)
-        return "_".join("".join(c if c.isalnum() else " " for c in _f).lower().split())
+        return _canon_key(_k)
     def _dprefix(_ck):
         for _suf in ("_sha256","_sha_256","_hash","_digest"):
             if _ck.endswith(_suf) and len(_ck)>len(_suf): return _ck[:-len(_suf)]
@@ -1103,7 +1206,7 @@ def validate(m, base_dir=None):
                 v.append(("REV012-001",f"declared artifact {_path!r} is empty"))
             elif _hl.sha256(_data).hexdigest()!=_declared.lower():
                 v.append(("REV012-002",f"artifact identity mismatch for {_path!r}: declared {_pre}_sha256 != actual file sha256 (swapped/corrupt)"))
-            elif _real.lower().endswith(".json"):
+            elif _real.lower().endswith(".json") or _data.lstrip()[:1] in (b"{",b"["):
                 try:
                     _parsed=strict_json_loads(_data.decode("utf-8"))
                     _schema=_artifact_content_failure(_parsed)
@@ -1113,21 +1216,25 @@ def validate(m, base_dir=None):
                         if _cont is None: continue
                         _cpaths,_cdigests=_container(_cont)
                         for _cpre,_cval in _cdigests.items():
-                            if _is_sha(_cval): _embedded.append((_cpre,_cval.lower(),_cpre in _cpaths,_declared.lower()))
+                            _embedded.append((_cpre,_cval.lower() if _is_sha(_cval) else _cval,_cpre in _cpaths,_declared.lower()))
                 except Exception as _e: v.append(("REV014-001",f"declared artifact {_path!r} is not strict JSON: {_e}"))
     for _pre,_val in _occurrences(m):
         if not _is_sha(_val):
             v.append(("IV-017",f"{_pre} digest {_val!r} is not an exact sha256 digest"))
     # REV014-002: dependency-task artifacts are upstream identity,
     # not this summary's self identity.
+    def _is_src_pre(_pre):
+        return bool(set(str(_pre).split("_"))&{"source","upstream","parent","input","dependency","dependencies","analysis","origin","base","previous","derived","based"})
+    def _is_self_pre(_pre):
+        return not _is_src_pre(_pre) and bool(set(str(_pre).split("_"))&{"artifact","summary","output","result","deliverable"})
     _self_vals={_val.lower() for _pre,_val in _occurrences({k:m.get(k) for k in m if k not in ("evidence","tasks")})
-                if _pre in ("artifact","summary","output","result","deliverable") and _is_sha(_val)}
+                if _is_self_pre(_pre) and _is_sha(_val)}
     if len(_self_vals)>1:
         v.append(("REV012-002",f"inconsistent self artifact identities {sorted(_self_vals)}"))
     _out_digest=next(iter(_self_vals)) if len(_self_vals)==1 else None
     for _e in evidence:
         _ev_self={_val.lower() for _pre,_val in _occurrences(_e)
-                  if _pre in ("artifact","summary","output","result","deliverable") and _is_sha(_val)}
+                  if _is_self_pre(_pre) and _is_sha(_val)}
         if len(_ev_self)>1:
             v.append(("REV012-002",f"evidence {_e.get('id')} inconsistent self artifact identities"))
         elif _ev_self and _out_digest and _ev_self!={_out_digest}:
@@ -1137,7 +1244,7 @@ def validate(m, base_dir=None):
         if isinstance(_t,dict):
             _dep_digests|={_val.lower() for _pre,_val in _occurrences(_t.get("output")) if _is_sha(_val)}
     for _pre,_val in _occurrences(m):
-        if _pre in ("source","analysis","input","dependency","upstream") and _is_sha(_val) \
+        if _is_src_pre(_pre) and _is_sha(_val) \
                 and (m.get("tasks") or []) and _val.lower() not in _dep_digests and _val.lower()!=_out_digest:
             v.append(("REV012-002",f"declared {_pre}_sha256 does not match any dependency artifact digest"))
     # REV014-002/REV012-002 remaining: embedded digest must equal the
@@ -1147,11 +1254,11 @@ def validate(m, base_dir=None):
     if (GO or _real_claim) and len(_all_prov-{None})>1:
         v.append(("REV013-005",f"contradictory provider identities incl. artifact content {sorted(x for x in _all_prov if x)}"))
     def _is_source(_pre):
-        return _pre in ("source","analysis","input","dependency","upstream","parent","based_on","derived_from") or _pre.endswith("_source") or _pre.endswith("_analysis")
+        return _is_src_pre(_pre)
     for _pre,_val,_has_path,_own in _embedded:
         if _is_source(_pre) and _val not in _dep_digests:
             v.append(("REV014-002",f"embedded {_pre}_sha256 in artifact content does not equal any actual upstream artifact digest"))
-        elif _pre in ("artifact","summary","output","result","deliverable") and not _has_path and _val!=_own:
+        elif _is_self_pre(_pre) and _val!=_own:
             v.append(("REV014-002",f"embedded {_pre}_sha256 does not equal the artifact's actual digest"))
     if (m.get("tasks") or []) and _self_vals & _dep_digests:
         v.append(("REV014-002","summary reuses the upstream artifact as its own output artifact: distinct output artifact required"))
@@ -1162,7 +1269,7 @@ def validate(m, base_dir=None):
         if _cont is None: continue
         _cpaths,_cdigests=_container(_cont)
         for _cpre,_cval in _cdigests.items():
-            if _cpre in ("artifact","summary","output","result","deliverable") and _cpre in _cpaths and _is_sha(_cval):
+            if _is_self_pre(_cpre) and _cpre in _cpaths and _is_sha(_cval):
                 _out_self_files.add(_cval.lower())
     if _out_source and not _out_self_files:
         v.append(("REV014-002","summary supplies only the upstream digest without its own output artifact file"))

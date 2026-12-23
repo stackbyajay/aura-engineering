@@ -37,6 +37,7 @@ import hashlib
 import json
 import math
 import os
+import shlex
 import time
 import unicodedata
 
@@ -379,8 +380,27 @@ def _provider_is_mocklike(provider):
         "".join(flat) in _MOCKLIKE_TOKENS
 
 
+_PROVIDER_KEYS = {"provider", "provider_name", "provider_id",
+                  "provider_type", "llm_provider", "model_provider",
+                  "ai_provider", "service_provider"}
+
+
+def _is_provider_key(key):
+    """IV-AURA-1: provider declarations are canonical-key based, so
+    Provider/provider_name/providerName/llm_provider cannot evade
+    provider agreement by renaming the field."""
+    canon = _canon_key(key)
+    return canon in _PROVIDER_KEYS or (
+        canon is not None and canon.endswith("_provider"))
+
+
 def _provider_norm(record):
-    provider = record.get("provider") if isinstance(record, dict) else None
+    provider = None
+    if isinstance(record, dict):
+        for key, val in record.items():
+            if _is_provider_key(key):
+                provider = val
+                break
     if not isinstance(provider, str):
         return None
     if _provider_is_mocklike(provider):
@@ -390,13 +410,14 @@ def _provider_norm(record):
 
 def _record_providers(record, _depth=0):
     """Every provider declaration anywhere in a record (IV-020:
-    nested execution/steps providers count, not only top level)."""
+    nested execution/steps providers count, not only top level;
+    IV-AURA-1: canonical provider key variants count too)."""
     if _depth > 50:
         return
     if isinstance(record, dict):
-        if "provider" in record:
-            yield record.get("provider")
-        for val in record.values():
+        for key, val in record.items():
+            if _is_provider_key(key):
+                yield val
             yield from _record_providers(val, _depth + 1)
     elif isinstance(record, (list, tuple)):
         for item in record:
@@ -439,22 +460,89 @@ def provider_agreement_failure(records):
     return None
 
 
-_NOOP_COMMANDS = {"true", ":", "exit 0", "exit", "pwd", "whoami", "date"}
+_NOOP_PROGRAMS = {"true", ":", "echo", "printf", "pwd", "whoami", "date",
+                  "ls", "cat", "head", "tail", "sleep", "test", "[",
+                  "exit", "cd", "export", "set", "umask", "hostname",
+                  "id", "uname", "basename", "dirname"}
+
+
+def _shell_segments(command):
+    """IV-AURA-2: split a command into shell segments (argv lists),
+    honouring quotes and stripping comments, so relevance is decided
+    by the program/arguments actually invoked -- never by substrings
+    in echo text, comments, or an unrelated chained segment."""
+    if not isinstance(command, str) or not command.strip():
+        return []
+    try:
+        lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|()")
+        lexer.whitespace_split = True
+        lexer.commenters = "#"
+        tokens = list(lexer)
+    except ValueError:
+        return []
+    segments, current = [], []
+    for tok in tokens:
+        if tok in ("&&", "||", ";", "|", "&", "(", ")"):
+            if current:
+                segments.append(current)
+            current = []
+        else:
+            current.append(tok)
+    if current:
+        segments.append(current)
+    return segments
+
+
+def _segment_argv(segment):
+    """Strip leading env assignments / sudo / command / env wrappers."""
+    argv = list(segment)
+    while argv:
+        head = argv[0]
+        if "=" in head and not head.startswith("=") and \
+                head.split("=", 1)[0].replace("_", "").isalnum():
+            argv.pop(0)
+        elif os.path.basename(head) in ("sudo", "command", "env", "nice"):
+            argv.pop(0)
+            while argv and argv[0].startswith("-"):
+                argv.pop(0)
+        else:
+            break
+    # drop redirections and their targets
+    out, skip = [], False
+    for tok in argv:
+        if skip:
+            skip = False
+            continue
+        if tok in (">", ">>", "<", "2>", "2>>", "&>"):
+            skip = True
+            continue
+        if any(tok.startswith(p) for p in (">", ">>", "2>")) and len(tok) > 1:
+            continue
+        out.append(tok)
+    return out
 
 
 def _is_noop_command(command):
-    """Generic no-op commands prove no execution (REV013-005)."""
-    if not isinstance(command, str):
+    """Generic no-op commands prove no execution (REV013-005).
+    IV-AURA-2: a chain of trivial segments (echo ok && true, ls,
+    cat /dev/null, python3 -c pass) is still a no-op."""
+    segments = _shell_segments(command)
+    if not segments:
         return True
-    cmd = " ".join(command.strip().lower().split())
-    if cmd in _NOOP_COMMANDS:
-        return True
-    # bare echo/printf with no chaining/redirection produces nothing
-    if (cmd.startswith(("echo ", "echo\t", "printf ", "printf\t"))
-            or cmd in ("echo", "printf")) \
-            and not any(tok in cmd for tok in ("&&", ";", "|", ">", "$(")):
-        return True
-    return False
+    for segment in segments:
+        argv = _segment_argv(segment)
+        if not argv:
+            continue
+        prog = os.path.basename(argv[0]).lower()
+        if prog in _NOOP_PROGRAMS:
+            continue
+        if prog.startswith("python") and len(argv) >= 3 \
+                and argv[1] == "-c" and argv[2].strip() in (
+                    "", "pass", "import sys; sys.exit(0)",
+                    "raise SystemExit(0)"):
+            continue
+        return False
+    return True
 
 
 def _record_commands(record, _depth=0):
@@ -491,21 +579,77 @@ def _task_is_kernel_build(task):
     return False
 
 
+_KERNEL_TARGETS = {"image", "bzimage", "zimage", "vmlinux", "modules",
+                   "dtbs", "defconfig", "oldconfig", "all", "dtb",
+                   "uimage", "fitimage"}
+_NON_BUILD_TARGETS = {"test", "check", "clean", "mrproper", "help",
+                      "install", "docs", "htmldocs", "tags", "cscope"}
+
+
+def _path_has_kernel_context(path):
+    tokens = set("".join(c if c.isalnum() else " "
+                         for c in str(path).lower()).split())
+    return bool(tokens & {"kernel", "linux", "linux-next", "next"}) or \
+        "linux" in str(path).lower()
+
+
 def _kernel_build_command(command):
-    """A relevant kernel-build command: a make/kbuild invocation with
-    kernel context (tree, defconfig, Image, ARCH=, modules...).
-    Generic 'true'/'make test'/'make -j8' never qualifies."""
+    """A relevant kernel-build command (REV013-005, IV-AURA-2): a
+    make/kbuild segment whose TARGETS or tree context are kernel
+    build targets. Substrings in echo/comments/other segments, a
+    target merely named linux/kernel-test, ARCH= on a test target,
+    or make clean in a kernel tree never qualify."""
     if _is_noop_command(command):
         return False
-    cmd = " " + " ".join(command.strip().lower().split()) + " "
-    if " kbuild" in cmd:
-        return True
-    if " make " not in cmd and not cmd.startswith(" make "):
-        return False
-    return any(tok in cmd for tok in (
-        "kernel", "linux", "defconfig", "oldconfig", " image", "vmlinux",
-        " modules", " dtbs", "arch=", "cross_compile", ".config",
-        " bzimage", " zimage"))
+    tree_context = False
+    for segment in _shell_segments(command):
+        argv = _segment_argv(segment)
+        if not argv:
+            continue
+        prog = os.path.basename(argv[0]).lower()
+        if prog == "cd" and len(argv) > 1:
+            tree_context = _path_has_kernel_context(argv[1])
+            continue
+        if prog == "kbuild":
+            return True
+        if prog not in ("make", "gmake"):
+            continue
+        targets, variables, seg_tree = [], {}, tree_context
+        i = 1
+        while i < len(argv):
+            arg = argv[i]
+            if arg == "-C" and i + 1 < len(argv):
+                seg_tree = seg_tree or _path_has_kernel_context(argv[i + 1])
+                i += 2
+                continue
+            if arg.startswith("-C") and len(arg) > 2:
+                seg_tree = seg_tree or _path_has_kernel_context(arg[2:])
+            elif arg.startswith("-"):
+                pass  # -j8, -s, -k ... flags are not targets
+            elif "=" in arg and arg.split("=", 1)[0].replace(
+                    "_", "").isalnum() and not arg.startswith("="):
+                k, _, val = arg.partition("=")
+                variables[k.upper()] = val
+            else:
+                targets.append(arg.lower())
+            i += 1
+        kernel_targets = [t for t in targets
+                          if t in _KERNEL_TARGETS
+                          or t.endswith((".ko", ".dtb", ".img"))
+                          or (seg_tree and t.endswith(".o"))]
+        if kernel_targets and not (
+                set(targets) <= _NON_BUILD_TARGETS):
+            # 'all' alone is a kernel target only with tree/ARCH context
+            if set(kernel_targets) == {"all"} and not (
+                    seg_tree or "ARCH" in variables
+                    or "CROSS_COMPILE" in variables):
+                continue
+            return True
+        if seg_tree and not targets:
+            return True  # default target in a kernel tree
+        if seg_tree and set(targets) <= {"all"}:
+            return True
+    return False
 
 
 def execution_failure(record, _depth=0):
@@ -530,8 +674,9 @@ def execution_failure(record, _depth=0):
         return None
     if record.get("error"):
         return f"record carries error {record.get('error')!r}"
-    if "provider" in record and not _identity_ok(record.get("provider")):
-        return f"provider {record.get('provider')!r} is not a valid identity"
+    for _k, _v in record.items():
+        if _is_provider_key(_k) and not _identity_ok(_v):
+            return f"provider {_v!r} is not a valid identity"
     presents_execution = any(k in record
                              for k in ("command", "exit_code", "success"))
     if presents_execution:
@@ -621,6 +766,23 @@ def output_failure(output):
 # no path declares no file and is not treated as one.
 _SOURCE_PREFIXES = ("source", "analysis", "input", "dependency",
                     "upstream", "parent", "based_on", "derived_from")
+_SOURCE_TOKENS = {"source", "upstream", "parent", "input", "dependency",
+                  "dependencies", "analysis", "origin", "base",
+                  "previous", "derived", "based"}
+_SELF_TOKENS = {"artifact", "summary", "output", "result", "deliverable"}
+
+
+def _is_source_prefix(prefix):
+    """IV-AURA-4: source linkage is token-based, so
+    parent_artifact_sha256 / origin_sha256 / inputArtifactSha256
+    are source declarations, not unbound digests."""
+    return prefix in _SOURCE_PREFIXES or bool(
+        set(str(prefix).split("_")) & _SOURCE_TOKENS)
+
+
+def _is_self_prefix(prefix):
+    return not _is_source_prefix(prefix) and bool(
+        set(str(prefix).split("_")) & _SELF_TOKENS)
 _HEX64 = set("0123456789abcdef")
 
 
@@ -635,12 +797,23 @@ def _is_sha256(val):
 def _canon_key(key):
     """IV-017: declaration keys are canonical (NFKC, zero-width
     stripped, non-alphanumeric folded to '_'), so 'artifact-sha256',
-    'Artifact_Path' or invisible-character keys cannot evade."""
+    'Artifact_Path' or invisible-character keys cannot evade.
+    IV-AURA-3: camelCase is split too, so artifactPath /
+    artifactSha256 / functionCount canonicalise to snake_case."""
     if not isinstance(key, str):
         return None
     folded = unicodedata.normalize("NFKC", key).translate(_ZERO_WIDTH)
+    spaced = []
+    for i, c in enumerate(folded):
+        if c.isupper() and i and (folded[i - 1].islower()
+                                  or folded[i - 1].isdigit()
+                                  or (folded[i - 1].isupper()
+                                      and i + 1 < len(folded)
+                                      and folded[i + 1].islower())):
+            spaced.append(" ")
+        spaced.append(c)
     return "_".join("".join(c if c.isalnum() else " "
-                            for c in folded).lower().split())
+                            for c in "".join(spaced)).lower().split())
 
 
 def strict_json_loads(text):
@@ -673,6 +846,21 @@ _COUNT_KEYS = {"functions", "function_count", "count", "total",
                "tests", "test_count", "files", "file_count"}
 
 
+def _is_count_key(canon):
+    """IV-AURA-3: count-like fields under variant names
+    (functionCount, num_functions, total_functions, passed_tests)
+    are counts too."""
+    if canon is None:
+        return False
+    if canon in _COUNT_KEYS:
+        return True
+    if canon.endswith(("_count", "_tests", "_files", "_lines",
+                       "_errors", "_warnings", "_functions")):
+        return True
+    return canon.startswith(("num_", "number_of_", "total_",
+                             "count_of_"))
+
+
 def _artifact_content_failure(parsed, _depth=0):
     """Trusted artifact schema (REV014-001/REV012-001): a JSON artifact
     is a non-empty object; count-like fields (functions etc.) are
@@ -687,10 +875,24 @@ def _artifact_content_failure(parsed, _depth=0):
         return "artifact contains a non-finite value (REV014-001)"
     if isinstance(parsed, dict):
         for key, val in parsed.items():
-            if _canon_key(key) in _COUNT_KEYS and not (
+            canon = _canon_key(key)
+            if _is_count_key(canon) and not (
                     _is_int(val) and val >= 0):
                 return (f"artifact field {key!r}={val!r} must be a "
                         "non-negative integer (REV014-001)")
+            if canon == "summary" and not (
+                    isinstance(val, str) and val.strip()):
+                return (f"artifact field {key!r}={val!r} must be a "
+                        "non-empty string (REV014-001/IV-AURA-3)")
+            if canon == "score" and not (
+                    isinstance(val, (int, float))
+                    and not isinstance(val, bool)
+                    and math.isfinite(val) and val >= 0):
+                return (f"artifact field {key!r}={val!r} must be a "
+                        "non-negative finite number (IV-AURA-3)")
+            if canon == "findings" and not isinstance(val, list):
+                return (f"artifact field {key!r} must be a list "
+                        "(IV-AURA-3)")
             failure = _artifact_content_failure(val, _depth + 1)
             if failure:
                 return failure
@@ -926,7 +1128,11 @@ def artifact_failure(record, artifact_base=None, _depth=0):
                 if not _is_int(size) or size != len(data):
                     return (f"artifact {path!r} declared {size_key}="
                             f"{size!r} != actual size {len(data)}")
-        if real.lower().endswith(".json"):
+        # IV-AURA-3: JSON-looking content is held to the strict
+        # artifact contract whatever the filename extension is;
+        # renaming art.json to art.txt cannot evade it.
+        if real.lower().endswith(".json") or \
+                data.lstrip()[:1] in (b"{", b"["):
             try:
                 parsed = strict_json_loads(data.decode("utf-8"))
             except (UnicodeDecodeError, json.JSONDecodeError,
@@ -962,10 +1168,13 @@ def _declared_artifact_contents(record, artifact_base=None):
             continue
         resolved = _resolve_artifact_path(path.strip(), artifact_base)
         parsed = None
-        if resolved.lower().endswith(".json") and os.path.isfile(resolved):
+        if os.path.isfile(resolved):
             try:
                 with open(resolved, "rb") as f:
-                    parsed = strict_json_loads(f.read().decode("utf-8"))
+                    data = f.read()
+                if resolved.lower().endswith(".json") or \
+                        data.lstrip()[:1] in (b"{", b"["):
+                    parsed = strict_json_loads(data.decode("utf-8"))
             except (OSError, UnicodeDecodeError, ValueError):
                 parsed = None
         out.append((prefix, declared.lower(), parsed))
@@ -1002,6 +1211,8 @@ def validate_task_artifacts(state, task, output=None, evidence=None,
     if failure:
         raise InvariantError("I02", failure)
     _SELF = ("artifact", "summary", "output", "result", "deliverable")
+    def _self(pre):
+        return pre in _SELF or _is_self_prefix(pre)
     self_by_record = []
     for record in [out] + list(ev):
         occurrences = _declared_digest_occurrences(record)
@@ -1011,7 +1222,7 @@ def validate_task_artifacts(state, task, output=None, evidence=None,
                     "I02", f"{prefix} digest {digest!r} is not a sha256 "
                            "digest (IV-017)")
         self_digests = {digest.lower() for prefix, digest in occurrences
-                        if prefix in _SELF}
+                        if _self(prefix)}
         if len(self_digests) > 1:
             raise InvariantError(
                 "I02", "inconsistent self artifact identities "
@@ -1058,8 +1269,7 @@ def validate_task_artifacts(state, task, output=None, evidence=None,
                            f"invalidated: {failure}")
         dep_digests |= _task_artifact_digests(dep)
     def _is_source(prefix):
-        return prefix in _SOURCE_PREFIXES or prefix.endswith("_source") \
-            or prefix.endswith("_analysis")
+        return _is_source_prefix(prefix)
     for record in [out] + list(ev):
         for prefix, digest in _declared_digest_occurrences(record):
             if _is_source(prefix):
@@ -1076,7 +1286,7 @@ def validate_task_artifacts(state, task, output=None, evidence=None,
     out_source = {d.lower() for pre, d in _declared_digest_occurrences(out)
                   if _is_source(pre)}
     out_self_files = {(pre, d.lower()) for pre, _path, d, _c
-                      in _artifact_declarations(out) if pre in _SELF}
+                      in _artifact_declarations(out) if _self(pre)}
     out_self = {d for _pre, d in out_self_files}
     if task.get("deps") and out_self & dep_digests:
         raise InvariantError(
@@ -1113,8 +1323,10 @@ def validate_task_artifacts(state, task, output=None, evidence=None,
                                    "content does not equal any actual "
                                    "upstream artifact digest "
                                    "(REV014-002)")
-                elif prefix in _SELF and not has_path \
-                        and digest != own_digest:
+                elif _self(prefix) and digest != own_digest:
+                    # IV-AURA-4: a sibling path to a different file
+                    # does not excuse an embedded self digest that
+                    # is not this artifact's own digest.
                     raise InvariantError(
                         "I02", f"embedded {prefix}_sha256 "
                                f"{digest[:12]}... does not equal the "
@@ -1123,6 +1335,35 @@ def validate_task_artifacts(state, task, output=None, evidence=None,
 
 
 def _evidence_core_hash(item):
+    """Execution-identity core (IV-AURA-8): stale-evidence detection
+    is over what was executed (result/mode/command/exit/success,
+    provider identities, declared artifact digests, nested execution
+    identity), NOT annotations. Relabelling stale evidence with a
+    new id/note/timestamp therefore cannot restore verified after a
+    criteria change; genuinely new execution evidence can."""
+    if not isinstance(item, dict):
+        return _hash(item)
+    command = item.get("command")
+    if isinstance(command, str):
+        command = " ".join(command.strip().split()).rstrip(";")
+    core = {"result": _norm_status(item.get("result")),
+            "dependency_mode": item.get("dependency_mode").strip().lower()
+            if isinstance(item.get("dependency_mode"), str) else None,
+            "command": command,
+            "exit_code": item.get("exit_code"),
+            "success": item.get("success"),
+            "providers": sorted({str(_provider_identity(prov))
+                                 for prov in _record_providers(item)}),
+            "artifact_digests": sorted(
+                d.lower() for _pre, d in
+                _declared_digest_occurrences(item) if _is_sha256(d))}
+    execution = item.get("execution")
+    if isinstance(execution, dict):
+        core["execution"] = _evidence_core_hash(execution)
+    return _hash(core)
+
+
+def _legacy_evidence_core_hash(item):
     core = {k: v for k, v in item.items()
             if k not in EVIDENCE_BINDING_FIELDS}
     return _hash(core)
@@ -1186,7 +1427,8 @@ def _qualifying_evidence(state, task):
             continue
         if e.get("criteria_version") != state.get("criteria_version", 1):
             continue
-        if _evidence_core_hash(e) in stale:
+        if _evidence_core_hash(e) in stale or \
+                _legacy_evidence_core_hash(e) in stale:
             continue
         out.append(e)
     return out
@@ -1979,8 +2221,11 @@ class InvariantMachine:
         evidence = list(evidence)
         if not evidence or any(not isinstance(e, dict) for e in evidence):
             raise InvariantError("I02", "evidence must be a non-empty list of objects")
-        stamped = _stamp_evidence(self.state, t, evidence,
-                                  preserve_criteria=True)
+        # IV-AURA-8: criteria binding is always server-stamped at
+        # submission; a caller-supplied criteria hash/version that
+        # disagrees with current criteria is rejected, never
+        # preserved as trusted.
+        stamped = _stamp_evidence(self.state, t, evidence)
         validate_task_artifacts(self.state, t,
                                 evidence=list(t.get("evidence") or [])
                                 + stamped,
@@ -2324,10 +2569,22 @@ def check_state(state, now=None, artifact_base=None):
                 for e in t.get("evidence", []) if isinstance(e, dict)):
             v.append(("I10", f"{tid} real requirement met only by mock"))
         if status == "verified":
+            _embedded = [parsed for record in
+                         [t.get("output")] + list(t.get("evidence") or [])
+                         for _pre, _own, parsed in
+                         _declared_artifact_contents(record, artifact_base)
+                         if parsed is not None]
             _pf = provider_agreement_failure(
-                [t.get("output")] + list(t.get("evidence") or []))
+                [t.get("output")] + list(t.get("evidence") or [])
+                + _embedded)
             if _pf:
                 v.append(("I10", f"{tid} {_pf}"))
+            if t.get("requires_real") and not any(
+                    not _is_noop_command(c)
+                    for e in (t.get("evidence") or [])
+                    if isinstance(e, dict) for c in _record_commands(e)):
+                v.append(("I10", f"{tid} real requirement met only by "
+                                 "a generic no-op command (REV013-005)"))
             if _task_is_kernel_build(t) and not any(
                     _kernel_build_command(c)
                     for e in (t.get("evidence") or [])
