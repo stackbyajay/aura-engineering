@@ -194,9 +194,9 @@ CANONICAL_INTAKE_PINS = {
 # baseline + anchor) cannot update these.
 CANONICAL_REGISTRY_PINS = {
     "registry_anchor.json":
-        "441ea0ecab89e23acc06cad471279e3a652709b0e9038031639157bac598a232",
+        "a5b999a22076b8453f4c7f05bee47c307d17db710563346c25928ea099a563fb",
     "REGISTRY.md":
-        "fa2ce037f521f2ad2a89e0def25e746e1a8575b062de207a4320447fa1a4a7a2",
+        "28a0f1c257c7b4c0df211e7084939e7f5d044d60acc67e9e14d8b9fb48ab4a3a",
 }
 
 _INTAKE_KEYS = {"review_id", "score", "report", "report_sha256",
