@@ -11,7 +11,7 @@ forbidden import + non-stdlib import + impure invariants).
 |---|---|---|---|
 | `src/aura/invariants.py` | I01–I10 state machine + pure audit `check_state` | stdlib only | any `aura.*` (pure) |
 | `src/aura/manifest.py` | firmware manifest validation | stdlib only | any `aura.*` |
-| `src/aura/engine.py` | multi-agent execution, hash-chained evidence log, leases, alias registry | stdlib | `llm`, `cli`, `workload` |
+| `src/aura/engine.py` | multi-agent execution, anchored hash-chained evidence log, lease generations, principal registry; verify delegates to `invariants.accept_task` | stdlib, `invariants` | `llm`, `cli`, `workload` |
 | `src/aura/llm.py` | Ollama (localhost-only) / mock / fault modes | stdlib | `engine`, `cli`, `workload` |
 | `src/aura/baseline.py`, `kernel_review.py` | paired trials, synthetic kernel qualification | stdlib | `cli`, `workload` |
 | `src/aura/workload.py` | demo workflow driver | `engine`, `manifest` | `cli` |
@@ -55,8 +55,11 @@ real-integration claim (I10/F03/F18).
 
 ## Known gaps (honest)
 
-- `engine.py` does not yet delegate to `invariants.py`; engine enforces
-  I01/I03/I04/I06-rework itself, invariants module is the canonical
-  specification + audit. Unifying them is a follow-up, not done here.
+- REV008: `engine.py` verify delegates to `invariants.accept_task`, the
+  ONE authoritative atomic acceptance operation (principal, task/attempt,
+  lease generation, output hash, contract/criteria binding, evidence
+  completeness incl. anchored chain, qualifying execution, independent
+  review, human acceptance). Claim/complete lease-generation and principal
+  registration are likewise shared; engine adds locking/persistence/log.
 - Real Ollama, Docker build, CI, kernel/hardware: NOT_TESTED (see STATUS).
 - Independent ChatGPT review of v1.1: REVIEW_PENDING at commit time.

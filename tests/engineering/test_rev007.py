@@ -1,33 +1,35 @@
 import sys,unittest,pathlib,tempfile,json
 ROOT=pathlib.Path(__file__).resolve().parents[2];sys.path.insert(0,str(ROOT/"src"));sys.path.insert(0,str(ROOT/"tools/engineering"))
 from aura.invariants import InvariantMachine,InvariantError,new_state
-from aura.engine import Engine,EngineError
+from aura.engine import Engine,EngineError,acceptance_binding
 from aura.llm import LLMWorker
 from quality_gate import validate
+def bind(m,tid="t"):
+ t=m.state["tasks"][tid];return dict(expected_output_hash=t["output_hash"],expected_attempt=t["attempts"],expected_lease_generation=t["completed_lease_generation"])
 def done(m):
- m.register_agent("ver",role="verifier");m.submit("t","dev");m.claim("t","maker","dev");m.complete("t","maker",{"v":1},evidence=[{"result":"PASS","dependency_mode":"real"}]);return m
+ m.register_agent("ver",role="verifier");m.submit("t","dev");c=m.claim("t","maker","dev");m.complete("t","maker",{"v":1},evidence=[{"result":"PASS","dependency_mode":"real"}],lease_generation=c["lease_generation"]);return m
 class T(unittest.TestCase):
  def test_001_unregistered_and_wrong_role(self):
   m=done(InvariantMachine(new_state()))
-  with self.assertRaises(InvariantError):m.verify("t","stranger",True)
+  with self.assertRaises(InvariantError):m.verify("t","stranger",True,**bind(m))
   m.register_agent("engonly",role="engineering")
-  with self.assertRaises(InvariantError):m.verify("t","engonly",True)
-  m.verify("t","ver",True)
+  with self.assertRaises(InvariantError):m.verify("t","engonly",True,**bind(m))
+  m.verify("t","ver",True,**bind(m))
  def test_002_string_false(self):
   m=done(InvariantMachine(new_state()))
   for bad in ("false","true",1,0,None,[]):
-   with self.assertRaises(InvariantError):m.verify("t","ver",bad)
+   with self.assertRaises(InvariantError):m.verify("t","ver",bad,**bind(m))
  def test_003_obsolete_output(self):
   m=done(InvariantMachine(new_state()));h=m.state["tasks"]["t"]["output_hash"]
-  with self.assertRaises(InvariantError):m.verify("t","ver",True,expected_output_hash="old")
-  m.verify("t","ver",True,expected_output_hash=h,expected_attempt=1)
+  with self.assertRaises(InvariantError):m.verify("t","ver",True,expected_output_hash="old",expected_attempt=1,expected_lease_generation=m.state["tasks"]["t"]["completed_lease_generation"])
+  m.verify("t","ver",True,**bind(m))
  def test_003_engine_and_001_002(self):
   with tempfile.TemporaryDirectory() as d:
-   e=Engine(f"{d}/s.json",f"{d}/e.jsonl");e.register_agent("ver",role="verifier");e.submit_workflow("w",[{"id":"a","title":"A","role":"dev"}]);e.claim("w:a","maker","dev");e.complete("w:a","maker",{"v":2})
-   with self.assertRaises(EngineError):e.verify("w:a","stranger",True)
-   with self.assertRaises(EngineError):e.verify("w:a","ver","false")
-   with self.assertRaises(EngineError):e.verify("w:a","ver",True,expected_output_hash="v1hash")
-   e.verify("w:a","ver",True)
+   e=Engine(f"{d}/s.json",f"{d}/e.jsonl");e.register_agent("ver",role="verifier");e.submit_workflow("w",[{"id":"a","title":"A","role":"dev"}]);c=e.claim("w:a","maker","dev");done=e.complete("w:a","maker",{"v":2},lease_generation=c["lease_generation"])
+   with self.assertRaises(EngineError):e.verify("w:a","stranger",True,**acceptance_binding(done))
+   with self.assertRaises(EngineError):e.verify("w:a","ver","false",**acceptance_binding(done))
+   with self.assertRaises(EngineError):e.verify("w:a","ver",True,expected_output_hash="v1hash",expected_attempt=1,expected_lease_generation=done["completed_lease_generation"])
+   e.verify("w:a","ver",True,**acceptance_binding(done))
  def test_005_provider_forced(self):
   class Fake:
    provider="mock"

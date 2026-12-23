@@ -4,19 +4,33 @@ Pure module: no aura imports, stdlib only (enforced by
 tools/engineering/dependency_check.py). State is a plain JSON-serialisable
 dict so budget/criteria/idempotency survive restart via to_dict/from_dict.
 
-I01 no self-approval (alias-resolved maker != verifier)
-I02 verified/PASS requires evidence bound to the output hash
+I01 no self-approval (principal identity closure: alias collisions and
+    post-hoc aliases of the maker never verify the maker's work, REV008-001)
+I02 verified/PASS requires complete evidence bound to the output hash,
+    attempt, lease generation, contract and criteria (REV008-002/003)
 I03 dependencies verified before claim/complete/verify
-I04 lease: only assignee acts; expired lease cannot complete
+I04 lease: only assignee acts; expired lease cannot complete; completion
+    and heartbeat must present the current lease generation, so an expired
+    worker cannot complete a reassigned attempt even under the same
+    identity (REV008-004)
 I05 cancelled is terminal; stale completion/verify rejected
 I06 rejected requires reassessment + changed output before re-verify
 I07 budget is monotonic and survives restart; overspend blocked
 I08 idempotency: same key+payload = no-op, same key+other payload = error
-I09 acceptance criteria frozen by hash; change needs independent review,
-    invalidates verified/done, and stale evidence alone cannot re-verify:
-    new criteria-bound qualifying evidence or a non-maker compatibility
-    review bound to the current criteria is required
-I10 mock evidence never satisfies a real-integration requirement
+I09 acceptance criteria frozen by hash+version binding; change needs
+    independent review, invalidates verified/done, stale evidence alone
+    cannot re-verify; tampered criteria version is audit-visible
+I10 mock evidence never satisfies a real-integration requirement;
+    provider-failure output never becomes verified (REV008-005)
+
+REV008: `accept_task` is the ONE authoritative atomic acceptance operation.
+It validates principal, task/attempt, lease generation, output hash,
+contract/criteria binding, evidence completeness (incl. the hash-chained
+evidence log when required), qualifying execution, independent review and
+human acceptance BEFORE any mutation; a failed acceptance leaves the task
+untouched. InvariantMachine.verify and Engine.verify both delegate to it.
+Attempt + output-hash + lease-generation binding is ALWAYS required, so an
+old approval cannot survive an identical-output retry (REV008-002).
 """
 import copy
 import hashlib
@@ -25,6 +39,16 @@ import time
 
 TERMINAL = {"verified", "cancelled"}
 CLAIMABLE = {"pending", "ready", "rejected"}
+REVIEWER_ROLES = {"verifier", "reviewer", "approver", "human"}
+HUMAN_ROLES = {"human", "approver"}
+FAILURE_STATES = {"FAIL", "FAILED", "ERROR", "BLOCKED", "TIMED_OUT",
+                  "TIMEOUT", "CANCELLED", "REJECTED"}
+NON_QUALIFYING_PROVIDERS = {"fault-injection", "unknown", "error", "failed"}
+# Evidence fields stamped server-side at complete/add_evidence; the core
+# identity of an evidence item excludes them (stale-evidence detection).
+EVIDENCE_BINDING_FIELDS = ("output_hash", "criteria_hash", "criteria_version",
+                           "contract_id", "task_id", "attempt",
+                           "lease_generation")
 
 
 class InvariantError(Exception):
@@ -39,12 +63,464 @@ def _hash(obj):
     return hashlib.sha256(json.dumps(obj, sort_keys=True).encode()).hexdigest()
 
 
+def _norm(agent_id):
+    return str(agent_id).strip().lower()
+
+
+def _is_int(x):
+    return isinstance(x, int) and not isinstance(x, bool)
+
+
+def _criteria_binding(criteria, version):
+    return _hash({"criteria": list(criteria), "criteria_version": version})
+
+
+def _agent_sets(state):
+    """{canonical_id: identity set} from the agent registry (tolerant)."""
+    out = {}
+    agents = state.get("agents", {}) if isinstance(state, dict) else {}
+    if not isinstance(agents, dict):
+        return out
+    for canon, info in agents.items():
+        if not isinstance(canon, str) or not canon.strip():
+            continue
+        ids = {_norm(canon)}
+        if isinstance(info, dict):
+            for a in info.get("aliases", []) or []:
+                if isinstance(a, str) and a.strip():
+                    ids.add(_norm(a))
+        out[_norm(canon)] = ids
+    return out
+
+
+def identity_closure(state, agent_id, extra=()):
+    """All identities of the same principal: transitive closure over the
+    registry. If two registry records share an alias (collision, REV008-001)
+    the closure contains both canonical ids, so maker/verifier closures
+    intersect and acceptance is blocked instead of silently picking one."""
+    seen = {_norm(agent_id)} | {_norm(x) for x in extra
+                                 if isinstance(x, str) and x.strip()}
+    sets = _agent_sets(state)
+    changed = True
+    while changed:
+        changed = False
+        for ids in sets.values():
+            if ids & seen and not ids <= seen:
+                seen |= ids
+                changed = True
+    return seen
+
+
 def _canon(state, agent_id):
-    a = str(agent_id).strip().lower()
-    for canon, info in state.get("agents", {}).items():
-        if a == canon or a in info.get("aliases", []):
+    a = _norm(agent_id)
+    for canon, ids in _agent_sets(state).items():
+        if a in ids:
             return canon
     return a
+
+
+def register_principal(state, agent_id, aliases=(), role=None):
+    """Register/extend a principal. REV008-001: an identity (canonical id or
+    alias) already owned by a DIFFERENT principal is a collision and is
+    rejected; aliases are unioned, never shed, so re-registration cannot
+    launder a maker into an apparently independent verifier."""
+    if not isinstance(agent_id, str) or not agent_id.strip():
+        raise InvariantError("I01", "agent id must be non-empty string")
+    if aliases is None:
+        aliases = ()
+    if isinstance(aliases, str) or not isinstance(aliases, (list, tuple)):
+        raise InvariantError("I01", "aliases must be a list of strings")
+    alias_list = []
+    for a in aliases:
+        if not isinstance(a, str) or not a.strip():
+            raise InvariantError("I01", "aliases must be non-empty strings")
+        alias_list.append(_norm(a))
+    canon = _norm(agent_id)
+    wanted = {canon} | set(alias_list)
+    agents = state.setdefault("agents", {})
+    for other, ids in _agent_sets(state).items():
+        if other != canon and wanted & ids:
+            raise InvariantError(
+                "I01", f"alias collision: {sorted(wanted & ids)} already "
+                       f"owned by principal {other}")
+    existing = agents.get(canon) or {}
+    merged = sorted(set(existing.get("aliases", [])) | set(alias_list) - {canon})
+    agents[canon] = {"aliases": merged,
+                     "role": role if role is not None else existing.get("role")}
+    return canon
+
+
+def _registered_role(state, agent_id, roles, code="I01", what="reviewer"):
+    if not isinstance(agent_id, str) or not agent_id.strip():
+        raise InvariantError(code, f"{what} identity must be non-empty string")
+    canon = _canon(state, agent_id)
+    info = state.get("agents", {}).get(canon)
+    if info is None:
+        raise InvariantError(code, f"unregistered {what}: {agent_id}")
+    if roles and info.get("role") not in roles:
+        raise InvariantError(
+            code, f"{what} role {info.get('role')!r} not authorised "
+                  f"{sorted(roles)}")
+    return canon
+
+
+def output_failure(output):
+    """Return a reason string if output is a provider/execution failure
+    record (REV008-005), else None. Such output may be rejected, never
+    verified."""
+    if not isinstance(output, dict):
+        return None
+    if output.get("error"):
+        return f"output carries error {output.get('error')!r}"
+    for key in ("status", "result", "state", "execution_status", "verdict"):
+        val = output.get(key)
+        if isinstance(val, str) and val.strip().upper() in FAILURE_STATES:
+            return f"output {key}={val!r} is a failure state"
+    provider = output.get("provider")
+    if isinstance(provider, str) and provider.strip().lower() in \
+            NON_QUALIFYING_PROVIDERS:
+        return f"provider {provider!r} is not a qualifying execution"
+    return None
+
+
+def _evidence_core_hash(item):
+    core = {k: v for k, v in item.items()
+            if k not in EVIDENCE_BINDING_FIELDS}
+    return _hash(core)
+
+
+def _stamp_evidence(state, task, evidence, preserve_criteria=False):
+    """Validate + server-stamp evidence bindings. Caller-supplied bindings
+    that disagree with the task are rejected, never trusted."""
+    evidence = list(evidence)
+    if any(not isinstance(e, dict) for e in evidence):
+        raise InvariantError("I02", "evidence items must be objects")
+    stamped = []
+    for item in evidence:
+        e = copy.deepcopy(item)
+        bindings = {"output_hash": task.get("output_hash"),
+                    "contract_id": task.get("contract_id"),
+                    "task_id": task.get("id"),
+                    "attempt": task.get("attempts"),
+                    "lease_generation": task.get("completed_lease_generation",
+                                                  task.get("lease_generation"))}
+        if not preserve_criteria or "criteria_hash" not in e:
+            bindings["criteria_hash"] = state.get("criteria_hash")
+        if not preserve_criteria or "criteria_version" not in e:
+            bindings["criteria_version"] = state.get("criteria_version", 1)
+        for key, want in bindings.items():
+            if key in e and e[key] != want:
+                raise InvariantError(
+                    "I02", f"evidence {key} {e[key]!r} does not bind to "
+                           f"this task/attempt ({want!r})")
+            e[key] = want
+        if "dependency_mode" not in e:
+            e["dependency_mode"] = "unknown"
+        stamped.append(e)
+    return stamped
+
+
+def _qualifying_evidence(state, task):
+    """Evidence items that completely qualify this exact attempt."""
+    stale = set(task.get("stale_evidence_hashes") or [])
+    out = []
+    for e in task.get("evidence", []) or []:
+        if not isinstance(e, dict):
+            continue
+        if e.get("result") != "PASS":
+            continue
+        if e.get("dependency_mode") not in ("real", "mock"):
+            continue
+        if e.get("output_hash") != task.get("output_hash"):
+            continue
+        if e.get("attempt") != task.get("attempts"):
+            continue
+        if e.get("lease_generation") != task.get("completed_lease_generation"):
+            continue
+        if e.get("contract_id") != task.get("contract_id"):
+            continue
+        if e.get("task_id") != task.get("id"):
+            continue
+        if e.get("criteria_hash") != state.get("criteria_hash"):
+            continue
+        if e.get("criteria_version") != state.get("criteria_version", 1):
+            continue
+        if _evidence_core_hash(e) in stale:
+            continue
+        out.append(e)
+    return out
+
+
+def _validate_chain(state, task, chain, anchor):
+    """REV008-003: evidence chain must be non-empty and complete: contiguous
+    sequence, intact hash links, matching the anchored head/count (so
+    truncation is detected), and containing submitted+claimed+completed
+    events bound to this task, attempt, lease generation and output."""
+    if not isinstance(chain, list) or not chain:
+        raise InvariantError("I02", "evidence chain is empty; an emptied "
+                                     "chain never qualifies")
+    if not isinstance(anchor, dict) or not _is_int(anchor.get("count")) \
+            or not isinstance(anchor.get("head_hash"), str):
+        raise InvariantError("I02", "evidence chain anchor missing")
+    prev = "0" * 64
+    for i, entry in enumerate(chain, start=1):
+        if not isinstance(entry, dict):
+            raise InvariantError("I02", "evidence chain entry is not an object")
+        body = {k: v for k, v in entry.items() if k != "hash"}
+        if entry.get("seq") != i or entry.get("prev_hash") != prev \
+                or _hash(body) != entry.get("hash"):
+            raise InvariantError("I02", f"evidence chain broken at seq {i}")
+        prev = entry["hash"]
+    if anchor["count"] != len(chain) or anchor["head_hash"] != prev:
+        raise InvariantError(
+            "I02", "evidence chain truncated/extended: anchor "
+                   f"count={anchor['count']} head={anchor['head_hash'][:12]} "
+                   f"!= chain count={len(chain)} head={prev[:12]}")
+    tid = task.get("id")
+    submitted = claimed = completed = None
+    for entry in chain:
+        detail = entry.get("detail") or {}
+        if entry.get("event") in ("workflow_submitted", "task_submitted") \
+                and (entry.get("task_id") == task.get("contract_id")
+                     or tid in (detail.get("tasks") or [])
+                     or entry.get("task_id") == tid):
+            submitted = entry
+        if entry.get("task_id") != tid:
+            continue
+        if entry.get("event") == "claimed" \
+                and detail.get("attempt") == task.get("attempts") \
+                and detail.get("lease_generation") == \
+                task.get("completed_lease_generation"):
+            claimed = entry
+        if entry.get("event") == "completed" \
+                and detail.get("output_hash") == task.get("output_hash") \
+                and detail.get("attempt") == task.get("attempts") \
+                and detail.get("lease_generation") == \
+                task.get("completed_lease_generation") \
+                and detail.get("evidence_hashes") == [
+                    _hash(e) for e in (task.get("evidence") or [])]:
+            completed = entry
+    if submitted is None or claimed is None or completed is None:
+        raise InvariantError(
+            "I02", "evidence chain incomplete for this attempt: submitted/"
+                   "claimed/completed events bound to attempt, lease "
+                   "generation and output hash are required")
+    maker = identity_closure(state, task.get("assignee") or "",
+                             task.get("maker_identities") or ())
+    if _norm(claimed.get("agent_id") or "") not in maker \
+            or _norm(completed.get("agent_id") or "") not in maker:
+        raise InvariantError("I02", "evidence chain maker does not match "
+                                     "task assignee principal")
+
+
+def accept_task(state, task_id, verifier_id, approve, reason="",
+                expected_output_hash=None, expected_attempt=None,
+                expected_lease_generation=None, expected_contract_id=None,
+                expected_criteria_hash=None, expected_criteria_version=None,
+                human_approver=None, human_approved=None,
+                human_approval_required=None,
+                evidence_chain=None, evidence_anchor=None,
+                require_chain=False, now=None):
+    """ONE authoritative atomic acceptance operation (REV008).
+
+    Validates everything before mutating; on InvariantError the task is
+    unchanged. Returns the task dict (live reference into state)."""
+    if not isinstance(approve, bool):
+        raise InvariantError("I01", "approve must be boolean, not "
+                                    + repr(approve))
+    task = state.get("tasks", {}).get(task_id)
+    if task is None:
+        raise InvariantError("I03", f"unknown task {task_id}")
+    if task.get("status") == "cancelled":
+        raise InvariantError("I05", f"task {task_id} is cancelled (terminal)")
+    if task.get("status") != "done":
+        raise InvariantError("I02", f"task not awaiting verification: "
+                                    f"{task.get('status')}")
+    # --- task/attempt/output/lease-generation binding: ALWAYS (002) ---
+    if not isinstance(expected_output_hash, str) \
+            or not expected_output_hash.strip():
+        raise InvariantError("I02", "binding required: expected_output_hash "
+                                     "must always be supplied")
+    if not _is_int(expected_attempt):
+        raise InvariantError("I02", "binding required: expected_attempt "
+                                     "must always be supplied as an integer")
+    if not _is_int(expected_lease_generation):
+        raise InvariantError("I02", "binding required: "
+                                     "expected_lease_generation must always "
+                                     "be supplied as an integer")
+    if expected_output_hash != task.get("output_hash"):
+        raise InvariantError("I02", "obsolete review: output changed")
+    if expected_attempt != task.get("attempts"):
+        raise InvariantError("I02", "obsolete review: attempt changed")
+    if expected_lease_generation != task.get("completed_lease_generation"):
+        raise InvariantError("I02", "obsolete review: lease generation changed")
+    if _hash(task.get("output")) != task.get("output_hash"):
+        raise InvariantError("I02", "output hash tampered")
+    # --- dependencies (I03) ---
+    for dep_id in task.get("deps", []):
+        dep = state.get("tasks", {}).get(dep_id)
+        if dep is None or dep.get("status") != "verified":
+            raise InvariantError("I03", f"dependency not verified: {dep_id}")
+    # --- contract/criteria binding ---
+    contract_id = task.get("contract_id")
+    if not isinstance(contract_id, str) or not contract_id.strip():
+        raise InvariantError("I02", "task has no contract binding")
+    if expected_contract_id is not None \
+            and expected_contract_id != contract_id:
+        raise InvariantError("I02", "contract binding mismatch")
+    version = state.get("criteria_version", 1)
+    if not _is_int(version) or version < 1:
+        raise InvariantError("I09", "criteria_version is not a positive "
+                                     "integer (tampered?)")
+    if state.get("criteria_hash") != _hash(state.get("criteria", [])):
+        raise InvariantError("I09", "criteria hash does not match criteria")
+    binding = state.get("criteria_binding")
+    if binding is not None and binding != _criteria_binding(
+            state.get("criteria", []), version):
+        raise InvariantError("I09", "criteria version tampered: binding "
+                                     "mismatch")
+    if expected_criteria_hash is not None \
+            and expected_criteria_hash != state.get("criteria_hash"):
+        raise InvariantError("I09", "criteria hash binding mismatch")
+    if expected_criteria_version is not None \
+            and (not _is_int(expected_criteria_version)
+                 or expected_criteria_version != version):
+        raise InvariantError("I09", "criteria version binding mismatch")
+    # --- principal + independent review (001) ---
+    verifier = _registered_role(state, verifier_id, REVIEWER_ROLES)
+    maker_closure = identity_closure(state, task.get("assignee") or "",
+                                     task.get("maker_identities") or ())
+    verifier_closure = identity_closure(state, verifier_id)
+    if verifier_closure & maker_closure:
+        raise InvariantError("I01", "self-approval forbidden: verifier is "
+                                     "the maker principal (alias-resolved)")
+    canons = set(_agent_sets(state))
+    if len(verifier_closure & canons) > 1 or len(maker_closure & canons) > 1:
+        raise InvariantError("I01", "alias collision in registry: principal "
+                                     "identity is ambiguous")
+    # --- human acceptance flags: one coordinate format (006) ---
+    task_human_required = task.get("human_approval_required", False)
+    if not isinstance(task_human_required, bool):
+        raise InvariantError("I01", "task human_approval_required must be "
+                                     "boolean")
+    if human_approval_required is not None:
+        if not isinstance(human_approval_required, bool):
+            raise InvariantError("I01", "human_approval_required must be "
+                                         "boolean")
+        if human_approval_required != task_human_required:
+            raise InvariantError("I01", "contradictory human-approval flags: "
+                                         "caller requirement != task contract")
+    if human_approved is not None and not isinstance(human_approved, bool):
+        raise InvariantError("I01", "human_approved must be boolean")
+    human = None
+    if human_approver is not None:
+        human = _registered_role(state, human_approver, HUMAN_ROLES,
+                                 what="human approver")
+        if identity_closure(state, human_approver) & maker_closure:
+            raise InvariantError("I01", "human approver is the maker principal")
+        if identity_closure(state, human_approver) & verifier_closure:
+            raise InvariantError("I01", "human approver must be distinct "
+                                         "from the independent reviewer")
+    if approve:
+        if human_approved is False:
+            raise InvariantError("I01", "contradictory human-approval flags: "
+                                         "human_approved=false cannot approve")
+        if task_human_required:
+            if human_approved is not True or human is None:
+                raise InvariantError("I01", "human acceptance required: "
+                                             "human_approved=true and a named "
+                                             "human approver are required")
+        elif human_approved is True and human is None:
+            raise InvariantError("I01", "human_approved=true without a named "
+                                         "human approver")
+        elif human is not None and human_approved is not True:
+            raise InvariantError("I01", "human approver named without "
+                                         "human_approved=true")
+        # --- qualifying execution (005) ---
+        failure = output_failure(task.get("output"))
+        if failure:
+            raise InvariantError("I02", "provider-failure output cannot be "
+                                         f"verified: {failure}")
+        # --- evidence completeness (002/003) ---
+        evidence = task.get("evidence") or []
+        if require_chain:
+            _validate_chain(state, task, evidence_chain, evidence_anchor)
+        if evidence or not require_chain:
+            if not evidence:
+                raise InvariantError("I02", "verified requires evidence")
+            for e in evidence:
+                if not isinstance(e, dict):
+                    raise InvariantError("I02", "evidence items must be objects")
+                if e.get("result") != "PASS":
+                    raise InvariantError("I02", "evidence result is not PASS")
+                if e.get("output_hash") not in (None, task.get("output_hash")):
+                    raise InvariantError("I02", "evidence bound to another output")
+            qualifying = _qualifying_evidence(state, task)
+            compat_ok = False
+            if task.get("stale_criteria"):
+                compat = task.get("compatibility_review") or {}
+                compat_ok = (
+                    compat.get("criteria_hash") == state.get("criteria_hash")
+                    and compat.get("criteria_version") == version
+                    and compat.get("attempt") == task.get("attempts")
+                    and compat.get("output_hash") == task.get("output_hash")
+                    and compat.get("lease_generation")
+                    == task.get("completed_lease_generation")
+                    and isinstance(compat.get("reason"), str)
+                    and compat["reason"].strip()
+                    and compat.get("by")
+                    and not (identity_closure(state, compat["by"])
+                             & maker_closure))
+                if not qualifying and not compat_ok:
+                    raise InvariantError(
+                        "I09", "stale evidence cannot restore verified after "
+                               "criteria change; add new criteria-bound "
+                               "evidence or a non-maker compatibility review")
+            if not qualifying and not compat_ok:
+                raise InvariantError(
+                    "I02", "no complete qualifying evidence bound to output, "
+                           "attempt, lease generation, contract and criteria")
+            if task.get("requires_real"):
+                pool = qualifying or evidence
+                if not any(e.get("dependency_mode") == "real" for e in pool):
+                    raise InvariantError(
+                        "I10", "mock evidence cannot satisfy real requirement")
+                out = task.get("output")
+                if isinstance(out, dict) and isinstance(
+                        out.get("provider"), str) and \
+                        out["provider"].strip().lower() in ("mock",):
+                    raise InvariantError(
+                        "I10", "mock provider cannot satisfy real requirement")
+        else:
+            # Engine path: the complete hash-chained log is the evidence;
+            # a real requirement still needs real task evidence.
+            if task.get("requires_real"):
+                raise InvariantError(
+                    "I10", "real requirement needs real evidence, chain alone "
+                           "does not qualify")
+            if task.get("stale_criteria"):
+                raise InvariantError("I09", "criteria-stale task cannot be "
+                                             "verified on chain evidence alone")
+    # --- all validation passed: mutate atomically ---
+    task["status"] = "verified" if approve else "rejected"
+    if not approve:
+        task["rejected_output_hash"] = task.get("output_hash")
+    task["verdict"] = {"by": verifier, "approve": approve, "reason": reason,
+                       "attempt": task.get("attempts"),
+                       "output_hash": task.get("output_hash"),
+                       "lease_generation":
+                           task.get("completed_lease_generation"),
+                       "contract_id": contract_id,
+                       "criteria_hash": state.get("criteria_hash"),
+                       "criteria_version": version,
+                       "human_approver": human,
+                       "human_approved": human_approved if approve else None}
+    task["criteria_version"] = version
+    task["criteria_hash"] = state.get("criteria_hash")
+    if approve:
+        task["stale_criteria"] = False
+        task["stale_evidence_hashes"] = []
+    return task
 
 
 def new_state(budget_limit=0, criteria=None):
@@ -54,6 +530,7 @@ def new_state(budget_limit=0, criteria=None):
         "budget_limit": budget_limit, "budget_used": 0,
         "criteria": criteria, "criteria_hash": _hash(criteria),
         "criteria_version": 1,
+        "criteria_binding": _criteria_binding(criteria, 1),
     }
 
 
@@ -71,6 +548,11 @@ class InvariantMachine:
         state = copy.deepcopy(data)
         for key, default in new_state().items():
             state.setdefault(key, default)
+        if "criteria_binding" not in data:
+            # Legacy migration only; an existing binding is never recomputed,
+            # so tampered criteria_version stays audit-visible.
+            state["criteria_binding"] = _criteria_binding(
+                state.get("criteria", []), state.get("criteria_version", 1))
         return cls(state, clock=clock)
 
     # -- helpers ------------------------------------------------------------
@@ -92,22 +574,23 @@ class InvariantMachine:
 
     # -- transitions ----------------------------------------------------------
     def register_agent(self, agent_id, aliases=(), role=None):
-        if not isinstance(agent_id,str) or not agent_id.strip(): raise InvariantError('I01','agent id must be non-empty string')
-        canon = agent_id.strip().lower()
-        self.state["agents"][canon] = {"aliases":[str(a).strip().lower() for a in aliases],"role":role}
-        return canon
+        return register_principal(self.state, agent_id, aliases, role)
+
     def _require_registered(self, agent_id, roles=None):
-        if not isinstance(agent_id,str) or not agent_id.strip(): raise InvariantError('I01','identity must be non-empty string')
-        canon=_canon(self.state,agent_id)
-        info=self.state.get('agents',{}).get(canon)
-        if info is None: raise InvariantError('I01',f'unregistered reviewer: {agent_id}')
-        if roles and info.get('role') not in roles: raise InvariantError('I01',f'reviewer role {info.get("role")!r} not authorised {sorted(roles)}')
-        return canon
+        return _registered_role(self.state, agent_id, roles)
 
     def submit(self, task_id, role, deps=(), idempotency_key=None,
-               requires_real=False):
+               requires_real=False, contract_id=None,
+               human_approval_required=False):
+        if not isinstance(requires_real, bool) \
+                or not isinstance(human_approval_required, bool):
+            raise InvariantError("I02", "requires_real/human_approval_required"
+                                         " must be boolean")
+        contract_id = contract_id or task_id
         payload = {"task_id": task_id, "role": role, "deps": list(deps),
-                   "requires_real": bool(requires_real)}
+                   "requires_real": requires_real,
+                   "contract_id": contract_id,
+                   "human_approval_required": human_approval_required}
         if idempotency_key is not None:
             seen = self.state["idempotency"].get(idempotency_key)
             if seen is not None:
@@ -124,7 +607,13 @@ class InvariantMachine:
         t = {"id": task_id, "role": role, "deps": list(deps),
              "status": "pending", "assignee": None, "output": None,
              "output_hash": None, "evidence": [], "attempts": 0,
-             "lease_expires": None, "requires_real": bool(requires_real),
+             "lease_expires": None, "lease_generation": 0,
+             "completed_lease_generation": None, "maker_identities": [],
+             "contract_id": contract_id,
+             "criteria_hash": self.state.get("criteria_hash"),
+             "criteria_version": self.state.get("criteria_version", 1),
+             "human_approval_required": human_approval_required,
+             "requires_real": requires_real,
              "rejected_output_hash": None, "reassessment": None,
              "verdict": None, "stale_criteria": False,
              "stale_evidence_hashes": [], "compatibility_review": None}
@@ -142,11 +631,12 @@ class InvariantMachine:
             raise InvariantError("I04", f"role mismatch: need {t['role']}")
         self._check_deps(t)
         now = self.clock()
-        if t["status"] == "running" and t["lease_expires"] is not None \
+        if t["status"] == "running" and t.get("lease_expires") is not None \
                 and t["lease_expires"] < now:
             t["status"] = "ready"
             t["assignee"] = None
             t["lease_expires"] = None
+            t["lease_generation"] = t.get("lease_generation", 0) + 1
         if t["status"] == "rejected":
             if not reassessment or reassessment == t.get("reassessment"):
                 raise InvariantError(
@@ -157,98 +647,64 @@ class InvariantMachine:
             raise InvariantError("I04", f"task not claimable: {t['status']}")
         t["status"] = "running"
         t["assignee"] = _canon(self.state, agent_id)
+        t["maker_identities"] = sorted(identity_closure(self.state, agent_id))
         t["attempts"] += 1
+        t["lease_generation"] = t.get("lease_generation", 0) + 1
+        t["completed_lease_generation"] = None
+        t["contract_id"] = t.get("contract_id") or task_id
+        t["criteria_hash"] = self.state.get("criteria_hash")
+        t["criteria_version"] = self.state.get("criteria_version", 1)
         t["lease_expires"] = now + lease_seconds
         return copy.deepcopy(t)
 
-    def complete(self, task_id, agent_id, output, evidence=()):
-        t = self._task(task_id)
-        self._check_not_cancelled(t)
+    def _validate_completion(self, t, agent_id, lease_generation):
         if t["status"] != "running":
             raise InvariantError("I05", f"stale completion: task is {t['status']}")
-        if t["assignee"] != _canon(self.state, agent_id):
+        if not _is_int(lease_generation) \
+                or lease_generation != t.get("lease_generation"):
+            raise InvariantError(
+                "I04", "lease generation mismatch: expired/superseded "
+                       "worker cannot complete this attempt")
+        maker = identity_closure(self.state, t.get("assignee") or "",
+                                 t.get("maker_identities") or ())
+        if _norm(agent_id) not in maker:
             raise InvariantError("I04", "only assignee may complete")
-        if t["lease_expires"] is not None and t["lease_expires"] < self.clock():
+        if t.get("lease_expires") is not None and t["lease_expires"] < self.clock():
             raise InvariantError("I04", "lease expired")
+
+    def heartbeat(self, task_id, agent_id, lease_generation=None,
+                  extend_seconds=300):
+        t = self._task(task_id)
+        self._check_not_cancelled(t)
+        self._validate_completion(t, agent_id, lease_generation)
+        t["lease_expires"] = self.clock() + extend_seconds
+        return copy.deepcopy(t)
+
+    def complete(self, task_id, agent_id, output, evidence=(),
+                 lease_generation=None):
+        t = self._task(task_id)
+        self._check_not_cancelled(t)
+        self._validate_completion(t, agent_id, lease_generation)
         self._check_deps(t)
-        if t["rejected_output_hash"] is not None \
+        if t.get("rejected_output_hash") is not None \
                 and _hash(output) == t["rejected_output_hash"]:
             raise InvariantError(
                 "I06", "resubmitted output is identical to rejected output")
-        evidence = list(evidence)
-        if any(not isinstance(e, dict) for e in evidence):
-            raise InvariantError("I02", "evidence items must be objects")
         t["output"] = copy.deepcopy(output)
         t["output_hash"] = _hash(output)
-        t["evidence"] = copy.deepcopy(list(evidence))
+        t["completed_lease_generation"] = t.get("lease_generation")
+        t["evidence"] = _stamp_evidence(self.state, t, list(evidence))
         t["status"] = "done"
         t["lease_expires"] = None
         return copy.deepcopy(t)
 
-    def verify(self, task_id, verifier_id, approve, reason="", expected_output_hash=None, expected_attempt=None):
-        if not isinstance(approve,bool): raise InvariantError('I01','approve must be boolean, not '+repr(approve))
-        t = self._task(task_id)
-        if expected_output_hash is not None and expected_output_hash != t.get('output_hash'): raise InvariantError('I02','obsolete review: output changed since review')
-        if expected_attempt is not None and (not isinstance(expected_attempt,int) or isinstance(expected_attempt,bool) or expected_attempt != t.get('attempts')): raise InvariantError('I02','obsolete review: attempt changed')
-        if t.get('attempts',1)>1 and expected_output_hash is None: raise InvariantError('I02','binding required: reworked output needs expected_output_hash')
-        self._check_not_cancelled(t)
-        if t["status"] != "done":
-            raise InvariantError("I02", f"task not awaiting verification: {t['status']}")
-        verifier = self._require_registered(verifier_id, roles={'verifier','reviewer','approver','human'})
-        if verifier == t["assignee"]:
-            raise InvariantError("I01", "self-approval forbidden (alias-resolved)")
-        self._check_deps(t)
-        if approve:
-            if not t["evidence"]:
-                raise InvariantError("I02", "verified requires evidence")
-            for e in t["evidence"]:
-                if not isinstance(e, dict):
-                    raise InvariantError("I02", "evidence items must be objects")
-                if e.get("output_hash") not in (None, t["output_hash"]):
-                    raise InvariantError("I02", "evidence bound to another output")
-                if e.get("result") != "PASS":
-                    raise InvariantError("I02", "evidence result is not PASS")
-            if t["requires_real"] and not any(
-                    e.get("dependency_mode") == "real" for e in t["evidence"]):
-                raise InvariantError(
-                    "I10", "mock evidence cannot satisfy real requirement")
-            if _hash(t["output"]) != t["output_hash"]:
-                raise InvariantError("I02", "output hash tampered")
-            for e in t["evidence"]:
-                if not isinstance(e, dict):
-                    raise InvariantError("I02", "evidence items must be objects")
-                if e.get("criteria_hash") not in (None, self.state.get("criteria_hash")):
-                    raise InvariantError(
-                        "I09", "evidence bound to stale acceptance criteria")
-            if t.get("stale_criteria"):
-                stale = set(t.get("stale_evidence_hashes") or [])
-                qualifying = [e for e in t["evidence"]
-                              if _hash(e) not in stale
-                              and e.get("result") == "PASS"
-                              and e.get("criteria_hash") == self.state.get("criteria_hash")]
-                compat = t.get("compatibility_review") or {}
-                compat_ok = (
-                    compat.get("criteria_hash") == self.state.get("criteria_hash")
-                    and isinstance(compat.get("reason"), str)
-                    and compat["reason"].strip()
-                    and compat.get("by")
-                    and _canon(self.state, compat["by"]) != t["assignee"])
-                if not qualifying and not compat_ok:
-                    raise InvariantError(
-                        "I09", "stale evidence cannot restore verified after "
-                               "criteria change; add new criteria-bound "
-                               "evidence or a non-maker compatibility review")
-        t["status"] = "verified" if approve else "rejected"
-        if not approve:
-            t["rejected_output_hash"] = t["output_hash"]
-        t["verdict"] = {"by": verifier, "approve": bool(approve),
-                        "reason": reason}
-        t["criteria_version"] = self.state.get("criteria_version", 1)
-        t["criteria_hash"] = self.state.get("criteria_hash")
-        if approve:
-            t["stale_criteria"] = False
-            t["stale_evidence_hashes"] = []
-        return copy.deepcopy(t)
+    def verify(self, task_id, verifier_id, approve, reason="", **binding):
+        """Delegates to the authoritative atomic accept_task (REV008)."""
+        task = accept_task(self.state, task_id, verifier_id, approve,
+                           reason=reason, **binding)
+        return copy.deepcopy(task)
+
+    accept = verify
 
     def add_evidence(self, task_id, agent_id, evidence):
         """Maker adds (new) evidence to a done task, e.g. after I09
@@ -257,35 +713,42 @@ class InvariantMachine:
         self._check_not_cancelled(t)
         if t["status"] != "done":
             raise InvariantError("I02", f"task not awaiting verification: {t['status']}")
-        if t["assignee"] != _canon(self.state, agent_id):
+        maker = identity_closure(self.state, t.get("assignee") or "",
+                                 t.get("maker_identities") or ())
+        if _norm(agent_id) not in maker:
             raise InvariantError("I04", "only assignee may add evidence")
         evidence = list(evidence)
         if not evidence or any(not isinstance(e, dict) for e in evidence):
             raise InvariantError("I02", "evidence must be a non-empty list of objects")
-        t.setdefault("evidence", []).extend(copy.deepcopy(evidence))
+        t.setdefault("evidence", []).extend(
+            _stamp_evidence(self.state, t, evidence, preserve_criteria=True))
         return copy.deepcopy(t)
 
     def compatibility_review(self, task_id, reviewer_id, reason=""):
         """Authorised non-maker review that existing output/evidence is
         compatible with the CURRENT criteria (I09 alternative to new
-        evidence). Bound to the current criteria hash; a later criteria
-        change voids it. Does not itself verify the task."""
+        evidence). Bound to criteria, attempt, output and lease generation;
+        a later criteria change or retry voids it. Does not itself verify."""
         t = self._task(task_id)
         self._check_not_cancelled(t)
         if t["status"] != "done" or not t.get("stale_criteria"):
             raise InvariantError("I09", "compatibility review only for a "
                                          "criteria-invalidated done task")
-        if not isinstance(reviewer_id, str) or not reviewer_id.strip():
-            raise InvariantError("I09", "compatibility reviewer must be named")
-        reviewer = self._require_registered(reviewer_id, roles={'verifier','reviewer','approver','human'})
-        if reviewer == t["assignee"]:
+        reviewer = self._require_registered(reviewer_id, roles=REVIEWER_ROLES)
+        maker = identity_closure(self.state, t.get("assignee") or "",
+                                 t.get("maker_identities") or ())
+        if identity_closure(self.state, reviewer_id) & maker:
             raise InvariantError("I09", "compatibility reviewer is the maker")
         if not isinstance(reason, str) or not reason.strip():
             raise InvariantError("I09", "compatibility review requires a reason")
         t["compatibility_review"] = {
             "by": reviewer, "reason": reason.strip(),
             "criteria_hash": self.state.get("criteria_hash"),
-            "criteria_version": self.state.get("criteria_version", 1)}
+            "criteria_version": self.state.get("criteria_version", 1),
+            "attempt": t.get("attempts"),
+            "output_hash": t.get("output_hash"),
+            "lease_generation": t.get("completed_lease_generation"),
+            "contract_id": t.get("contract_id")}
         return copy.deepcopy(t)
 
     def cancel(self, task_id, agent_id="orchestrator"):
@@ -294,6 +757,7 @@ class InvariantMachine:
             raise InvariantError("I05", f"cannot cancel terminal task: {t['status']}")
         t["status"] = "cancelled"
         t["lease_expires"] = None
+        t["lease_generation"] = t.get("lease_generation", 0) + 1
         t["verdict"] = {"by": _canon(self.state, agent_id),
                         "approve": False, "reason": "cancelled"}
         return copy.deepcopy(t)
@@ -316,30 +780,36 @@ class InvariantMachine:
         if implementer is not None and (not isinstance(implementer, str)
                                         or not implementer.strip()):
             raise InvariantError("I09", "implementer must be a named identity")
-        reviewer = self._require_registered(reviewed_by, roles={'verifier','reviewer','approver','human'}) if reviewed_by else None
+        reviewer = self._require_registered(reviewed_by, roles=REVIEWER_ROLES) if reviewed_by else None
         if not reviewer:
             raise InvariantError(
                 "I09", "criteria change requires independent review")
-        # DEF005: implementer/assignee cannot review own criteria change
-        makers = {t.get("assignee") for t in self.state["tasks"].values()}
-        if implementer: makers.add(_canon(self.state, implementer))
-        if reviewer in makers:
+        makers = set()
+        for t in self.state["tasks"].values():
+            if t.get("assignee"):
+                makers |= identity_closure(self.state, t["assignee"],
+                                           t.get("maker_identities") or ())
+        if implementer:
+            makers |= identity_closure(self.state, implementer)
+        if identity_closure(self.state, reviewed_by) & makers:
             raise InvariantError(
                 "I09", "criteria reviewer is the implementer/assignee")
         self.state["criteria"] = new_criteria
         self.state["criteria_hash"] = _hash(new_criteria)
         self.state["criteria_version"] += 1
+        self.state["criteria_binding"] = _criteria_binding(
+            new_criteria, self.state["criteria_version"])
         self.state["criteria_weakened"] = bool(weakened)
         self.state["criteria_reviewed_by"] = reviewer
-        # DEF005/I09: material change invalidates prior verification.
-        # Snapshot evidence hashes so the same stale evidence cannot
-        # restore verified; compatibility reviews are voided.
+        # Material change invalidates prior verification. Snapshot evidence
+        # core hashes so the same stale evidence cannot restore verified;
+        # compatibility reviews are voided.
         for t in self.state["tasks"].values():
             if t["status"] in ("verified", "done"):
                 t["status"] = "done"; t["verdict"] = None
                 t["stale_criteria"] = True
                 t["stale_evidence_hashes"] = [
-                    _hash(e) for e in t.get("evidence", [])
+                    _evidence_core_hash(e) for e in t.get("evidence", [])
                     if isinstance(e, dict)]
                 t["compatibility_review"] = None
         return self.state["criteria_version"]
@@ -352,17 +822,72 @@ def check_state(state, now=None):
     """Pure invariant audit over a state dict; returns [(code, message)]."""
     now = time.time() if now is None else now
     v = []
+    if not isinstance(state, dict):
+        return [("I02", "state is not an object")]
     tasks = state.get("tasks", {})
+    # REV008-001: alias collision anywhere in the registry
+    owner = {}
+    for canon, ids in _agent_sets(state).items():
+        for ident in ids:
+            if ident in owner and owner[ident] != canon:
+                v.append(("I01", f"alias collision: {ident} owned by "
+                                 f"{owner[ident]} and {canon}"))
+            owner.setdefault(ident, canon)
     for t in tasks.values():
         tid = t.get("id")
         status = t.get("status")
-        # I01
         verdict = t.get("verdict") or {}
-        if status == "verified" and verdict.get("by") is not None \
-                and _canon(state, verdict["by"]) == t.get("assignee"):
-            v.append(("I01", f"{tid} verified by its maker"))
-        # I02
-        if status == "verified" and not t.get("evidence"):
+        maker = identity_closure(state, t.get("assignee") or "",
+                                 t.get("maker_identities") or ()) \
+            if t.get("assignee") else set()
+        maker_snapshot = ({_norm(t["assignee"])} if t.get("assignee") else set()) \
+            | {_norm(x) for x in (t.get("maker_identities") or [])
+               if isinstance(x, str)}
+        for canon, ids in _agent_sets(state).items():
+            if maker_snapshot and ids & maker_snapshot \
+                    and canon not in maker_snapshot:
+                v.append(("I01", f"{tid} maker identity claimed as alias "
+                                 f"by principal {canon}"))
+        # I01
+        if status == "verified":
+            if not verdict.get("by"):
+                v.append(("I01", f"{tid} verified without a named verifier"))
+            elif identity_closure(state, verdict["by"]) & maker:
+                v.append(("I01", f"{tid} verified by its maker principal"))
+            # atomic acceptance binding must be recorded and current
+            if verdict.get("attempt") != t.get("attempts") \
+                    or verdict.get("output_hash") != t.get("output_hash") \
+                    or verdict.get("lease_generation") \
+                    != t.get("completed_lease_generation"):
+                v.append(("I02", f"{tid} verified without attempt/output/"
+                                 "lease-generation binding"))
+            if verdict.get("contract_id") != t.get("contract_id") \
+                    or not t.get("contract_id"):
+                v.append(("I02", f"{tid} verified without contract binding"))
+            if verdict.get("criteria_version") \
+                    != state.get("criteria_version", 1) \
+                    or t.get("criteria_version") \
+                    != state.get("criteria_version", 1):
+                v.append(("I09", f"{tid} verified under stale/tampered "
+                                 "criteria version"))
+            if output_failure(t.get("output")):
+                v.append(("I02", f"{tid} verified with provider-failure output"))
+            if t.get("human_approval_required"):
+                human = verdict.get("human_approver")
+                if verdict.get("human_approved") is not True or not human \
+                        or identity_closure(state, human) & maker:
+                    v.append(("I01", f"{tid} verified without independent "
+                                     "human acceptance"))
+            # evidence completeness: chain-only engine tasks carry no task
+            # evidence; those are audited via the anchored chain instead.
+            if t.get("evidence") is not None and "evidence" in t \
+                    and t.get("evidence"):
+                if not _qualifying_evidence(state, t) \
+                        and not t.get("compatibility_review"):
+                    v.append(("I02", f"{tid} verified without complete "
+                                     "qualifying evidence"))
+        if status == "verified" and "evidence" in t and not t.get("evidence") \
+                and not t.get("chain_evidence"):
             v.append(("I02", f"{tid} verified with no evidence"))
         if status in ("done", "verified") and t.get("output") is not None \
                 and _hash(t["output"]) != t.get("output_hash"):
@@ -377,6 +902,8 @@ def check_state(state, now=None):
         if status == "running":
             if not t.get("assignee"):
                 v.append(("I04", f"{tid} running with no assignee"))
+            if not _is_int(t.get("lease_generation")):
+                v.append(("I04", f"{tid} running without lease generation"))
             if t.get("lease_expires") is not None and t["lease_expires"] < now:
                 v.append(("I04", f"{tid} running with expired lease"))
         # I05
@@ -389,7 +916,7 @@ def check_state(state, now=None):
         # I10
         if status == "verified" and t.get("requires_real") and not any(
                 e.get("dependency_mode") == "real"
-                for e in t.get("evidence", [])):
+                for e in t.get("evidence", []) if isinstance(e, dict)):
             v.append(("I10", f"{tid} real requirement met only by mock"))
     # I07
     if state.get("budget_used", 0) > state.get("budget_limit", 0):
@@ -402,21 +929,25 @@ def check_state(state, now=None):
         other = seen.setdefault(rec.get("task_id"), key)
         if other != key:
             v.append(("I08", f"task {rec.get('task_id')} bound to two keys"))
-    # I09
+    # I09 criteria + version binding (tampered criteria-version audit)
+    version = state.get("criteria_version", 1)
+    if not _is_int(version) or version < 1:
+        v.append(("I09", "criteria_version is not a positive integer"))
+    if "criteria" in state and state.get("criteria_hash") != _hash(state["criteria"]):
+        v.append(("I09", "criteria hash does not match criteria (unreviewed change)"))
+    if "criteria_binding" in state and _is_int(version) \
+            and state.get("criteria_binding") != _criteria_binding(
+                state.get("criteria", []), version):
+        v.append(("I09", "criteria version tampered: binding mismatch"))
     for t in tasks.values():
         if t.get("status") == "verified" and t.get("criteria_hash") not in (None, state.get("criteria_hash")):
-            v.append(("I09", f"{tid if False else t.get('id')} verified under stale criteria"))
-    for t in tasks.values():
+            v.append(("I09", f"{t.get('id')} verified under stale criteria"))
         if t.get("status") == "verified" and t.get("stale_criteria"):
             v.append(("I09", f"{t.get('id')} verified while criteria-stale"))
         if t.get("status") == "verified":
-            for e in t.get("evidence", []):
-                if isinstance(e, dict) and e.get("criteria_hash") not in (
-                        None, state.get("criteria_hash")):
-                    v.append(("I09", f"{t.get('id')} verified on stale-criteria evidence"))
             compat = t.get("compatibility_review") or {}
-            if compat.get("by") and _canon(state, compat["by"]) == t.get("assignee"):
+            if compat.get("by") and t.get("assignee") and \
+                    identity_closure(state, compat["by"]) & identity_closure(
+                        state, t["assignee"], t.get("maker_identities") or ()):
                 v.append(("I09", f"{t.get('id')} compatibility review by maker"))
-    if "criteria" in state and state.get("criteria_hash") != _hash(state["criteria"]):
-        v.append(("I09", "criteria hash does not match criteria (unreviewed change)"))
     return v

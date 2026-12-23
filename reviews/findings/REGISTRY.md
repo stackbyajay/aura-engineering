@@ -27,3 +27,12 @@ Source: GOV-REV-003/004. Status FIXED_PENDING_VERIFICATION until independent re-
 | REV007-003 | obsolete review of output V1 approves V2 | P0 | FIXED_PENDING_VERIFICATION | test_003 expected_output_hash/attempt |
 | REV007-004 | workflow runner RESULT PASS despite failed evidence chain | P0 | FIXED_PENDING_VERIFICATION | scripts/workflow_runner.py --tamper exit1 |
 | REV007-005 | provider reporting misidentifies mock as Ollama | P1 | FIXED_PENDING_VERIFICATION | test_005 provider forced |
+| REV008-001 | alias collision defeats maker independence (same principal under alias verifies own work) | P0 | FIXED_PENDING_VERIFICATION | test_rev008 test_001_* |
+| REV008-002 | old approval survives identical-output retry when attempt binding omitted | P0 | FIXED_PENDING_VERIFICATION | test_rev008 test_002_* |
+| REV008-003 | emptied/truncated evidence chain qualifies | P0 | FIXED_PENDING_VERIFICATION | test_rev008 test_003_* |
+| REV008-004 | expired worker completes reassigned attempt under same identity (no lease generation) | P0 | FIXED_PENDING_VERIFICATION | test_rev008 test_004_* |
+| REV008-005 | provider-failure output becomes verified | P0 | FIXED_PENDING_VERIFICATION | test_rev008 test_005_* |
+| REV008-006 | contradictory human-approval flags (validator + acceptance coordinate format) | P0 | FIXED_PENDING_VERIFICATION | test_rev008 test_006_* |
+| REV008-007 | mock/Ollama subclass reports provider ollama | P1 | FIXED_PENDING_VERIFICATION | test_rev008 test_mock_subclass_* |
+| REV008-008 | tampered criteria-version not audit-visible | P1 | FIXED_PENDING_VERIFICATION | test_rev008 test_tampered_criteria_version_audited |
+| REV008-009 | mutation classification conflates KILLED/SURVIVED/ERROR/INVALID/TIMEOUT/NOT_RUN | P1 | FIXED_PENDING_VERIFICATION | test_rev008 test_mutation_classification_* |

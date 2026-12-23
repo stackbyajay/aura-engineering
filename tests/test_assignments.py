@@ -1,6 +1,6 @@
 import pathlib,sys,tempfile,time,unittest
 ROOT=pathlib.Path(__file__).resolve().parents[1]; sys.path.insert(0,str(ROOT/"src"))
-from aura.engine import Engine,EngineError
+from aura.engine import Engine,EngineError,acceptance_binding
 from aura.llm import MockLLM,OllamaClient,LLMWorker,LLMError,get_llm
 from aura.baseline import run_paired_trials
 from aura.kernel_review import run_qualification
@@ -21,15 +21,15 @@ class HardeningTests(unittest.TestCase):
    self.e.submit_workflow("d",SPECS+SPECS)
  def test_alias_cannot_self_approve(self):
   self.e.register_agent("eng1",aliases=["e-one","ENG1-alt"])
-  self.e.claim("w:a","e-one","engineering"); self.e.complete("w:a","eng1",{"x":1})
-  with self.assertRaises(EngineError): self.e.verify("w:a","ENG1-alt",True)
-  self.e.verify("w:a","verifier",True)
+  c=self.e.claim("w:a","e-one","engineering"); done=self.e.complete("w:a","eng1",{"x":1},lease_generation=c["lease_generation"])
+  with self.assertRaises(EngineError): self.e.verify("w:a","ENG1-alt",True,**acceptance_binding(done))
+  self.e.verify("w:a","verifier",True,**acceptance_binding(done))
  def test_lease_expiry_reclaim_and_complete_denied(self):
-  self.e.claim("w:a","eng1","engineering",lease_seconds=-1)  # already expired
-  with self.assertRaises(EngineError): self.e.complete("w:a","eng1",{"x":1})
-  self.e.claim("w:a","eng2","engineering")  # reclaim expired lease
-  self.e.heartbeat("w:a","eng2"); self.e.complete("w:a","eng2",{"x":2})
-  self.e.verify("w:a","verifier",True,expected_output_hash=self.e.status()["tasks"]["w:a"]["output_hash"])
+  c=self.e.claim("w:a","eng1","engineering",lease_seconds=-1)  # already expired
+  with self.assertRaises(EngineError): self.e.complete("w:a","eng1",{"x":1},lease_generation=c["lease_generation"])
+  c=self.e.claim("w:a","eng2","engineering")  # reclaim expired lease
+  self.e.heartbeat("w:a","eng2",lease_generation=c["lease_generation"]); done=self.e.complete("w:a","eng2",{"x":2},lease_generation=c["lease_generation"])
+  self.e.verify("w:a","verifier",True,**acceptance_binding(done))
 class LLMTests(unittest.TestCase):
  def test_mock_worker_and_independent_verify(self):
   with tempfile.TemporaryDirectory() as d:
@@ -37,7 +37,7 @@ class LLMTests(unittest.TestCase):
    w=LLMWorker(e,"llm-eng","engineering",llm=MockLLM())
    out=w.run_task("w:a","Do task A")
    assert out["output"]["provider"]=="mock"
-   e.verify("w:a","verifier",True)
+   e.verify("w:a","verifier",True,**acceptance_binding(out))
  def test_ollama_localhost_only_and_fallback_labelled(self):
   with self.assertRaises(LLMError): OllamaClient(base_url="https://example.com")
   llm=get_llm()  # ollama if running locally, else labelled mock

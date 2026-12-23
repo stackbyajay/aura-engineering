@@ -21,10 +21,18 @@ def machine(budget=100, criteria=("tests pass",)):
     return m, now
 
 
+def bind(m, tid="a"):
+    t = m.state["tasks"][tid]
+    return dict(expected_output_hash=t["output_hash"],
+                expected_attempt=t["attempts"],
+                expected_lease_generation=t["completed_lease_generation"])
+
+
 def done_task(m, tid="a", maker="eng1", evidence=PASS_EV, **kw):
     m.submit(tid, "eng", **kw)
-    m.claim(tid, maker, "eng")
-    m.complete(tid, maker, {"x": 1}, evidence=evidence)
+    c = m.claim(tid, maker, "eng")
+    m.complete(tid, maker, {"x": 1}, evidence=evidence,
+               lease_generation=c["lease_generation"])
 
 
 class TestInvariants(unittest.TestCase):
@@ -33,24 +41,24 @@ class TestInvariants(unittest.TestCase):
         m.register_agent("eng1", aliases=["e-one"])
         done_task(m, maker="e-one")
         with self.assertRaises(InvariantError) as cm:
-            m.verify("a", "ENG1", True)
+            m.verify("a", "ENG1", True, **bind(m, "a"))
         self.assertEqual(cm.exception.code, "I01")
-        m.verify("a", "ver1", True)
+        m.verify("a", "ver1", True, **bind(m, "a"))
         self.assertEqual(m.check(), [])
 
     def test_i02_verified_requires_passing_evidence(self):
         m, _ = machine()
         done_task(m, evidence=[])
         with self.assertRaises(InvariantError) as cm:
-            m.verify("a", "ver1", True)
+            m.verify("a", "ver1", True, **bind(m, "a"))
         self.assertEqual(cm.exception.code, "I02")
         # rejection without evidence is allowed (honest FAIL path)
-        m.verify("a", "ver1", False, "no evidence")
+        m.verify("a", "ver1", False, "no evidence", **bind(m, "a"))
 
     def test_i02_tampered_output_detected_by_audit(self):
         m, _ = machine()
         done_task(m)
-        m.verify("a", "ver1", True)
+        m.verify("a", "ver1", True, **bind(m, "a"))
         state = m.to_dict()
         state["tasks"]["a"]["output"] = {"x": 999}
         self.assertIn("I02", {c for c, _ in check_state(state, now=1000)})
@@ -62,24 +70,28 @@ class TestInvariants(unittest.TestCase):
         with self.assertRaises(InvariantError) as cm:
             m.claim("b", "eng1", "eng")
         self.assertEqual(cm.exception.code, "I03")
-        m.claim("a", "eng1", "eng")
-        m.complete("a", "eng1", {"x": 1}, evidence=PASS_EV)
-        m.verify("a", "ver1", True)
+        c = m.claim("a", "eng1", "eng")
+        m.complete("a", "eng1", {"x": 1}, evidence=PASS_EV,
+                   lease_generation=c["lease_generation"])
+        m.verify("a", "ver1", True, **bind(m, "a"))
         m.claim("b", "eng1", "eng")
 
     def test_i04_lease_expiry_and_reclaim(self):
         m, now = machine()
         m.submit("a", "eng")
-        m.claim("a", "eng1", "eng", lease_seconds=10)
+        c = m.claim("a", "eng1", "eng", lease_seconds=10)
         now[0] += 11
         with self.assertRaises(InvariantError) as cm:
-            m.complete("a", "eng1", {"x": 1}, evidence=PASS_EV)
+            m.complete("a", "eng1", {"x": 1}, evidence=PASS_EV,
+                       lease_generation=c["lease_generation"])
         self.assertEqual(cm.exception.code, "I04")
         self.assertIn("I04", {c for c, _ in m.check()})
-        m.claim("a", "eng2", "eng")  # reclaim expired lease
+        c = m.claim("a", "eng2", "eng")  # reclaim expired lease
         with self.assertRaises(InvariantError):
-            m.complete("a", "eng1", {"x": 1}, evidence=PASS_EV)  # not assignee
-        m.complete("a", "eng2", {"x": 2}, evidence=PASS_EV)
+            m.complete("a", "eng1", {"x": 1}, evidence=PASS_EV,
+                       lease_generation=c["lease_generation"])  # not assignee
+        m.complete("a", "eng2", {"x": 2}, evidence=PASS_EV,
+                   lease_generation=c["lease_generation"])
 
     def test_i05_cancelled_terminal_stale_rejected(self):
         m, _ = machine()
@@ -88,7 +100,7 @@ class TestInvariants(unittest.TestCase):
         m.cancel("a")
         for op in (lambda: m.claim("a", "eng1", "eng"),
                    lambda: m.complete("a", "eng1", {"x": 1}),
-                   lambda: m.verify("a", "ver1", True),
+                   lambda: m.verify("a", "ver1", True, **bind(m, "a")),
                    lambda: m.cancel("a")):
             with self.assertRaises(InvariantError):
                 op()
@@ -97,16 +109,18 @@ class TestInvariants(unittest.TestCase):
     def test_i06_rejected_requires_reassessment_and_new_output(self):
         m, _ = machine()
         done_task(m)
-        m.verify("a", "ver1", False, "bad")
+        m.verify("a", "ver1", False, "bad", **bind(m, "a"))
         with self.assertRaises(InvariantError) as cm:
             m.claim("a", "eng1", "eng")
         self.assertEqual(cm.exception.code, "I06")
-        m.claim("a", "eng1", "eng", reassessment="root cause: missing field")
+        c = m.claim("a", "eng1", "eng", reassessment="root cause: missing field")
         with self.assertRaises(InvariantError) as cm:
-            m.complete("a", "eng1", {"x": 1}, evidence=PASS_EV)  # same output
+            m.complete("a", "eng1", {"x": 1}, evidence=PASS_EV,
+                       lease_generation=c["lease_generation"])  # same output
         self.assertEqual(cm.exception.code, "I06")
-        m.complete("a", "eng1", {"x": 2}, evidence=PASS_EV)
-        m.verify("a", "ver1", True, expected_output_hash=m.state["tasks"]["a"]["output_hash"])
+        m.complete("a", "eng1", {"x": 2}, evidence=PASS_EV,
+                   lease_generation=c["lease_generation"])
+        m.verify("a", "ver1", True, **bind(m, "a"))
 
     def test_i07_budget_monotonic_survives_restart(self):
         m, _ = machine(budget=10)
@@ -151,11 +165,11 @@ class TestInvariants(unittest.TestCase):
         m, _ = machine()
         done_task(m, evidence=MOCK_EV, requires_real=True)
         with self.assertRaises(InvariantError) as cm:
-            m.verify("a", "ver1", True)
+            m.verify("a", "ver1", True, **bind(m, "a"))
         self.assertEqual(cm.exception.code, "I10")
         m2, _ = machine()
         done_task(m2, evidence=MOCK_EV)  # mock fine when real not required
-        m2.verify("a", "ver1", True)
+        m2.verify("a", "ver1", True, **bind(m2, "a"))
 
 
 class TestPropertySequences(unittest.TestCase):
@@ -184,11 +198,13 @@ class TestPropertySequences(unittest.TestCase):
                         tid = rng.choice(ids)
                         maker = m.state["tasks"][tid]["assignee"] or "eng1"
                         m.complete(tid, maker, {"step": step},
-                                   evidence=rng.choice([PASS_EV, MOCK_EV, []]))
+                                   evidence=rng.choice([PASS_EV, MOCK_EV, []]),
+                                   lease_generation=m.state["tasks"][tid]["lease_generation"])
                     elif op == 3:
-                        m.verify(rng.choice(ids),
+                        tid = rng.choice(ids)
+                        m.verify(tid,
                                  rng.choice(["ver1", "eng1", "e-one"]),
-                                 rng.random() < 0.7)
+                                 rng.random() < 0.7, **bind(m, tid))
                     elif op == 4:
                         tid = rng.choice(ids)
                         m.cancel(tid)
@@ -226,9 +242,9 @@ class TestDEF005I09(unittest.TestCase):
     def test_criteria_change_invalidates_verified_and_rejects_maker(self):
         m=InvariantMachine(new_state(budget_limit=10,criteria=["a"]))
         m.register_agent("maker"); m.register_agent("checker",role="verifier")
-        m.submit("t1","dev"); m.claim("t1","maker","dev")
-        m.complete("t1","maker",{"x":1},evidence=[{"result":"PASS","dependency_mode":"real"}])
-        m.verify("t1","checker",True,expected_output_hash=m.state["tasks"]["t1"]["output_hash"])
+        m.submit("t1","dev"); c=m.claim("t1","maker","dev")
+        m.complete("t1","maker",{"x":1},evidence=[{"result":"PASS","dependency_mode":"real"}],lease_generation=c["lease_generation"])
+        m.verify("t1", "checker", True, **bind(m, "t1"))
         self.assertEqual(m.state["tasks"]["t1"]["status"],"verified")
         with self.assertRaises(InvariantError): m.change_criteria(["b"],reviewed_by="maker")
         m.change_criteria(["b"],reviewed_by="checker")
@@ -243,12 +259,12 @@ class TestI09StaleEvidenceLifecycle(unittest.TestCase):
         m,_=machine()
         m.register_agent("maker",aliases=["maker-alias"])
         m.register_agent("checker",role="verifier")
-        m.submit("t1","dev"); m.claim("t1","maker","dev")
-        m.complete("t1","maker",{"x":1},evidence=[{"result":"PASS","dependency_mode":"real","id":"ev-old"}])
-        m.verify("t1","checker",False,"bad output")
-        m.claim("t1","maker","dev",reassessment="root cause fixed")
-        m.complete("t1","maker",{"x":2},evidence=[{"result":"PASS","dependency_mode":"real","id":"ev-old"}])
-        m.verify("t1","checker",True,expected_output_hash=m.state["tasks"]["t1"]["output_hash"])
+        m.submit("t1","dev"); c=m.claim("t1","maker","dev")
+        m.complete("t1","maker",{"x":1},evidence=[{"result":"PASS","dependency_mode":"real","id":"ev-old"}],lease_generation=c["lease_generation"])
+        m.verify("t1", "checker", False,"bad output", **bind(m, "t1"))
+        c=m.claim("t1","maker","dev",reassessment="root cause fixed")
+        m.complete("t1","maker",{"x":2},evidence=[{"result":"PASS","dependency_mode":"real","id":"ev-old"}],lease_generation=c["lease_generation"])
+        m.verify("t1", "checker", True, **bind(m, "t1"))
         self.assertEqual(m.state["tasks"]["t1"]["status"],"verified")
         return m
     def test_full_lifecycle_stale_reapprove_fails_new_evidence_passes(self):
@@ -260,18 +276,18 @@ class TestI09StaleEvidenceLifecycle(unittest.TestCase):
         t=m.state["tasks"]["t1"]
         self.assertEqual(t["status"],"done"); self.assertTrue(t["stale_criteria"])
         with self.assertRaises(InvariantError) as cm:
-            m.verify("t1","checker",True,expected_output_hash=m.state["tasks"]["t1"]["output_hash"])
+            m.verify("t1", "checker", True, **bind(m, "t1"))
         self.assertEqual(cm.exception.code,"I09")
         m.add_evidence("t1","maker",[{"result":"PASS","dependency_mode":"real","id":"ev-old"}])
         with self.assertRaises(InvariantError):
-            m.verify("t1","checker",True,expected_output_hash=m.state["tasks"]["t1"]["output_hash"])
+            m.verify("t1", "checker", True, **bind(m, "t1"))
         m=InvariantMachine.from_dict(_json.loads(_json.dumps(m.to_dict())))
         self.assertTrue(m.state["tasks"]["t1"]["stale_criteria"])
         with self.assertRaises(InvariantError):
-            m.verify("t1","checker",True,expected_output_hash=m.state["tasks"]["t1"]["output_hash"])
+            m.verify("t1", "checker", True, **bind(m, "t1"))
         m.add_evidence("t1","maker",[{"result":"PASS","dependency_mode":"real","id":"ev-new",
                                        "criteria_hash":m.state["criteria_hash"]}])
-        m.verify("t1","checker",True,expected_output_hash=m.state["tasks"]["t1"]["output_hash"])
+        m.verify("t1", "checker", True, **bind(m, "t1"))
         self.assertEqual(m.state["tasks"]["t1"]["status"],"verified")
         self.assertFalse(m.state["tasks"]["t1"]["stale_criteria"])
         self.assertEqual(m.check(),[])
@@ -283,16 +299,16 @@ class TestI09StaleEvidenceLifecycle(unittest.TestCase):
         with self.assertRaises(InvariantError):
             m.compatibility_review("t1","checker","  ")
         m.compatibility_review("t1","checker","docs criterion met by existing output")
-        m.verify("t1","checker",True,expected_output_hash=m.state["tasks"]["t1"]["output_hash"])
+        m.verify("t1", "checker", True, **bind(m, "t1"))
         self.assertEqual(m.state["tasks"]["t1"]["status"],"verified")
         m.change_criteria(["tests pass","docs","perf"],reviewed_by="checker")
         with self.assertRaises(InvariantError):
-            m.verify("t1","checker",True,expected_output_hash=m.state["tasks"]["t1"]["output_hash"])
+            m.verify("t1", "checker", True, **bind(m, "t1"))
     def test_done_task_evidence_stale_after_change(self):
         m,_=machine(); m.register_agent("maker"); m.register_agent("checker",role="verifier")
-        m.submit("t1","dev"); m.claim("t1","maker","dev")
-        m.complete("t1","maker",{"x":1},evidence=[{"result":"PASS","dependency_mode":"real"}])
+        m.submit("t1","dev"); c=m.claim("t1","maker","dev")
+        m.complete("t1","maker",{"x":1},evidence=[{"result":"PASS","dependency_mode":"real"}],lease_generation=c["lease_generation"])
         m.change_criteria(["other"],reviewed_by="checker")
         with self.assertRaises(InvariantError) as cm:
-            m.verify("t1","checker",True,expected_output_hash=m.state["tasks"]["t1"]["output_hash"])
+            m.verify("t1", "checker", True, **bind(m, "t1"))
         self.assertEqual(cm.exception.code,"I09")

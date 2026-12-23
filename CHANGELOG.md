@@ -1,4 +1,5 @@
 ## Unreleased — Framework v1.1.0
+- REV008: ONE authoritative atomic acceptance operation (`invariants.accept_task`, used by Engine.verify) validating principal identity closure (alias collisions rejected), always-required attempt+output+lease-generation binding, anchored non-empty complete evidence chain, contract/criteria binding, qualifying execution (provider-failure/mock-subclass output never verified), independent review and human acceptance; lease generations on claim/complete/heartbeat; tampered criteria-version audit; reason-specific mutation classification (KILLED/SURVIVED/ERROR/INVALID/TIMEOUT/NOT_RUN). Registry REV008-001..009 appended. NOT merged/deployed; independent review pending.
 - Invariants I01-I10 state machine + property tests; dependency check + negative fixture; mutation check 8/8; quality gate F16-F30; architecture map; GOV closure matrix; concurrent-claim race fix (lease-expiry-only recovery). 49 engineering tests OK, full suite 91 tests (pre-existing perf gate intermittent on this VM). NOT merged/deployed; independent review pending.
 
 ## v0.5.0

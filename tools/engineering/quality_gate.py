@@ -606,6 +606,17 @@ def validate(m):
                 msg=f"finding {f.get('id')} {k} {who} is the implementer (self-approval)"
                 if msg not in _f08_msgs:
                     v.append(("F08",msg)); _f08_msgs.add(msg)
+    # REV008-006 coordinate format: human approver identity declarations
+    # (human / human_approver in any source) must agree; duplicate
+    # acceptance-criteria hash declarations must agree.
+    _approvers={src[k].strip().lower() for src in (m,review,approvals)
+                for k in ("human","human_approver")
+                if isinstance(src.get(k),str) and src[k].strip()}
+    if len(_approvers)>1:
+        v.append(("NEW004",f"contradictory human approver identities {sorted(_approvers)}"))
+    _ac_hashes={ac0[k] for k in ("hash","current_hash","revision") if ac0.get(k)}
+    if len(_ac_hashes)>1:
+        v.append(("DEF003","contradictory criteria hash declarations"))
     return v
 
 def main(argv=None):

@@ -2,9 +2,21 @@
 """Mutation check (Framework v1.1): prove the invariant/gate tests bite.
 
 Each mutation is applied to a temp copy of the target module; a probe that
-passes on the original must FAIL on the mutant (mutant killed). A surviving
-mutant means the corresponding check is untested theatre. Exit 0 all
-killed, 1 survivor/probe error, 2 setup error.
+passes on the original must FAIL (probe assertion) on the mutant.
+
+REV008 reason-specific classification -- a mutant is KILLED only when the
+probe's own assertion fails on it. Everything else is classified, never
+counted as killed:
+  KILLED   probe assertion failed on mutant (reason=probe_assertion_failed)
+  SURVIVED probe passed on mutant (probe_passed_on_mutant)
+  ERROR    probe failed on original (probe_failed_on_original) or the
+           mutant broke the probe harness (probe_harness_error_on_mutant)
+  INVALID  anchor missing/ambiguous (anchor_not_found/anchor_ambiguous),
+           or source/probe/mutant does not compile (*_syntax_error)
+  TIMEOUT  probe timed out (original_timeout/mutant_timeout)
+  NOT_RUN  mutant never executed (source_missing); mutant_executed=False
+           is also set for INVALID/ERROR/TIMEOUT before the mutant stage.
+Exit 0 all killed, 1 otherwise, 2 setup error.
 """
 import argparse
 import json
@@ -16,30 +28,40 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 
 INV_PROBE_HEAD = "from invariants import InvariantMachine, InvariantError, new_state\n"
+BIND = ('t=m.state["tasks"]["a"]\n'
+        'bind=dict(expected_output_hash=t["output_hash"],'
+        'expected_attempt=t["attempts"],'
+        'expected_lease_generation=t["completed_lease_generation"])\n')
 
 MUTATIONS = [
     {"id": "M1-I01-self-approval", "file": "src/aura/invariants.py",
-     "old": 'if verifier == t["assignee"]:',
-     "new": 'if verifier != t["assignee"] and False:',
+     "old": 'if verifier_closure & maker_closure:',
+     "new": 'if False and verifier_closure & maker_closure:',
      "probe": INV_PROBE_HEAD + """
 m = InvariantMachine(new_state(budget_limit=10)); m.register_agent("eng1",role="verifier")
-m.submit("a", "eng"); m.claim("a", "eng1", "eng")
-m.complete("a", "eng1", {"x": 1}, evidence=[{"result": "PASS"}])
+m.submit("a", "eng"); c=m.claim("a", "eng1", "eng")
+m.complete("a", "eng1", {"x": 1}, evidence=[{"result": "PASS","dependency_mode":"real"}],
+           lease_generation=c["lease_generation"])
+""" + BIND + """
 try:
-    m.verify("a", "eng1", True); raise SystemExit("self-approval allowed")
+    m.verify("a", "eng1", True, **bind)
+    raise AssertionError("self-approval allowed")
 except InvariantError:
     pass
 """},
     {"id": "M2-I10-mock-as-real", "file": "src/aura/invariants.py",
-     "old": 'e.get("dependency_mode") == "real" for e in t["evidence"]',
-     "new": 'e.get("dependency_mode") != "real" for e in t["evidence"]',
+     "old": 'if not any(e.get("dependency_mode") == "real" for e in pool):',
+     "new": 'if any(e.get("dependency_mode") == "real" for e in pool):',
      "probe": INV_PROBE_HEAD + """
 m = InvariantMachine(new_state(budget_limit=10)); m.register_agent("ver1",role="verifier")
-m.submit("a", "eng", requires_real=True); m.claim("a", "eng1", "eng")
+m.submit("a", "eng", requires_real=True); c=m.claim("a", "eng1", "eng")
 m.complete("a", "eng1", {"x": 1},
-           evidence=[{"result": "PASS", "dependency_mode": "mock"}])
+           evidence=[{"result": "PASS", "dependency_mode": "mock"}],
+           lease_generation=c["lease_generation"])
+""" + BIND + """
 try:
-    m.verify("a", "ver1", True); raise SystemExit("mock satisfied real")
+    m.verify("a", "ver1", True, **bind)
+    raise AssertionError("mock satisfied real")
 except InvariantError:
     pass
 """},
@@ -49,7 +71,7 @@ except InvariantError:
      "probe": INV_PROBE_HEAD + """
 m = InvariantMachine(new_state(budget_limit=5))
 try:
-    m.spend(6); raise SystemExit("overspend allowed")
+    m.spend(6); raise AssertionError("overspend allowed")
 except InvariantError:
     pass
 """},
@@ -60,20 +82,21 @@ except InvariantError:
 m = InvariantMachine(new_state(budget_limit=10))
 m.submit("a", "eng"); m.submit("b", "eng", deps=["a"])
 try:
-    m.claim("b", "eng1", "eng"); raise SystemExit("unverified dep allowed")
+    m.claim("b", "eng1", "eng"); raise AssertionError("unverified dep allowed")
 except InvariantError:
     pass
 """},
     {"id": "M5-I04-lease-expiry", "file": "src/aura/invariants.py",
-     "old": 'if t["lease_expires"] is not None and t["lease_expires"] < self.clock():',
-     "new": 'if t["lease_expires"] is not None and t["lease_expires"] > self.clock():',
+     "old": 'if t.get("lease_expires") is not None and t["lease_expires"] < self.clock():',
+     "new": 'if t.get("lease_expires") is not None and t["lease_expires"] > self.clock():',
      "probe": INV_PROBE_HEAD + """
 now = [1000.0]
 m = InvariantMachine(new_state(budget_limit=10), clock=lambda: now[0])
-m.submit("a", "eng"); m.claim("a", "eng1", "eng", lease_seconds=10)
+m.submit("a", "eng"); c=m.claim("a", "eng1", "eng", lease_seconds=10)
 now[0] = 2000.0
 try:
-    m.complete("a", "eng1", {"x": 1}); raise SystemExit("expired lease completed")
+    m.complete("a", "eng1", {"x": 1}, lease_generation=c["lease_generation"])
+    raise AssertionError("expired lease completed")
 except InvariantError:
     pass
 """},
@@ -85,26 +108,29 @@ m = InvariantMachine(new_state(budget_limit=10))
 m.submit("a", "eng", idempotency_key="k1")
 try:
     m.submit("b", "eng", idempotency_key="k1")
-    raise SystemExit("key reuse with other payload allowed")
+    raise AssertionError("key reuse with other payload allowed")
 except InvariantError:
     pass
 """},
     {"id": "M7-F08-gate-self-approval", "file": "tools/engineering/quality_gate.py",
-     "old": "if isinstance(who,str) and who.strip() and who.strip().lower() in aliases:",
-     "new": "if isinstance(who,str) and who.strip() and who.strip().lower() not in aliases:",
+     # REV008 added a redundant F08 sweep; mutating the shared alias_set
+     # construction disables the sweep that covers finding identities.
+     "old": "alias_set = {a.strip().lower() for a in (m.get(\"implementer_aliases\") or []) if isinstance(a,str)} | {impl}",
+     "new": "alias_set = set()",
      "probe": """
 from quality_gate import validate
 m = {"commit": "c1", "verdict": "GO", "implementer": "muse",
-     "review_required": True,
-     "review": {"status": "COMPLETED", "reviewer": "chatgpt", "commit": "c1"},
-     "approvals": {"verifier": "muse", "approver": "ajay"},
-     "claims": [{"id": "C1", "status": "NOT_TESTED", "evidence_ids": []}], "evidence": [], "findings": [], "metrics": {},
-     "execution": {}, "acceptance_criteria": {}}
+     "implementer_aliases": ["muse-dev"],
+     "review": {"id": "R1", "status": "COMPLETED", "decision": "GO",
+                "reviewer": "chatgpt", "commit": "c1"},
+     "approvals": {"verifier": "ci", "approver": "ajay"},
+     "claims": [{"id": "C1", "status": "NOT_TESTED", "evidence_ids": []}],
+     "evidence": [],
+     "findings": [{"id": "X", "severity": "P0", "status": "ACCEPTED_RISK",
+                   "accepted_by": "muse-dev"}],
+     "metrics": {}, "execution": {}, "acceptance_criteria": {}}
 codes = {c for c, _ in validate(m)}
-assert "F08" in codes, f"self-approval not flagged: {codes}"
-m["approvals"]["verifier"] = "ci"
-codes = {c for c, _ in validate(m)}
-assert "F08" not in codes, f"clean approval flagged: {codes}"
+assert "F08" in codes, f"alias accepted_by not flagged: {codes}"
 """},
     {"id": "M8-F18-gate-mock-real", "file": "tools/engineering/quality_gate.py",
      "old": 'if "real" not in modes:',
@@ -124,40 +150,99 @@ assert "F18" in codes, f"mock-as-real not flagged: {codes}"
 ]
 
 
-def run_probe(module_name, source, probe, tmp):
+def run_probe(module_name, source, probe, tmp, timeout=30):
+    """Return (kind, detail): kind in PASS/ASSERT/TIMEOUT/ERROR."""
     mod = Path(tmp) / f"{module_name}.py"
     mod.write_text(source)
     script = Path(tmp) / "probe.py"
     script.write_text(probe)
-    r = subprocess.run([sys.executable, str(script)], cwd=tmp,
-                       capture_output=True, text=True, timeout=30)
-    return r.returncode, (r.stdout + r.stderr).strip()[-300:]
+    try:
+        r = subprocess.run([sys.executable, str(script)], cwd=tmp,
+                           capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return "TIMEOUT", f"probe exceeded {timeout}s"
+    out = (r.stdout + r.stderr).strip()[-500:]
+    if r.returncode == 0:
+        return "PASS", out
+    if "AssertionError" in r.stderr:
+        return "ASSERT", out
+    return "ERROR", out
 
 
-def run(root=ROOT):
+def _result(mut, status, reason, detail, mutant_executed):
+    return {"id": mut.get("id"), "file": mut.get("file"), "status": status,
+            "reason": reason, "detail": detail,
+            "mutant_executed": mutant_executed}
+
+
+def run(root=ROOT, mutations=None, timeout=30):
     results = []
-    for mut in MUTATIONS:
+    for mut in (MUTATIONS if mutations is None else mutations):
         src_path = Path(root) / mut["file"]
-        source = src_path.read_text()
-        if source.count(mut["old"]) != 1:
-            results.append({**{k: mut[k] for k in ("id", "file")},
-                            "status": "ERROR",
-                            "detail": f"anchor occurs {source.count(mut['old'])}x"})
+        if not src_path.is_file():
+            results.append(_result(mut, "NOT_RUN", "source_missing",
+                                   f"{mut['file']} not found", False))
             continue
-        module = src_path.stem
-        with tempfile.TemporaryDirectory() as tmp:
-            code, out = run_probe(module, source, mut["probe"], tmp)
-        if code != 0:
-            results.append({**{k: mut[k] for k in ("id", "file")},
-                            "status": "ERROR",
-                            "detail": f"probe fails on original: {out}"})
+        try:
+            source = src_path.read_text()
+        except OSError as e:
+            results.append(_result(mut, "ERROR", "source_unreadable",
+                                   str(e), False))
             continue
-        mutant = source.replace(mut["old"], mut["new"])
-        with tempfile.TemporaryDirectory() as tmp:
-            code, out = run_probe(module, mutant, mut["probe"], tmp)
-        results.append({**{k: mut[k] for k in ("id", "file")},
-                        "status": "KILLED" if code != 0 else "SURVIVED",
-                        "detail": out if code == 0 else "probe failed on mutant"})
+        for label, text in (("source", source), ("probe", mut["probe"])):
+            try:
+                compile(text, f"<{label}>", "exec")
+            except SyntaxError as e:
+                results.append(_result(mut, "INVALID",
+                                       f"{label}_syntax_error", str(e), False))
+                break
+        else:
+            count = source.count(mut["old"])
+            if count == 0:
+                results.append(_result(mut, "INVALID", "anchor_not_found",
+                                       "anchor occurs 0x", False))
+                continue
+            if count > 1:
+                results.append(_result(mut, "INVALID", "anchor_ambiguous",
+                                       f"anchor occurs {count}x", False))
+                continue
+            mutant = source.replace(mut["old"], mut["new"])
+            try:
+                compile(mutant, "<mutant>", "exec")
+            except SyntaxError as e:
+                results.append(_result(mut, "INVALID", "mutant_syntax_error",
+                                       str(e), False))
+                continue
+            module = src_path.stem
+            with tempfile.TemporaryDirectory() as tmp:
+                kind, out = run_probe(module, source, mut["probe"], tmp,
+                                      timeout=timeout)
+            if kind == "TIMEOUT":
+                results.append(_result(mut, "TIMEOUT", "original_timeout",
+                                       out, False))
+                continue
+            if kind != "PASS":
+                results.append(_result(mut, "ERROR",
+                                       "probe_failed_on_original", out, False))
+                continue
+            with tempfile.TemporaryDirectory() as tmp:
+                kind, out = run_probe(module, mutant, mut["probe"], tmp,
+                                      timeout=timeout)
+            if kind == "PASS":
+                results.append(_result(mut, "SURVIVED",
+                                       "probe_passed_on_mutant", out, True))
+            elif kind == "ASSERT":
+                results.append(_result(mut, "KILLED",
+                                       "probe_assertion_failed", out, True))
+            elif kind == "TIMEOUT":
+                results.append(_result(mut, "TIMEOUT", "mutant_timeout",
+                                       out, True))
+            else:
+                results.append(_result(mut, "ERROR",
+                                       "probe_harness_error_on_mutant",
+                                       out, True))
+            continue
+        continue
     return results
 
 
@@ -174,7 +259,7 @@ def main(argv=None):
                           "mutations": results}, indent=2))
     else:
         for r in results:
-            print(f"{r['status']:8} {r['id']} ({r['file']})")
+            print(f"{r['status']:8} {r['id']} ({r['file']}) [{r['reason']}]")
             if r["status"] != "KILLED":
                 print(f"         {r['detail']}")
         print(f"mutation-check: {'PASS' if ok else 'FAIL'} "

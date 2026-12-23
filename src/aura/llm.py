@@ -58,19 +58,31 @@ class LLMWorker:
         self.engine=engine; self.agent_id=agent_id; self.role=role
         self.llm=llm or get_llm()
     def run_task(self,task_id,prompt):
-        self.engine.claim(task_id,self.agent_id,self.role)
+        claimed=self.engine.claim(task_id,self.agent_id,self.role)
+        gen=claimed["lease_generation"]
         try:
             text=self.llm.generate(prompt)
         except LLMError:
-            # bounded failure: complete with explicit failure record for verifier
+            # Bounded failure record: completable for rejection, but the
+            # atomic acceptance operation can never verify it (REV008-005).
             return self.engine.complete(task_id,self.agent_id,
-                {"error":"llm_unavailable","provider":getattr(self.llm,"provider","unknown")})
+                {"error":"llm_unavailable","provider":provider_of(self.llm),
+                 "execution_status":"FAILED"},lease_generation=gen)
         try: output=json.loads(text)
         except json.JSONDecodeError: output={"result":text}
-        _prov=getattr(self.llm,"provider","unknown") if isinstance(self.llm,(MockLLM,OllamaClient,FaultLLM)) else "unknown"
         if not isinstance(output,dict): output={"result":output}
-        output["provider"]=_prov  # REV007-005 force
-        return self.engine.complete(task_id,self.agent_id,output)
+        # REV008: provider is derived from the EXACT class only. A mock
+        # subclass claiming provider="ollama" (or an Ollama subclass) is
+        # "unknown" -- non-qualifying -- never Ollama.
+        output["provider"]=provider_of(self.llm)
+        return self.engine.complete(task_id,self.agent_id,output,lease_generation=gen)
+
+def provider_of(llm):
+    """Exact-type provider identity; subclasses/duck-types are unknown."""
+    if type(llm) is MockLLM: return "mock"
+    if type(llm) is OllamaClient: return "ollama"
+    if type(llm) is FaultLLM: return "fault-injection"
+    return "unknown"
 
 # --- v0.5 explicit execution modes: never silent downgrade ---
 from enum import Enum

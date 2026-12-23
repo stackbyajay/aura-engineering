@@ -1,6 +1,6 @@
 import json,pathlib,sys,tempfile,threading,unittest
 ROOT=pathlib.Path(__file__).resolve().parents[1]; sys.path.insert(0,str(ROOT/"src"))
-from aura.engine import Engine,EngineError
+from aura.engine import Engine,EngineError,acceptance_binding
 from aura.manifest import validate_manifest
 from aura.workload import run_demo
 SPECS=[{"id":"a","title":"A","role":"engineering"},{"id":"b","title":"B","role":"engineering","deps":["a"]}]
@@ -12,11 +12,11 @@ class EngineTests(unittest.TestCase):
  def test_dependency_gate(self):
   with self.assertRaises(EngineError): self.e.claim("w:b","eng1","engineering")
  def test_no_self_approval_and_rework(self):
-  self.e.claim("w:a","eng1","engineering"); self.e.complete("w:a","eng1",{"x":1})
-  with self.assertRaises(EngineError): self.e.verify("w:a","eng1",True)
-  self.e.verify("w:a","ver1",False,"bad")
-  self.e.claim("w:a","eng1","engineering"); self.e.complete("w:a","eng1",{"x":2})
-  self.e.verify("w:a","ver1",True,expected_output_hash=self.e.status()["tasks"]["w:a"]["output_hash"]); assert self.e.status()["tasks"]["w:a"]["attempts"]==2
+  c=self.e.claim("w:a","eng1","engineering"); done=self.e.complete("w:a","eng1",{"x":1},lease_generation=c["lease_generation"])
+  with self.assertRaises(EngineError): self.e.verify("w:a","eng1",True,**acceptance_binding(done))
+  self.e.verify("w:a","ver1",False,"bad",**acceptance_binding(done))
+  c=self.e.claim("w:a","eng1","engineering"); done=self.e.complete("w:a","eng1",{"x":2},lease_generation=c["lease_generation"])
+  self.e.verify("w:a","ver1",True,**acceptance_binding(done)); assert self.e.status()["tasks"]["w:a"]["attempts"]==2
  def test_idempotent_submit(self):
   assert self.e.submit_workflow("w",SPECS)==["w:a","w:b"]
   assert len(self.e.status()["tasks"])==2
@@ -30,9 +30,9 @@ class EngineTests(unittest.TestCase):
   [t.start() for t in ts]; [t.join() for t in ts]
   assert results.count("ok")==1, results
  def test_hash_tamper_detected(self):
-  self.e.claim("w:a","eng1","engineering"); self.e.complete("w:a","eng1",{"x":1})
+  c=self.e.claim("w:a","eng1","engineering"); done=self.e.complete("w:a","eng1",{"x":1},lease_generation=c["lease_generation"])
   self.e.state["tasks"]["w:a"]["output"]={"x":999}; self.e._save()
-  with self.assertRaises(EngineError): self.e.verify("w:a","ver1",True)
+  with self.assertRaises(EngineError): self.e.verify("w:a","ver1",True,**acceptance_binding(done))
  def test_recovery_running_reset(self):
   # v1.1 GOV-11: recovery only after lease expiry (crashed worker);
   # a live running task must NOT be un-claimed by a new Engine.

@@ -200,6 +200,78 @@
       "status": "FIXED_PENDING_VERIFICATION",
       "regression": "test_005 provider forced",
       "source": "GOV-REV-003..007"
+    },
+    {
+      "id": "REV008-001",
+      "definition": "alias collision defeats maker independence (same principal under alias verifies own work)",
+      "severity": "P0",
+      "status": "FIXED_PENDING_VERIFICATION",
+      "regression": "test_rev008 test_001_*",
+      "source": "GOV-REV-008"
+    },
+    {
+      "id": "REV008-002",
+      "definition": "old approval survives identical-output retry when attempt binding omitted",
+      "severity": "P0",
+      "status": "FIXED_PENDING_VERIFICATION",
+      "regression": "test_rev008 test_002_*",
+      "source": "GOV-REV-008"
+    },
+    {
+      "id": "REV008-003",
+      "definition": "emptied/truncated evidence chain qualifies",
+      "severity": "P0",
+      "status": "FIXED_PENDING_VERIFICATION",
+      "regression": "test_rev008 test_003_*",
+      "source": "GOV-REV-008"
+    },
+    {
+      "id": "REV008-004",
+      "definition": "expired worker completes reassigned attempt under same identity (no lease generation)",
+      "severity": "P0",
+      "status": "FIXED_PENDING_VERIFICATION",
+      "regression": "test_rev008 test_004_*",
+      "source": "GOV-REV-008"
+    },
+    {
+      "id": "REV008-005",
+      "definition": "provider-failure output becomes verified",
+      "severity": "P0",
+      "status": "FIXED_PENDING_VERIFICATION",
+      "regression": "test_rev008 test_005_*",
+      "source": "GOV-REV-008"
+    },
+    {
+      "id": "REV008-006",
+      "definition": "contradictory human-approval flags (validator + acceptance coordinate format)",
+      "severity": "P0",
+      "status": "FIXED_PENDING_VERIFICATION",
+      "regression": "test_rev008 test_006_*",
+      "source": "GOV-REV-008"
+    },
+    {
+      "id": "REV008-007",
+      "definition": "mock/Ollama subclass reports provider ollama",
+      "severity": "P1",
+      "status": "FIXED_PENDING_VERIFICATION",
+      "regression": "test_rev008 test_mock_subclass_*",
+      "source": "GOV-REV-008"
+    },
+    {
+      "id": "REV008-008",
+      "definition": "tampered criteria-version not audit-visible",
+      "severity": "P1",
+      "status": "FIXED_PENDING_VERIFICATION",
+      "regression": "test_rev008 test_tampered_criteria_version_audited",
+      "source": "GOV-REV-008"
+    },
+    {
+      "id": "REV008-009",
+      "definition": "mutation classification conflates KILLED/SURVIVED/ERROR/INVALID/TIMEOUT/NOT_RUN",
+      "severity": "P1",
+      "status": "FIXED_PENDING_VERIFICATION",
+      "regression": "test_rev008 test_mutation_classification_*",
+      "source": "GOV-REV-008"
     }
   ]
 }

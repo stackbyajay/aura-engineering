@@ -4,7 +4,7 @@ Deterministic mock workload (manifest validation with a seeded defect).
 This measures process value (defect caught before release), not LLM quality.
 """
 import hashlib, pathlib, tempfile, time
-from .engine import Engine
+from .engine import Engine, acceptance_binding
 from .manifest import validate_manifest
 
 BAD={"name":"fw","version":"1.0.0","target":"nucleo","build_id":"b1",
@@ -17,13 +17,13 @@ def team_trial(base):
     eng.register_agent("verifier",role="verifier")
     eng.submit_workflow("w",[{"id":"build","title":"manifest","role":"engineering"}],
                         agent_id="orchestrator")
-    eng.claim("w:build","engineer","engineering")
-    eng.complete("w:build","engineer",{"errors":validate_manifest(BAD),"manifest":BAD})
+    c=eng.claim("w:build","engineer","engineering")
+    done=eng.complete("w:build","engineer",{"errors":validate_manifest(BAD),"manifest":BAD},lease_generation=c["lease_generation"])
     caught=bool(validate_manifest(BAD))
-    eng.verify("w:build","verifier",False,"seeded defect: missing sha256")
-    eng.claim("w:build","engineer","engineering")
-    eng.complete("w:build","engineer",{"errors":validate_manifest(GOOD),"manifest":GOOD})
-    eng.verify("w:build","verifier",True,"valid",expected_output_hash=eng.status()["tasks"]["w:build"]["output_hash"])
+    eng.verify("w:build","verifier",False,"seeded defect: missing sha256",**acceptance_binding(done))
+    c=eng.claim("w:build","engineer","engineering")
+    done=eng.complete("w:build","engineer",{"errors":validate_manifest(GOOD),"manifest":GOOD},lease_generation=c["lease_generation"])
+    eng.verify("w:build","verifier",True,"valid",**acceptance_binding(done))
     return {"mode":"team","success":True,"defect_caught_before_release":caught,
             "attempts":eng.status()["tasks"]["w:build"]["attempts"],
             "seconds":round(time.time()-t0,4),"agents":3}
