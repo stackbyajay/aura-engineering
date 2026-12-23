@@ -8,8 +8,8 @@ def base():
       "review":{"status":"COMPLETED","reviewer":"chatgpt","commit":"abc123","project":"PROJ","task_id":"T1","criteria_hash":"crit1"},
       "approvals":{"verifier":"ci","approver":"ajay"},
       "claims":[{"id":"C1","status":"PASS","evidence_ids":["E1"],"required_levels":["L2","L4"]}],
-      "evidence":[{"id":"E1","project":"PROJ","task_id":"T1","command":"make test","commit":"abc123","result":"PASS","exit_code":0,"level":"L2","dependency_mode":"real"},
-                  {"id":"E2","project":"PROJ","task_id":"T1","command":"make integration","commit":"abc123","result":"PASS","exit_code":0,"level":"L4","dependency_mode":"real"}],
+      "evidence":[{"id":"E1","project":"PROJ","task_id":"T1","command":"make test","commit":"abc123","criteria_hash":"crit1","result":"PASS","exit_code":0,"level":"L2","dependency_mode":"real"},
+                  {"id":"E2","project":"PROJ","task_id":"T1","command":"make integration","commit":"abc123","criteria_hash":"crit1","result":"PASS","exit_code":0,"level":"L4","dependency_mode":"real"}],
       "findings":[],"metrics":{"executed":10,"success_rate_percent":100},
       "execution":{"consecutive_failed_corrections":0,"budget_used":1,"budget_limit":10,"state":"COMPLETE"},
       "acceptance_criteria":{"weakened_during_implementation":False,"hash":"crit1"}}
@@ -188,3 +188,86 @@ class TestGOVREV004Exact(unittest.TestCase):
     def test_def005_stale_verified_and_maker_reviewer(self):
         m=good(); m["tasks"]=[{"id":"t1","status":"verified","criteria_hash":"old"}]; self.assertIn("DEF005",codes(m))
         m=good(); m["acceptance_criteria"]["change_reviewed_by"]="Muse"; self.assertIn("DEF005",codes(m))
+
+
+class TestGOVREV005RemainingHoles(unittest.TestCase):
+    """Registry IDs unchanged (reviews/findings/REGISTRY.md); remaining variants."""
+    def test_def004_null_mandatory_never_opts_out(self):
+        for val in (None,0,"false","no",[],""):
+            m=good(); m["claims"].append({"id":"C2","status":"FAIL","mandatory":val,"evidence_ids":[]})
+            self.assertIn("DEF004",codes(m),repr(val)); self.assertIn("DEF002",codes(m),repr(val))
+            m=good(); m["claims"].append({"id":"C2","status":"NOT_TESTED","mandatory":val,"evidence_ids":[]})
+            self.assertIn("F19",codes(m),repr(val))
+        m=good(); m["claims"].append({"id":"C2","status":"FAIL","mandatory":False,"evidence_ids":[]})
+        self.assertEqual(validate(m),[])  # explicit False is the only opt-out
+    def test_new003_list_reviewer_and_identities(self):
+        for val in (["chatgpt"],["muse"],{"name":"muse"},123,True):
+            m=good(); m["review"]["reviewer"]=val; self.assertIn("NEW003",codes(m),repr(val))
+        for val in (["muse"],{"x":"muse"},123):
+            m=good(); m["approvals"]["verifier"]=val; self.assertIn("DEF002",codes(m),repr(val))
+        m=good(); m["implementer"]=["muse"]; self.assertIn("DEF002",codes(m))
+        m=good(); m["implementer_aliases"]="muse-dev"; m["approvals"]["verifier"]="muse-dev"
+        self.assertIn("DEF002",codes(m))
+        m=good(); m["acceptance_criteria"]["change_reviewed_by"]=["muse"]; self.assertIn("DEF002",codes(m))
+        m=good(); m["findings"]=[{"id":"X","severity":"P0","status":"VERIFIED_CLOSED","closed_by":["muse"],
+            "verification_evidence_id":"E1","resolution_evidence_ids":["E1"]}]
+        self.assertIn("DEF002",codes(m))
+        m=good(); m["findings"]=[{"id":"X","severity":"P0","status":"ACCEPTED_RISK","accepted_by":["ajay"]}]
+        self.assertIn("F06",codes(m))
+    def test_new004_review_decision_variants_block_go(self):
+        for d in ("NO_GO","no-go.","Rejected.","NOT APPROVED","DENIED","CHANGES_REQUESTED",
+                  "CHANGES REQUESTED","BLOCKED","PENDING","CONDITIONAL GO","NO","nogo",
+                  ["NO-GO"],123,None,""):
+            m=good(); m["review"]["decision"]=d; self.assertIn("NEW004",codes(m),repr(d))
+        for d in ("GO","approved","Approve","PASS"):
+            m=good(); m["review"]["decision"]=d; self.assertNotIn("NEW004",codes(m),repr(d))
+    def test_def001_all_na_and_no_mandatory_pass(self):
+        m=good(); m["claims"]=[{"id":"C1","status":"NOT_APPLICABLE","evidence_ids":[],
+                                "na_justification":"justified"}]
+        self.assertIn("DEF001",codes(m))
+        for just in (["x"],123,True,"   "):
+            m=good(); m["claims"].append({"id":"C2","status":"NOT_APPLICABLE","evidence_ids":[],
+                                           "na_justification":just})
+            self.assertIn("DEF001",codes(m),repr(just))
+        m=good(); m["claims"]=[dict(m["claims"][0],mandatory=False),
+            {"id":"C2","status":"NOT_APPLICABLE","evidence_ids":[],"na_justification":"out of scope"}]
+        self.assertIn("DEF001",codes(m))
+    def test_def003_binding_omission(self):
+        m=good(); m["contract_id"]="K1"; self.assertIn("DEF003",codes(m))
+        m=good()
+        for e in m["evidence"]: del e["criteria_hash"]
+        self.assertIn("DEF003",codes(m))
+        m=good(); m["commit"]=123
+        for e in m["evidence"]: e["commit"]=123
+        m["review"]["commit"]=123; self.assertIn("DEF002",codes(m))
+        m=good(); m["project"]=["P"]
+        for e in m["evidence"]: e["project"]=["P"]
+        m["review"]["project"]=["P"]; self.assertIn("DEF002",codes(m))
+    def test_new001_mock_variants_and_missing_mode(self):
+        for mode in ("mocked","mock-llm","stub","fake","simulated",None,["mock"],123):
+            m=good(); m["evidence"][1].update(dependency_mode=mode,integration_level="REAL")
+            self.assertIn("NEW001",codes(m),repr(mode))
+        m=good(); m["evidence"][1]["dependency_mode"]="mock"
+        self.assertIn("NEW001",codes(m)); self.assertIn("F02",codes(m))
+        m=good(); del m["evidence"][1]["dependency_mode"]; self.assertIn("NEW001",codes(m))
+        m=good(); m["claims"][0]["requires_real"]=None
+        for e in m["evidence"]: e["dependency_mode"]="mock"
+        self.assertIn("F18",codes(m))
+    def test_def002_type_confusion_never_crashes(self):
+        muts=[lambda m:m.update(tasks="abc"),lambda m:m.update(tasks=[123]),
+              lambda m:m.update(submissions=[123]),
+              lambda m:m.update(metrics={"executed":10,"passed":"9","failed":1}),
+              lambda m:m["execution"].update(budget_used="99"),
+              lambda m:m["execution"].update(consecutive_failed_corrections="9"),
+              lambda m:m["evidence"][0].update(started="x",completed=1),
+              lambda m:m["claims"][0].update(required_levels=[["L2"]]),
+              lambda m:m["claims"][0].update(status=["PASS"]),
+              lambda m:m.update(findings=[{"id":"X","severity":"P0","status":"VERIFIED_CLOSED",
+                  "closed_by":"chatgpt","verification_evidence_id":["E1"],
+                  "resolution_evidence_ids":["E1"]}]),
+              lambda m:m.update(findings=[{"id":"X","severity":"P2","status":"VERIFIED_CLOSED",
+                  "closed_by":"chatgpt","verification_evidence_id":"E1",
+                  "resolution_evidence_ids":["NOPE"]}]),
+              lambda m:m.update(overall_score="95")]
+        for i,mut in enumerate(muts):
+            m=good(); mut(m); self.assertTrue(codes(m),i)

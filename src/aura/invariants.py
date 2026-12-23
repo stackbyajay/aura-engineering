@@ -12,7 +12,10 @@ I05 cancelled is terminal; stale completion/verify rejected
 I06 rejected requires reassessment + changed output before re-verify
 I07 budget is monotonic and survives restart; overspend blocked
 I08 idempotency: same key+payload = no-op, same key+other payload = error
-I09 acceptance criteria frozen by hash; change needs independent review
+I09 acceptance criteria frozen by hash; change needs independent review,
+    invalidates verified/done, and stale evidence alone cannot re-verify:
+    new criteria-bound qualifying evidence or a non-maker compatibility
+    review bound to the current criteria is required
 I10 mock evidence never satisfies a real-integration requirement
 """
 import copy
@@ -116,7 +119,8 @@ class InvariantMachine:
              "output_hash": None, "evidence": [], "attempts": 0,
              "lease_expires": None, "requires_real": bool(requires_real),
              "rejected_output_hash": None, "reassessment": None,
-             "verdict": None}
+             "verdict": None, "stale_criteria": False,
+             "stale_evidence_hashes": [], "compatibility_review": None}
         self.state["tasks"][task_id] = t
         if idempotency_key is not None:
             self.state["idempotency"][idempotency_key] = {
@@ -164,6 +168,9 @@ class InvariantMachine:
                 and _hash(output) == t["rejected_output_hash"]:
             raise InvariantError(
                 "I06", "resubmitted output is identical to rejected output")
+        evidence = list(evidence)
+        if any(not isinstance(e, dict) for e in evidence):
+            raise InvariantError("I02", "evidence items must be objects")
         t["output"] = copy.deepcopy(output)
         t["output_hash"] = _hash(output)
         t["evidence"] = copy.deepcopy(list(evidence))
@@ -184,6 +191,8 @@ class InvariantMachine:
             if not t["evidence"]:
                 raise InvariantError("I02", "verified requires evidence")
             for e in t["evidence"]:
+                if not isinstance(e, dict):
+                    raise InvariantError("I02", "evidence items must be objects")
                 if e.get("output_hash") not in (None, t["output_hash"]):
                     raise InvariantError("I02", "evidence bound to another output")
                 if e.get("result") != "PASS":
@@ -194,6 +203,30 @@ class InvariantMachine:
                     "I10", "mock evidence cannot satisfy real requirement")
             if _hash(t["output"]) != t["output_hash"]:
                 raise InvariantError("I02", "output hash tampered")
+            for e in t["evidence"]:
+                if not isinstance(e, dict):
+                    raise InvariantError("I02", "evidence items must be objects")
+                if e.get("criteria_hash") not in (None, self.state.get("criteria_hash")):
+                    raise InvariantError(
+                        "I09", "evidence bound to stale acceptance criteria")
+            if t.get("stale_criteria"):
+                stale = set(t.get("stale_evidence_hashes") or [])
+                qualifying = [e for e in t["evidence"]
+                              if _hash(e) not in stale
+                              and e.get("result") == "PASS"
+                              and e.get("criteria_hash") == self.state.get("criteria_hash")]
+                compat = t.get("compatibility_review") or {}
+                compat_ok = (
+                    compat.get("criteria_hash") == self.state.get("criteria_hash")
+                    and isinstance(compat.get("reason"), str)
+                    and compat["reason"].strip()
+                    and compat.get("by")
+                    and _canon(self.state, compat["by"]) != t["assignee"])
+                if not qualifying and not compat_ok:
+                    raise InvariantError(
+                        "I09", "stale evidence cannot restore verified after "
+                               "criteria change; add new criteria-bound "
+                               "evidence or a non-maker compatibility review")
         t["status"] = "verified" if approve else "rejected"
         if not approve:
             t["rejected_output_hash"] = t["output_hash"]
@@ -201,6 +234,47 @@ class InvariantMachine:
                         "reason": reason}
         t["criteria_version"] = self.state.get("criteria_version", 1)
         t["criteria_hash"] = self.state.get("criteria_hash")
+        if approve:
+            t["stale_criteria"] = False
+            t["stale_evidence_hashes"] = []
+        return copy.deepcopy(t)
+
+    def add_evidence(self, task_id, agent_id, evidence):
+        """Maker adds (new) evidence to a done task, e.g. after I09
+        invalidation. Whether it qualifies is decided at verify()."""
+        t = self._task(task_id)
+        self._check_not_cancelled(t)
+        if t["status"] != "done":
+            raise InvariantError("I02", f"task not awaiting verification: {t['status']}")
+        if t["assignee"] != _canon(self.state, agent_id):
+            raise InvariantError("I04", "only assignee may add evidence")
+        evidence = list(evidence)
+        if not evidence or any(not isinstance(e, dict) for e in evidence):
+            raise InvariantError("I02", "evidence must be a non-empty list of objects")
+        t.setdefault("evidence", []).extend(copy.deepcopy(evidence))
+        return copy.deepcopy(t)
+
+    def compatibility_review(self, task_id, reviewer_id, reason=""):
+        """Authorised non-maker review that existing output/evidence is
+        compatible with the CURRENT criteria (I09 alternative to new
+        evidence). Bound to the current criteria hash; a later criteria
+        change voids it. Does not itself verify the task."""
+        t = self._task(task_id)
+        self._check_not_cancelled(t)
+        if t["status"] != "done" or not t.get("stale_criteria"):
+            raise InvariantError("I09", "compatibility review only for a "
+                                         "criteria-invalidated done task")
+        if not isinstance(reviewer_id, str) or not reviewer_id.strip():
+            raise InvariantError("I09", "compatibility reviewer must be named")
+        reviewer = _canon(self.state, reviewer_id)
+        if reviewer == t["assignee"]:
+            raise InvariantError("I09", "compatibility reviewer is the maker")
+        if not isinstance(reason, str) or not reason.strip():
+            raise InvariantError("I09", "compatibility review requires a reason")
+        t["compatibility_review"] = {
+            "by": reviewer, "reason": reason.strip(),
+            "criteria_hash": self.state.get("criteria_hash"),
+            "criteria_version": self.state.get("criteria_version", 1)}
         return copy.deepcopy(t)
 
     def cancel(self, task_id, agent_id="orchestrator"):
@@ -225,6 +299,12 @@ class InvariantMachine:
         new_criteria = list(new_criteria)
         if _hash(new_criteria) == self.state["criteria_hash"]:
             return self.state["criteria_version"]  # no-op, not a change
+        if reviewed_by is not None and (not isinstance(reviewed_by, str)
+                                        or not reviewed_by.strip()):
+            raise InvariantError("I09", "criteria reviewer must be a named identity")
+        if implementer is not None and (not isinstance(implementer, str)
+                                        or not implementer.strip()):
+            raise InvariantError("I09", "implementer must be a named identity")
         reviewer = _canon(self.state, reviewed_by) if reviewed_by else None
         if not reviewer:
             raise InvariantError(
@@ -240,11 +320,17 @@ class InvariantMachine:
         self.state["criteria_version"] += 1
         self.state["criteria_weakened"] = bool(weakened)
         self.state["criteria_reviewed_by"] = reviewer
-        # DEF005: material change invalidates prior verification
+        # DEF005/I09: material change invalidates prior verification.
+        # Snapshot evidence hashes so the same stale evidence cannot
+        # restore verified; compatibility reviews are voided.
         for t in self.state["tasks"].values():
-            if t["status"] == "verified":
+            if t["status"] in ("verified", "done"):
                 t["status"] = "done"; t["verdict"] = None
                 t["stale_criteria"] = True
+                t["stale_evidence_hashes"] = [
+                    _hash(e) for e in t.get("evidence", [])
+                    if isinstance(e, dict)]
+                t["compatibility_review"] = None
         return self.state["criteria_version"]
 
     def check(self, now=None):
@@ -309,6 +395,17 @@ def check_state(state, now=None):
     for t in tasks.values():
         if t.get("status") == "verified" and t.get("criteria_hash") not in (None, state.get("criteria_hash")):
             v.append(("I09", f"{tid if False else t.get('id')} verified under stale criteria"))
+    for t in tasks.values():
+        if t.get("status") == "verified" and t.get("stale_criteria"):
+            v.append(("I09", f"{t.get('id')} verified while criteria-stale"))
+        if t.get("status") == "verified":
+            for e in t.get("evidence", []):
+                if isinstance(e, dict) and e.get("criteria_hash") not in (
+                        None, state.get("criteria_hash")):
+                    v.append(("I09", f"{t.get('id')} verified on stale-criteria evidence"))
+            compat = t.get("compatibility_review") or {}
+            if compat.get("by") and _canon(state, compat["by"]) == t.get("assignee"):
+                v.append(("I09", f"{t.get('id')} compatibility review by maker"))
     if "criteria" in state and state.get("criteria_hash") != _hash(state["criteria"]):
         v.append(("I09", "criteria hash does not match criteria (unreviewed change)"))
     return v

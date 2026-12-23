@@ -232,3 +232,66 @@ class TestDEF005I09(unittest.TestCase):
         with self.assertRaises(InvariantError): m.change_criteria(["b"],reviewed_by="maker")
         m.change_criteria(["b"],reviewed_by="checker")
         self.assertNotEqual(m.state["tasks"]["t1"]["status"],"verified")
+
+
+class TestI09StaleEvidenceLifecycle(unittest.TestCase):
+    """DEF005/I09: criteria change invalidates verified; stale evidence
+    must not restore it. New criteria-bound evidence or authorised
+    non-maker compatibility review required. Restart persistence."""
+    def _verified(self):
+        m,_=machine()
+        m.register_agent("maker",aliases=["maker-alias"])
+        m.register_agent("checker")
+        m.submit("t1","dev"); m.claim("t1","maker","dev")
+        m.complete("t1","maker",{"x":1},evidence=[{"result":"PASS","dependency_mode":"real","id":"ev-old"}])
+        m.verify("t1","checker",False,"bad output")
+        m.claim("t1","maker","dev",reassessment="root cause fixed")
+        m.complete("t1","maker",{"x":2},evidence=[{"result":"PASS","dependency_mode":"real","id":"ev-old"}])
+        m.verify("t1","checker",True)
+        self.assertEqual(m.state["tasks"]["t1"]["status"],"verified")
+        return m
+    def test_full_lifecycle_stale_reapprove_fails_new_evidence_passes(self):
+        import json as _json
+        m=self._verified()
+        with self.assertRaises(InvariantError):
+            m.change_criteria(["tests pass","docs"],reviewed_by="maker-alias")
+        m.change_criteria(["tests pass","docs"],reviewed_by="checker")
+        t=m.state["tasks"]["t1"]
+        self.assertEqual(t["status"],"done"); self.assertTrue(t["stale_criteria"])
+        with self.assertRaises(InvariantError) as cm:
+            m.verify("t1","checker",True)
+        self.assertEqual(cm.exception.code,"I09")
+        m.add_evidence("t1","maker",[{"result":"PASS","dependency_mode":"real","id":"ev-old"}])
+        with self.assertRaises(InvariantError):
+            m.verify("t1","checker",True)
+        m=InvariantMachine.from_dict(_json.loads(_json.dumps(m.to_dict())))
+        self.assertTrue(m.state["tasks"]["t1"]["stale_criteria"])
+        with self.assertRaises(InvariantError):
+            m.verify("t1","checker",True)
+        m.add_evidence("t1","maker",[{"result":"PASS","dependency_mode":"real","id":"ev-new",
+                                       "criteria_hash":m.state["criteria_hash"]}])
+        m.verify("t1","checker",True)
+        self.assertEqual(m.state["tasks"]["t1"]["status"],"verified")
+        self.assertFalse(m.state["tasks"]["t1"]["stale_criteria"])
+        self.assertEqual(m.check(),[])
+    def test_compatibility_review_by_non_maker_only(self):
+        m=self._verified()
+        m.change_criteria(["tests pass","docs"],reviewed_by="checker")
+        with self.assertRaises(InvariantError):
+            m.compatibility_review("t1","maker-alias","looks fine")
+        with self.assertRaises(InvariantError):
+            m.compatibility_review("t1","checker","  ")
+        m.compatibility_review("t1","checker","docs criterion met by existing output")
+        m.verify("t1","checker",True)
+        self.assertEqual(m.state["tasks"]["t1"]["status"],"verified")
+        m.change_criteria(["tests pass","docs","perf"],reviewed_by="checker")
+        with self.assertRaises(InvariantError):
+            m.verify("t1","checker",True)
+    def test_done_task_evidence_stale_after_change(self):
+        m,_=machine(); m.register_agent("maker"); m.register_agent("checker")
+        m.submit("t1","dev"); m.claim("t1","maker","dev")
+        m.complete("t1","maker",{"x":1},evidence=[{"result":"PASS","dependency_mode":"real"}])
+        m.change_criteria(["other"],reviewed_by="checker")
+        with self.assertRaises(InvariantError) as cm:
+            m.verify("t1","checker",True)
+        self.assertEqual(cm.exception.code,"I09")

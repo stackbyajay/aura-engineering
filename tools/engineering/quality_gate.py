@@ -25,10 +25,11 @@ def validate(m):
     # DEF002: type confusion must be a violation, never a crash
     for key, typ in (("claims",list),("evidence",list),("findings",list),
                      ("review",dict),("approvals",dict),("metrics",dict),
-                     ("execution",dict),("acceptance_criteria",dict),("progress",dict)):
+                     ("execution",dict),("acceptance_criteria",dict),("progress",dict),
+                     ("tasks",list),("submissions",list)):
         if m.get(key) is not None and not isinstance(m[key], typ):
             v.append(("DEF002", f"{key} must be a {typ.__name__}"))
-    for key in ("claims","evidence","findings"):
+    for key in ("claims","evidence","findings","tasks","submissions"):
         if isinstance(m.get(key), list):
             for i,it in enumerate(m[key]):
                 if not isinstance(it, dict):
@@ -53,6 +54,91 @@ def validate(m):
         if isinstance(f.get("status"),str): f["status"]=_norm(f["status"])
     if isinstance(review.get("status"),str): review["status"]=_norm(review["status"])
     if isinstance(execution.get("state"),str): execution["state"]=_norm(execution["state"])
+    # ---- GOV-REV-005 remaining-hole hardening (existing registry IDs) ----
+    # DEF004: mandatory is True unless explicitly False; null/0/""/[]/non-bool
+    # is mandatory (and a type violation), never a silent opt-out.
+    def _mandatory(c):
+        return c.get("mandatory", True) is not False
+    def _requires_real(c):
+        return c.get("requires_real", False) is not False and "requires_real" in c
+    def _blank_str(x): return not (isinstance(x,str) and x.strip())
+    for c in claims:
+        if "mandatory" in c and not isinstance(c["mandatory"],bool):
+            v.append(("DEF002", f"claim {c.get('id')} mandatory must be a boolean"))
+        if "requires_real" in c and not isinstance(c["requires_real"],bool):
+            v.append(("DEF002", f"claim {c.get('id')} requires_real must be a boolean"))
+        if c.get("required_levels") is not None and (
+                not isinstance(c["required_levels"],list)
+                or any(not isinstance(x,str) for x in c["required_levels"])):
+            v.append(("DEF002", f"claim {c.get('id')} required_levels must be list of strings"))
+            c["required_levels"]=[]
+        if "status" in c and not isinstance(c["status"],str):
+            v.append(("DEF002", f"claim {c.get('id')} status must be a string")); c["status"]=""
+    for e in evidence:
+        if "result" in e and not isinstance(e["result"],str):
+            v.append(("DEF002", f"evidence {e.get('id')} result must be a string")); e["result"]=""
+        for k in ("started","completed"):
+            if e.get(k) is not None and not (isinstance(e[k],(int,float)) and not isinstance(e[k],bool) and math.isfinite(e[k])):
+                v.append(("DEF002", f"evidence {e.get('id')} {k} must be a finite number")); e[k]=None
+    for f in findings:
+        for k in ("severity","status"):
+            if k in f and not isinstance(f[k],str):
+                v.append(("DEF002", f"finding {f.get('id')} {k} must be a string")); f[k]=""
+        for k in ("closed_by","accepted_by","verification_evidence_id"):
+            if k in f and f[k] is not None and _blank_str(f[k]):
+                v.append(("DEF002", f"finding {f.get('id')} {k} must be a non-empty string"))
+        rid=f.get("resolution_evidence_ids")
+        if rid is not None and (not isinstance(rid,list) or any(_blank_str(x) for x in rid)):
+            v.append(("DEF002", f"finding {f.get('id')} resolution_evidence_ids must be list of non-empty strings"))
+            f["resolution_evidence_ids"]=[]
+    # identity fields: list/dict/number identities are not identities
+    if "implementer" in m and _blank_str(m.get("implementer")):
+        v.append(("DEF002","implementer must be a non-empty string")); m["implementer"]=""
+    if m.get("implementer_aliases") is not None:
+        al=m["implementer_aliases"]
+        if not isinstance(al,list) or any(_blank_str(a) for a in al):
+            v.append(("DEF002","implementer_aliases must be list of non-empty strings"))
+            m["implementer_aliases"]=[a for a in al if isinstance(a,str)] if isinstance(al,list) else []
+    for role in ("verifier","reviewer","approver"):
+        for sect in (approvals,review):
+            if role in sect and sect[role] is not None and _blank_str(sect[role]):
+                v.append(("DEF002", f"{role} identity must be a non-empty string"))
+    _ac=m.get("acceptance_criteria") or {}
+    if "change_reviewed_by" in _ac and _ac["change_reviewed_by"] is not None and _blank_str(_ac["change_reviewed_by"]):
+        v.append(("DEF002","change_reviewed_by must be a non-empty string"))
+    if "weakened_during_implementation" in _ac and not isinstance(_ac["weakened_during_implementation"],bool):
+        v.append(("DEF002","weakened_during_implementation must be a boolean"))
+    # binding identifiers must be non-empty strings when present
+    for k in ("commit","project","task_id","contract_id"):
+        if k in m and m[k] is not None and _blank_str(m[k]):
+            v.append(("DEF002", f"manifest {k} must be a non-empty string"))
+    for k in ("hash","current_hash","revision","baseline_hash"):
+        if k in _ac and _ac[k] is not None and _blank_str(_ac[k]):
+            v.append(("DEF002", f"acceptance_criteria.{k} must be a non-empty string"))
+    for sect,keys in ((metrics,("passed","failed")),
+                      (execution,("consecutive_failed_corrections","max_failed_corrections",
+                                  "budget_used","budget_limit","previous_budget_used"))):
+        for k in keys:
+            val=sect.get(k)
+            if val is not None and not (isinstance(val,(int,float)) and not isinstance(val,bool) and math.isfinite(val)):
+                v.append(("DEF004", f"{k} must be a finite number")); sect[k]=None
+    if m.get("overall_score") is not None and not (
+            isinstance(m["overall_score"],(int,float)) and not isinstance(m["overall_score"],bool)
+            and math.isfinite(m["overall_score"]) and 0<=m["overall_score"]<=100):
+        v.append(("DEF002","overall_score must be a number 0-100")); m["overall_score"]=None
+    if m.get("generated_at") is not None and not (
+            isinstance(m["generated_at"],(int,float)) and not isinstance(m["generated_at"],bool)):
+        v.append(("DEF002","generated_at must be a number")); m["generated_at"]=None
+    for t in (m.get("tasks") or []):
+        if isinstance(t,dict):
+            if t.get("deps") is not None and (not isinstance(t["deps"],list) or any(not isinstance(d,str) for d in t["deps"])):
+                v.append(("DEF002", f"task {t.get('id')} deps must be list of strings")); t["deps"]=[]
+            if t.get("lease_expires") is not None and not (
+                    isinstance(t["lease_expires"],(int,float)) and not isinstance(t["lease_expires"],bool)):
+                v.append(("DEF002", f"task {t.get('id')} lease_expires must be a number")); t["lease_expires"]=None
+    for sub in (m.get("submissions") or []):
+        if isinstance(sub,dict) and sub.get("idempotency_key") is not None and not isinstance(sub["idempotency_key"],str):
+            v.append(("DEF002","idempotency_key must be a string")); sub["idempotency_key"]=repr(sub["idempotency_key"])
     # DEF001: empty / claim-free manifest cannot PASS; verdict must be known
     if not commit: v.append(("DEF001","manifest missing commit"))
     if m.get("verdict") not in ("GO","CONDITIONAL GO","NO-GO","PASS","COMPLETE","FAIL","BLOCKED"):
@@ -121,12 +207,12 @@ def validate(m):
             if e.get(k)!=m.get(k):
                 v.append(("DEF003", f"evidence {e.get('id')} {k} {e.get(k)!r} != manifest {m.get(k)!r}"))
         # ALT002 PASS evidence must record how it was produced
-        if e.get("result")=="PASS" and not e.get("command"):
+        if e.get("result")=="PASS" and _blank_str(e.get("command")):
             v.append(("ALT002", f"PASS evidence {e.get('id')} missing command"))
     # DEF004 mandatory defaults True in BOTH repos (no policy drift)
     if GO:
         for c in claims:
-            if c.get("mandatory", True) and c.get("status") not in ("PASS","NOT_APPLICABLE"):
+            if _mandatory(c) and c.get("status") not in ("PASS","NOT_APPLICABLE"):
                 v.append(("DEF004", f"mandatory(default) claim {c.get('id')} is {c.get('status')} but verdict {m.get('verdict')}"))
     # ALT003 criteria change reviewed by implementer/alias is self-review
     impl = (m.get("implementer") or "").strip().lower()
@@ -139,12 +225,16 @@ def validate(m):
     for f in findings:
         if f.get("status")=="VERIFIED_CLOSED":
             vid = f.get("verification_evidence_id")
-            ev = _ev.get(vid) if vid else None
+            ev = _ev.get(vid) if isinstance(vid,str) and vid else None
             if ev is None or ev.get("result")!="PASS" or ev.get("commit")!=commit:
                 v.append(("ALT004", f"finding {f.get('id')} VERIFIED_CLOSED without PASS evidence bound to commit"))
             cb = f.get("closed_by")
             if cb and isinstance(cb,str) and cb.strip().lower() in alias_set:
                 v.append(("ALT004", f"finding {f.get('id')} closed by implementer"))
+            for rid in (f.get("resolution_evidence_ids") or []):
+                rev=_ev.get(rid)
+                if rev is None or rev.get("result")!="PASS" or rev.get("commit")!=commit:
+                    v.append(("ALT004", f"finding {f.get('id')} resolution evidence {rid} missing/not PASS/not bound to commit"))
 
     # ---- GOV-REV-004 exact NEW001-004 + DEF001/003/005 remaining ----
     # NEW002 malformed nested ids: violation, never crash (unhashable/non-str)
@@ -159,30 +249,43 @@ def validate(m):
     # NEW001 mock integration_level case regression is handled by _norm above;
     # explicit check so L4/L5/L7/REAL mock can never pass in any case
     for e in evidence:
-        if e.get("dependency_mode")=="mock" and str(e.get("integration_level") or "").strip().upper() in ("REAL","L4","L5","L7"):
-            if not any(c=="NEW001" for c,_ in v): v.append(("NEW001", f"evidence {e.get('id')} mock labelled {e.get('integration_level')}"))
+        _real_lv=str(e.get("integration_level") or "").strip().upper() in ("REAL","L4","L5","L7") or str(e.get("level") or "").strip().upper() in ("REAL","L4","L5","L7")
+        if e.get("result")=="PASS" and e.get("dependency_mode") not in ("real","mock"):
+            v.append(("NEW001", f"PASS evidence {e.get('id')} dependency_mode {e.get('dependency_mode')!r} is not real/mock"))
+        elif e.get("dependency_mode")=="mock" and _real_lv:
+            v.append(("NEW001", f"evidence {e.get('id')} mock labelled real level {e.get('integration_level') or e.get('level')}"))
     # NEW003 whitespace-only reviewer identity is anonymous
     if review.get("status")=="COMPLETED" and not (isinstance(review.get("reviewer"),str) and review["reviewer"].strip()):
         v.append(("NEW003","completed review reviewer is blank/whitespace"))
     # NEW004 completed review decision NO-GO/rejected blocks GO
-    _dec=_norm(review.get("decision") or review.get("verdict") or "")
-    if GO and (_dec in ("NO-GO","NO GO","REJECTED","REJECT","FAIL") or review.get("status") in ("REJECTED",)):
-        v.append(("NEW004", f"review decision {_dec or review.get('status')} blocks GO verdict"))
+    _raw_dec=review["decision"] if "decision" in review else review.get("verdict")
+    _dec=" ".join(str(_raw_dec).upper().replace("_"," ").replace("-"," ").replace("."," ").split()) if isinstance(_raw_dec,str) else ""
+    if GO and "decision" in review or GO and "verdict" in review:
+        if not isinstance(_raw_dec,str) or _dec not in ("GO","APPROVED","APPROVE","PASS","ACCEPTED","COMPLETE"):
+            v.append(("NEW004", f"review decision {_raw_dec!r} does not approve GO verdict"))
+    if GO and review.get("status") in ("REJECTED",):
+        v.append(("NEW004", "review status REJECTED blocks GO verdict"))
     # DEF001 all-N/A GO / unjustified N/A mandatory claim
     if GO and claims and all(c.get("status")=="NOT_APPLICABLE" for c in claims):
         v.append(("DEF001","GO with all claims NOT_APPLICABLE (no PASS claim)"))
+    if GO and claims and not any(_mandatory(c) and c.get("status")=="PASS" for c in claims):
+        v.append(("DEF001","GO without a mandatory PASS claim"))
     if GO:
         for c in claims:
-            if c.get("mandatory",True) and c.get("status")=="NOT_APPLICABLE" and not str(c.get("na_justification") or c.get("not_applicable_reason") or "").strip():
+            if _mandatory(c) and c.get("status")=="NOT_APPLICABLE" and _blank_str(c.get("na_justification")) and _blank_str(c.get("not_applicable_reason")):
                 v.append(("DEF001", f"mandatory N/A claim {c.get('id')} without justification"))
     # DEF003 wrong contract / criteria-version evidence
     _crit=ac0.get("hash") or ac0.get("current_hash") or ac0.get("revision")
     for e in evidence:
         if "contract_id" in e and e.get("contract_id")!=m.get("contract_id"):
             v.append(("DEF003", f"evidence {e.get('id')} contract_id {e.get('contract_id')!r} != manifest {m.get('contract_id')!r}"))
+        elif m.get("contract_id") and e.get("result")=="PASS" and "contract_id" not in e:
+            v.append(("DEF003", f"PASS evidence {e.get('id')} not bound to contract_id"))
         for k in ("criteria_hash","criteria_revision"):
             if k in e and e.get(k)!=_crit:
                 v.append(("DEF003", f"evidence {e.get('id')} {k} {e.get(k)!r} != manifest criteria {_crit!r}"))
+        if GO and _crit and e.get("result")=="PASS" and e.get("criteria_hash")!=_crit and e.get("criteria_revision")!=_crit:
+            v.append(("DEF003", f"PASS evidence {e.get('id')} not bound to acceptance criteria"))
     # DEF005 stale-criteria verified task / maker criteria reviewer (manifest level;
     # AURA invariants.py enforces state-machine level)
     for t in (m.get("tasks") or []):
@@ -201,7 +304,7 @@ def validate(m):
         if e.get("exit_code") not in (None, 0) and e.get("result") == "PASS":
             v.append(("F05", f"evidence {e.get('id')} exit_code={e['exit_code']} but result PASS"))
         # F03 mock labelled real
-        if e.get("dependency_mode") == "mock" and e.get("integration_level") in ("REAL","L4","L5","L7"):
+        if e.get("dependency_mode") == "mock" and (e.get("integration_level") in ("REAL","L4","L5","L7") or e.get("level") in ("REAL","L4","L5","L7")):
             v.append(("F03", f"evidence {e.get('id')} mock labelled {e.get('integration_level')}"))
     for c in claims:
         st = c.get("status"); ev_ids = c.get("evidence_ids") or []
@@ -219,7 +322,9 @@ def validate(m):
                     v.append(("F05", f"claim {c.get('id')} PASS but evidence {eid} is {e.get('result')}"))
             # F02 unit pass but required real integration missing
             req = set(c.get("required_levels") or [])
-            have = {ev_by_id[e].get("level") for e in ev_ids if e in ev_by_id}
+            have = {ev_by_id[e].get("level") for e in ev_ids if e in ev_by_id
+                    and not (ev_by_id[e].get("level") in ("REAL","L4","L5","L7")
+                             and ev_by_id[e].get("dependency_mode")!="real")}
             missing = req - have
             if missing:
                 v.append(("F02", f"claim {c.get('id')} missing required levels {sorted(missing)}"))
@@ -240,7 +345,7 @@ def validate(m):
         if f.get("severity") in ("P0","P1") and f.get("status") not in ("VERIFIED_CLOSED","ACCEPTED_RISK"):
             if m.get("verdict") in ("GO","PASS","COMPLETE"):
                 v.append(("F06", f"finding {f.get('id')} {f.get('severity')} {f.get('status')} but verdict {m.get('verdict')}"))
-        if f.get("status") == "ACCEPTED_RISK" and not f.get("accepted_by"):
+        if f.get("status") == "ACCEPTED_RISK" and _blank_str(f.get("accepted_by")):
             v.append(("F06", f"finding {f.get('id')} ACCEPTED_RISK without human accepted_by"))
     # F07 missing mandatory independent review
     if m.get("review_required") and review.get("status") != "COMPLETED":
@@ -254,7 +359,7 @@ def validate(m):
         if isinstance(who,str) and who.strip() and who.strip().lower() in aliases:
             v.append(("F08", f"{role} {who} is the implementer (self-approval)"))
     # F10 repeated unsuccessful corrections
-    if execution.get("consecutive_failed_corrections", 0) > execution.get("max_failed_corrections", 3):
+    if (execution.get("consecutive_failed_corrections") or 0) > (execution.get("max_failed_corrections") if execution.get("max_failed_corrections") is not None else 3):
         if execution.get("state") not in ("BLOCKED","ESCALATED","HUMAN_DECISION_REQUIRED"):
             v.append(("F10", "correction attempts exceeded bound without escalation"))
     # F11 budget exceeded
@@ -266,7 +371,7 @@ def validate(m):
         v.append(("F12", "interrupted workflow claimed complete without recovery evidence"))
     # F14 acceptance criteria weakened
     ac = m.get("acceptance_criteria") or {}
-    if ac.get("weakened_during_implementation") and not ac.get("change_reviewed_by"):
+    if ac.get("weakened_during_implementation") is not False and "weakened_during_implementation" in ac and _blank_str(ac.get("change_reviewed_by")):
         v.append(("F14", "acceptance criteria weakened without independent review"))
 
     # ---- v1.1: F16-F30 ----
@@ -285,7 +390,7 @@ def validate(m):
             v.append(("F17", f"evidence {e.get('id')} completed before started"))
     # F18 mock evidence satisfying a requires_real PASS claim (I10)
     for c in claims:
-        if c.get("status") == "PASS" and c.get("requires_real"):
+        if c.get("status") == "PASS" and _requires_real(c):
             modes = {ev_by_id[e].get("dependency_mode")
                      for e in (c.get("evidence_ids") or []) if e in ev_by_id}
             if "real" not in modes:
@@ -294,7 +399,7 @@ def validate(m):
     # F19 GO verdict with mandatory claim NOT_TESTED/UNVERIFIED/SKIPPED
     if m.get("verdict") in GO_VERDICTS:
         for c in claims:
-            if c.get("mandatory", True) and c.get("status") in (
+            if _mandatory(c) and c.get("status") in (
                     "NOT_TESTED", "UNVERIFIED", "SKIPPED", "BLOCKED"):
                 v.append(("F19", f"mandatory claim {c.get('id')} is "
                                  f"{c.get('status')} but verdict {m.get('verdict')}"))
@@ -367,7 +472,8 @@ def validate(m):
                     v.append(("F28", f"task {t.get('id')} {t.get('status')} "
                                      f"but dep {d} not verified"))
     # F29 secret material embedded in manifest (must be redacted)
-    def _scan_secret(obj, path=""):
+    def _scan_secret(obj, path="", _depth=0):
+        if _depth>50: return
         if isinstance(obj, dict):
             for k, val in obj.items():
                 lk = str(k).lower()
@@ -377,10 +483,10 @@ def validate(m):
                         and val not in ("REDACTED", "***"):
                     v.append(("F29", f"secret-like value at {path}{k} "
                                      "must be redacted"))
-                _scan_secret(val, path + str(k) + ".")
+                _scan_secret(val, path + str(k) + ".", _depth+1)
         elif isinstance(obj, list):
             for i, val in enumerate(obj):
-                _scan_secret(val, f"{path}[{i}].")
+                _scan_secret(val, f"{path}[{i}].", _depth+1)
         elif isinstance(obj, str) and obj.startswith(("sk-", "ghp_")) \
                 and len(obj) > 12:
             v.append(("F29", f"secret-like token at {path} must be redacted"))
@@ -390,7 +496,7 @@ def validate(m):
             isinstance(m.get("overall_score"), (int, float))
             and m["overall_score"] >= 80):
         for c in claims:
-            if c.get("mandatory", True) and c.get("status") in (
+            if _mandatory(c) and c.get("status") in (
                     "FAIL", "ERROR", "TIMED_OUT"):
                 v.append(("F30", f"mandatory claim {c.get('id')} "
                                  f"{c.get('status')} overridden by "
