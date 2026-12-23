@@ -7,7 +7,13 @@
    "severity": "P0",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_def001*",
-   "source": "GOV-REV-003..007"
+   "source": "GOV-REV-003..007",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_quality_gate.py"
+    }
+   ]
   },
   {
    "id": "DEF002",
@@ -15,7 +21,13 @@
    "severity": "P0",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_def002*",
-   "source": "GOV-REV-003..007"
+   "source": "GOV-REV-003..007",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_quality_gate.py"
+    }
+   ]
   },
   {
    "id": "DEF003",
@@ -23,7 +35,13 @@
    "severity": "P0",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_def003*",
-   "source": "GOV-REV-003..007"
+   "source": "GOV-REV-003..007",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_quality_gate.py"
+    }
+   ]
   },
   {
    "id": "DEF004",
@@ -31,7 +49,13 @@
    "severity": "P0",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_def004*",
-   "source": "GOV-REV-003..007"
+   "source": "GOV-REV-003..007",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_quality_gate.py"
+    }
+   ]
   },
   {
    "id": "DEF005",
@@ -39,7 +63,13 @@
    "severity": "P0",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_def005*, TestDEF005I09 (AURA)",
-   "source": "GOV-REV-003..007"
+   "source": "GOV-REV-003..007",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_quality_gate.py"
+    }
+   ]
   },
   {
    "id": "NEW001",
@@ -47,7 +77,13 @@
    "severity": "P0",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_new001_mock_l4_any_case",
-   "source": "GOV-REV-003..007"
+   "source": "GOV-REV-003..007",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_quality_gate.py"
+    }
+   ]
   },
   {
    "id": "NEW002",
@@ -55,7 +91,13 @@
    "severity": "P1",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_new002_malformed_nested_ids_no_crash",
-   "source": "GOV-REV-003..007"
+   "source": "GOV-REV-003..007",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_quality_gate.py"
+    }
+   ]
   },
   {
    "id": "NEW003",
@@ -63,7 +105,13 @@
    "severity": "P1",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_new003_whitespace_reviewer",
-   "source": "GOV-REV-003..007"
+   "source": "GOV-REV-003..007",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_quality_gate.py"
+    }
+   ]
   },
   {
    "id": "NEW004",
@@ -71,7 +119,13 @@
    "severity": "P1",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_new004_review_nogo_blocks_go",
-   "source": "GOV-REV-003..007"
+   "source": "GOV-REV-003..007",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_quality_gate.py"
+    }
+   ]
   },
   {
    "id": "ALT001",
@@ -79,7 +133,13 @@
    "severity": "P1",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_new001_review_unbound",
-   "source": "GOV-REV-003..007"
+   "source": "GOV-REV-003..007",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_quality_gate.py"
+    }
+   ]
   },
   {
    "id": "ALT002",
@@ -87,7 +147,13 @@
    "severity": "P1",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_new002_pass_no_command",
-   "source": "GOV-REV-003..007"
+   "source": "GOV-REV-003..007",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_quality_gate.py"
+    }
+   ]
   },
   {
    "id": "ALT003",
@@ -95,7 +161,13 @@
    "severity": "P1",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_new003_criteria_self_review",
-   "source": "GOV-REV-003..007"
+   "source": "GOV-REV-003..007",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_quality_gate.py"
+    }
+   ]
   },
   {
    "id": "ALT004",
@@ -103,7 +175,13 @@
    "severity": "P1",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_new004_closed_without_evidence",
-   "source": "GOV-REV-003..007"
+   "source": "GOV-REV-003..007",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_quality_gate.py"
+    }
+   ]
   },
   {
    "id": "NEW005",
@@ -111,7 +189,13 @@
    "severity": "P0",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_new005_mandatory_non_bool",
-   "source": "GOV-REV-003..007"
+   "source": "GOV-REV-003..007",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_028.py"
+    }
+   ]
   },
   {
    "id": "NEW006",
@@ -119,7 +203,13 @@
    "severity": "P0",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_new006_review_decision_variants",
-   "source": "GOV-REV-003..007"
+   "source": "GOV-REV-003..007",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_028.py"
+    }
+   ]
   },
   {
    "id": "NEW007",
@@ -127,7 +217,13 @@
    "severity": "P1",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_new007_identity_type_confusion",
-   "source": "GOV-REV-003..007"
+   "source": "GOV-REV-003..007",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_028.py"
+    }
+   ]
   },
   {
    "id": "NEW008",
@@ -135,7 +231,13 @@
    "severity": "P0",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_new008_mock_levels",
-   "source": "GOV-REV-003..007"
+   "source": "GOV-REV-003..007",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_028.py"
+    }
+   ]
   },
   {
    "id": "NEW009",
@@ -143,7 +245,13 @@
    "severity": "P0",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_new009_contract_criteria_binding",
-   "source": "GOV-REV-003..007"
+   "source": "GOV-REV-003..007",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_028.py"
+    }
+   ]
   },
   {
    "id": "NEW010",
@@ -151,7 +259,13 @@
    "severity": "P1",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_new010_malformed_types_no_crash",
-   "source": "GOV-REV-003..007"
+   "source": "GOV-REV-003..007",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_028.py"
+    }
+   ]
   },
   {
    "id": "NEW011",
@@ -159,7 +273,13 @@
    "severity": "P1",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_new011_no_mandatory_pass",
-   "source": "GOV-REV-003..007"
+   "source": "GOV-REV-003..007",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_028.py"
+    }
+   ]
   },
   {
    "id": "REV007-001",
@@ -167,7 +287,13 @@
    "severity": "P0",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_rev007 test_001",
-   "source": "GOV-REV-003..007"
+   "source": "GOV-REV-003..007",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_rev007.py"
+    }
+   ]
   },
   {
    "id": "REV007-002",
@@ -175,7 +301,13 @@
    "severity": "P0",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_002",
-   "source": "GOV-REV-003..007"
+   "source": "GOV-REV-003..007",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_rev007.py"
+    }
+   ]
   },
   {
    "id": "REV007-003",
@@ -183,7 +315,13 @@
    "severity": "P0",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_003 expected_output_hash/attempt",
-   "source": "GOV-REV-003..007"
+   "source": "GOV-REV-003..007",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_rev007.py"
+    }
+   ]
   },
   {
    "id": "REV007-004",
@@ -191,7 +329,13 @@
    "severity": "P0",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "scripts/workflow_runner.py --tamper exit1",
-   "source": "GOV-REV-003..007"
+   "source": "GOV-REV-003..007",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_rev007.py"
+    }
+   ]
   },
   {
    "id": "REV007-005",
@@ -199,7 +343,13 @@
    "severity": "P1",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_005 provider forced",
-   "source": "GOV-REV-003..007"
+   "source": "GOV-REV-003..007",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_rev007.py"
+    }
+   ]
   },
   {
    "id": "REV008-001",
@@ -207,7 +357,13 @@
    "severity": "P0",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_rev008 test_001_*",
-   "source": "GOV-REV-008"
+   "source": "GOV-REV-008",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_rev008.py"
+    }
+   ]
   },
   {
    "id": "REV008-002",
@@ -215,7 +371,13 @@
    "severity": "P0",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_rev008 test_002_*",
-   "source": "GOV-REV-008"
+   "source": "GOV-REV-008",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_rev008.py"
+    }
+   ]
   },
   {
    "id": "REV008-003",
@@ -223,7 +385,13 @@
    "severity": "P0",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_rev008 test_003_*",
-   "source": "GOV-REV-008"
+   "source": "GOV-REV-008",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_rev008.py"
+    }
+   ]
   },
   {
    "id": "REV008-004",
@@ -231,7 +399,13 @@
    "severity": "P0",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_rev008 test_004_*",
-   "source": "GOV-REV-008"
+   "source": "GOV-REV-008",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_rev008.py"
+    }
+   ]
   },
   {
    "id": "REV008-005",
@@ -239,7 +413,13 @@
    "severity": "P0",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_rev008 test_005_*",
-   "source": "GOV-REV-008"
+   "source": "GOV-REV-008",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_rev008.py"
+    }
+   ]
   },
   {
    "id": "REV008-006",
@@ -247,7 +427,13 @@
    "severity": "P0",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_rev008 test_006_*",
-   "source": "GOV-REV-008"
+   "source": "GOV-REV-008",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_rev008.py"
+    }
+   ]
   },
   {
    "id": "REV008-007",
@@ -255,7 +441,13 @@
    "severity": "P1",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_rev008 test_mock_subclass_*",
-   "source": "GOV-REV-008"
+   "source": "GOV-REV-008",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_rev008.py"
+    }
+   ]
   },
   {
    "id": "REV008-008",
@@ -263,7 +455,13 @@
    "severity": "P1",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_rev008 test_tampered_criteria_version_audited",
-   "source": "GOV-REV-008"
+   "source": "GOV-REV-008",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_rev008.py"
+    }
+   ]
   },
   {
    "id": "REV008-009",
@@ -271,7 +469,13 @@
    "severity": "P1",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_rev008 test_mutation_classification_*",
-   "source": "GOV-REV-008"
+   "source": "GOV-REV-008",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_rev008.py"
+    }
+   ]
   },
   {
    "id": "REV009-001",
@@ -279,7 +483,13 @@
    "severity": "P0",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_rev009 test_001_* (AURA+KRI validator)",
-   "source": "GOV-REV-009"
+   "source": "GOV-REV-009",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_rev009.py"
+    }
+   ]
   },
   {
    "id": "REV009-002",
@@ -287,7 +497,13 @@
    "severity": "P0",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_rev009 test_002_* (AURA+KRI validator)",
-   "source": "GOV-REV-009"
+   "source": "GOV-REV-009",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_rev009.py"
+    }
+   ]
   },
   {
    "id": "REV009-003",
@@ -295,7 +511,13 @@
    "severity": "P0",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_rev009 test_003_*",
-   "source": "GOV-REV-009"
+   "source": "GOV-REV-009",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_rev009.py"
+    }
+   ]
   },
   {
    "id": "REV009-004",
@@ -303,7 +525,13 @@
    "severity": "P0",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_rev009 test_004_*",
-   "source": "GOV-REV-009"
+   "source": "GOV-REV-009",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_rev009.py"
+    }
+   ]
   },
   {
    "id": "REV009-005",
@@ -316,6 +544,10 @@
     {
      "repo": "KRI",
      "path": "tests/engineering/test_gov_evidence_011.py"
+    },
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_rev009.py"
     }
    ]
   },
@@ -325,7 +557,13 @@
    "severity": "P1",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_rev009 test_006_* (AURA+KRI)",
-   "source": "GOV-REV-009"
+   "source": "GOV-REV-009",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_rev009.py"
+    }
+   ]
   },
   {
    "id": "REV009-007",
@@ -333,7 +571,13 @@
    "severity": "P0",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_rev009 test_007_*",
-   "source": "GOV-REV-009"
+   "source": "GOV-REV-009",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_rev009.py"
+    }
+   ]
   },
   {
    "id": "REV009-008",
@@ -341,7 +585,13 @@
    "severity": "P1",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_rev009 test_008_*",
-   "source": "GOV-REV-009"
+   "source": "GOV-REV-009",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_rev009.py"
+    }
+   ]
   },
   {
    "id": "IV-001",
@@ -349,7 +599,13 @@
    "severity": "P0",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_iv test_iv001_* (AURA+KRI gate)",
-   "source": "GOV-REV-009 IV"
+   "source": "GOV-REV-009 IV",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_iv.py"
+    }
+   ]
   },
   {
    "id": "IV-002",
@@ -357,7 +613,13 @@
    "severity": "P0",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_iv test_iv002_*",
-   "source": "GOV-REV-009 IV"
+   "source": "GOV-REV-009 IV",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_iv.py"
+    }
+   ]
   },
   {
    "id": "IV-003",
@@ -365,7 +627,13 @@
    "severity": "P1",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_iv test_iv003_*",
-   "source": "GOV-REV-009 IV"
+   "source": "GOV-REV-009 IV",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_iv.py"
+    }
+   ]
   },
   {
    "id": "IV-004",
@@ -373,7 +641,13 @@
    "severity": "P1",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_iv test_iv004_*",
-   "source": "GOV-REV-009 IV"
+   "source": "GOV-REV-009 IV",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_iv.py"
+    }
+   ]
   },
   {
    "id": "IV-005",
@@ -381,7 +655,13 @@
    "severity": "P0",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_iv test_iv005_*",
-   "source": "GOV-REV-009 IV"
+   "source": "GOV-REV-009 IV",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_iv.py"
+    }
+   ]
   },
   {
    "id": "IV-006",
@@ -389,7 +669,13 @@
    "severity": "P1",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_iv test_iv006_*",
-   "source": "GOV-REV-009 IV"
+   "source": "GOV-REV-009 IV",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_iv.py"
+    }
+   ]
   },
   {
    "id": "IV-007",
@@ -397,7 +683,13 @@
    "severity": "P1",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_iv test_iv007_*",
-   "source": "GOV-REV-009 IV"
+   "source": "GOV-REV-009 IV",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_iv.py"
+    }
+   ]
   },
   {
    "id": "IV-008",
@@ -405,7 +697,13 @@
    "severity": "P1",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_iv test_iv008_*",
-   "source": "GOV-REV-009 IV"
+   "source": "GOV-REV-009 IV",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_iv.py"
+    }
+   ]
   },
   {
    "id": "IV-009",
@@ -413,7 +711,13 @@
    "severity": "P0",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_iv test_iv009_*",
-   "source": "GOV-REV-009 IV"
+   "source": "GOV-REV-009 IV",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_iv.py"
+    }
+   ]
   },
   {
    "id": "IV-010",
@@ -423,7 +727,12 @@
    "regression": "none - design decision required",
    "source": "GOV-REV-009 IV",
    "disposition_reason": "OPEN_DESIGN: canonical definition unavailable in this repo (held in verifier packet); not invented; awaiting reviewer-issued text",
-   "fixture_refs": []
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_iv.py"
+    }
+   ]
   },
   {
    "id": "IV-011",
@@ -431,7 +740,13 @@
    "severity": "P1",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_iv test_iv011_*",
-   "source": "GOV-REV-009 IV"
+   "source": "GOV-REV-009 IV",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_iv.py"
+    }
+   ]
   },
   {
    "id": "IV-012",
@@ -439,7 +754,13 @@
    "severity": "P0",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_iv012_* (AURA+KRI gate)",
-   "source": "GOV-REV-009 IV"
+   "source": "GOV-REV-009 IV",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_iv.py"
+    }
+   ]
   },
   {
    "id": "IV-013",
@@ -447,7 +768,13 @@
    "severity": "P1",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_iv013_* (AURA+KRI gate)",
-   "source": "GOV-REV-009 IV"
+   "source": "GOV-REV-009 IV",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_iv.py"
+    }
+   ]
   },
   {
    "id": "IV-014",
@@ -455,7 +782,13 @@
    "severity": "P1",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_iv014_* (AURA+KRI gate)",
-   "source": "GOV-REV-009 IV"
+   "source": "GOV-REV-009 IV",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_iv.py"
+    }
+   ]
   },
   {
    "id": "IV-015",
@@ -465,7 +798,12 @@
    "regression": "none - design decision required",
    "source": "GOV-REV-009 IV",
    "disposition_reason": "OPEN_DESIGN: canonical definition unavailable in this repo (held in verifier packet); not invented; awaiting reviewer-issued text",
-   "fixture_refs": []
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_iv.py"
+    }
+   ]
   },
   {
    "id": "IV-016",
@@ -473,7 +811,13 @@
    "severity": "P1",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_iv016_* (AURA+KRI gate)",
-   "source": "GOV-REV-009 IV"
+   "source": "GOV-REV-009 IV",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_iv.py"
+    }
+   ]
   },
   {
    "id": "REV010-001",
@@ -635,6 +979,10 @@
     {
      "repo": "AURA",
      "path": "reviews/findings/registry_anchor.json"
+    },
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_028.py"
     }
    ],
    "source": "GOV-REV-012"
@@ -1741,10 +2089,10 @@
   },
   {
    "id": "REV026-003",
-   "definition": "registry sync (label only; exact definition unavailable and not invented, severity provisional pending exact definition) - KRI reproduced: REV024-001/002, REV025-001 and REV026-002/003 registered individually as FIXED_PENDING_VERIFICATION with parent-label definitions and exact-definition caveat, definitions/severities/status pinned in checker code; registry files regenerated and digest-pinned ready for coordinator cross-repo sync, exact definitions and durable intake still pending; AURA reproduced: REV024-001/002, REV025-001 and REV026-001/003 were not registered individually (only aggregate REV024/REV025 DEFINITION_PENDING placeholders); AURA-side sync registers them individually FIXED_PENDING_VERIFICATION with pinned label definitions pending reviewer intake and coordinator cross-repo sync; reproduced at 78c53eb.; coordinator sync GOV-EVIDENCE-025 merges the diverged KRI/AURA registries into one canonical byte-identical registry (131 findings incl REV026-001 and REV026-002, union definitions/fixture_refs/history, higher provisional severity); exact definitions and durable intake still pending, closure not claimed",
+   "definition": "registry sync (label only; exact definition unavailable and not invented, severity provisional pending exact definition) - KRI reproduced: REV024-001/002, REV025-001 and REV026-002/003 registered individually as FIXED_PENDING_VERIFICATION with parent-label definitions and exact-definition caveat, definitions/severities/status pinned in checker code; registry files regenerated and digest-pinned ready for coordinator cross-repo sync, exact definitions and durable intake still pending; AURA reproduced: REV024-001/002, REV025-001 and REV026-001/003 were not registered individually (only aggregate REV024/REV025 DEFINITION_PENDING placeholders); AURA-side sync registers them individually FIXED_PENDING_VERIFICATION with pinned label definitions pending reviewer intake and coordinator cross-repo sync; reproduced at 78c53eb.; coordinator sync GOV-EVIDENCE-025 merges the diverged KRI/AURA registries into one canonical byte-identical registry (131 findings incl REV026-001 and REV026-002, union definitions/fixture_refs/history, higher provisional severity); exact definitions and durable intake still pending, closure not claimed; GOV-EVIDENCE-027 regeneration: KRI canonical REGISTRY.md rendering (no-change sync byte-identical no-op all 4 files, damaged/missing MD restored byte-identical) and AURA registry_sync canonical format (no-change sync no-op, twice byte-identical, intake passes after regeneration) fixed and regression-tested both repos; exact definition/durable intake still pending, closure not claimed",
    "severity": "P1",
    "status": "FIXED_PENDING_VERIFICATION",
-   "regression": "test_gov_evidence_024_026.py (KRI), test_gov_evidence_026.py (AURA), REV026-003",
+   "regression": "test_gov_evidence_024_026.py (KRI), test_gov_evidence_026.py (AURA), REV026-003 , test_gov_evidence_027.py (KRI), test_gov_evidence_028.py (AURA)",
    "fixture_refs": [
     {
      "repo": "KRI",
@@ -1753,9 +2101,53 @@
     {
      "repo": "AURA",
      "path": "tests/engineering/test_gov_evidence_026.py"
+    },
+    {
+     "repo": "KRI",
+     "path": "tests/engineering/test_gov_evidence_027.py"
+    },
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_028.py"
     }
    ],
    "source": "GOV-REV-026 parent label (exact definition pending); REV026 label only (pending intake)"
+  },
+  {
+   "id": "REV028-001",
+   "definition": "missing tests (label only; exact GOV-REV-028 definition unavailable and not invented, severity provisional pending exact definition) - KRI reproduced: fixture_refs could point at a file merely mentioning the finding id with no test method; audit 132 findings/128 FIXED_PENDING_VERIFICATION/139 fixture_refs, all resolve file+test, FIXED without fixture_refs must name an existing regression test (explicit AURA-only set of 8); AURA reproduced: 7 named regression methods missing (NEW005-011) plus REV012-003 unresolved token, now added genuine tests, fixture_refs checker-enforced to contain test methods, invalid integration_level and malformed evidence artifact fail closed; coordinator sync GOV-EVIDENCE-027 registers label finding, adds AURA fixture_refs for ref-less findings, exact definition and durable intake still pending, closure not claimed",
+   "severity": "P1",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_gov_evidence_027.py (KRI), test_gov_evidence_028.py (AURA), REV028-001",
+   "fixture_refs": [
+    {
+     "repo": "KRI",
+     "path": "tests/engineering/test_gov_evidence_027.py"
+    },
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_028.py"
+    }
+   ],
+   "source": "GOV-REV-028 parent label (exact definition pending); REV028 label only (pending intake)"
+  },
+  {
+   "id": "REV028-002",
+   "definition": "registry prose (label only; exact GOV-REV-028 definition unavailable and not invented, severity provisional pending exact definition) - KRI reproduced: arbitrary prose appended/substituted/deleted in REGISTRY.md passed at e098ef1 (packet026 residual); REGISTRY.md must now equal exact canonical rendering byte-for-byte; AURA reproduced: REGISTRY.md bytes already pinned, adjacent bypass extra prose files beside registry (NOTES.md/.bak/subdir) passed, now reviews/findings may contain only the 4 canonical files; coordinator sync GOV-EVIDENCE-027 registers label finding, exact definition and durable intake still pending, closure not claimed",
+   "severity": "P1",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_gov_evidence_027.py (KRI), test_gov_evidence_028.py (AURA), REV028-002",
+   "fixture_refs": [
+    {
+     "repo": "KRI",
+     "path": "tests/engineering/test_gov_evidence_027.py"
+    },
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_028.py"
+    }
+   ],
+   "source": "GOV-REV-028 parent label (exact definition pending); REV028 label only (pending intake)"
   },
   {
    "id": "REV027",
@@ -1985,6 +2377,7 @@
   "GOV-EVIDENCE-024/025/026 (KRI side): REV024-001 history pin, REV024-002 malformed IDs, REV025-001 evidence pseudo-contract, REV026-002 quota isolation (branch fix/gemini-quota-isolation), REV026-003 registry sync registered individually FIXED_PENDING_VERIFICATION from parent labels only (exact GOV-REV-024/025/026 definitions unavailable, not invented; durable intake and coordinator cross-repo sync pending); REV024/REV025 aggregates preserved in superseded_history.",
   "GOV-EVIDENCE-026 (AURA side): REV024-001/002 + REV025-001 + REV026-001/003 registered individually FIXED_PENDING_VERIFICATION from labels only (exact reviewer definitions unavailable, not invented; label definitions pinned in review_intake_check LABEL_REGISTERED_PENDING_INTAKE pending reviewer intake; aggregate REV024/REV025 placeholders preserved in superseded_history; REV023 remains DEFINITION_PENDING/OPEN). History notes digest-pinned append-only and baseline record hashes verified (REV024-001). Coordinator cross-repo (KRI) sync pending.",
   "GOV-EVIDENCE-025 coordinator registry sync (REV026-003): diverged KRI/AURA registries (130 findings each; KRI-only REV026-002, AURA-only REV026-001) merged into one canonical byte-identical registry, 131 findings; REV024-001/002, REV025-001, REV026-003 union definitions preserving both reproduced behaviours, severity the higher of the two provisional severities; exact GOV-REV-024/025/026 definitions unavailable, labels only, not invented, closure not claimed, REVIEW PENDING; history_notes keep shared prefix plus both KRI-side and AURA-side notes plus this sync note, append-only pins updated deliberately in both checkers; REV024/REV025 aggregates preserved in superseded_history (union).",
-  "GOV-EVIDENCE-026 coordinator registry sync: REV027 aggregate registered OPEN/DEFINITION_PENDING from parent label OBS027 (exact definitions unavailable in any accessible source, not invented, closure not claimed); adjacent-bypass fixes to packet025 label fixes landed KRI 4151b55 and AURA 5030f3d with permanent regression tests; AURA label pin expanded to full-record digest; canonical registry 132 findings byte-identical KRI/AURA; REVIEW PENDING"
+  "GOV-EVIDENCE-026 coordinator registry sync: REV027 aggregate registered OPEN/DEFINITION_PENDING from parent label OBS027 (exact definitions unavailable in any accessible source, not invented, closure not claimed); adjacent-bypass fixes to packet025 label fixes landed KRI 4151b55 and AURA 5030f3d with permanent regression tests; AURA label pin expanded to full-record digest; canonical registry 132 findings byte-identical KRI/AURA; REVIEW PENDING",
+  "GOV-EVIDENCE-027 coordinator registry sync: REV028-001 missing tests and REV028-002 registry prose registered individually FIXED_PENDING_VERIFICATION from parent labels (exact GOV-REV-028 definitions unavailable, not invented, closure not claimed), REV026-003 regeneration canonical byte-identical both repos, AURA fixture_refs added for ref-less findings, canonical registry 134 findings byte-identical KRI/AURA, pins updated deliberately in both checkers; practical focus KRI benchmark 8->16 real ASoC patches deterministic (checkpatch/apply/build BLOCKED/NOT TESTED for new 8) and AURA PRACTICAL-027 graded assignment (real Ollama BLOCKED); REVIEW PENDING"
  ]
 }
