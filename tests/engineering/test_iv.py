@@ -15,7 +15,7 @@ class IV(unittest.TestCase):
         for alias in ("maker\u200b", "ｍａｋｅｒ", "MAKER\ufeff"):
             m = imachine(); t = idone(m)
             with self.assertRaises(InvariantError, msg=repr(alias)):
-                m.register_agent(alias, role="verifier")
+                m.register_agent(alias, role="verifier",authority="admin")
             with self.assertRaises(InvariantError, msg=repr(alias)):
                 m.verify("t", alias, True, **bind_task(t))
         m = good(); m["review"]["reviewer"] = "muse\u200b"

@@ -7,7 +7,7 @@ generation supports GO; 005 unrelated assertion in mutant credited
 KILLED; 006 independent-verifier artefacts drifted; 007 historical
 registry definitions rewritten. REV009-005 obsolete criteria decision
 survives fresh evidence (validator path)."""
-import copy, hashlib, json, os, pathlib, sys, tempfile, unittest
+import copy, hashlib, json, os, pathlib, sys, tempfile, unittest, uuid
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src")); sys.path.insert(0, str(ROOT / "tools/engineering"))
 sys.path.insert(0, str(ROOT / "tests/engineering"))
@@ -22,8 +22,8 @@ EV = [{"result": "PASS", "dependency_mode": "real", "command": "make test",
 
 def machine():
     m = InvariantMachine(new_state(criteria=["c"]))
-    m.register_agent("ver", role="verifier"); m.register_agent("maker", role="dev")
-    m.register_agent("rev", role="reviewer"); m.register_agent("human1", role="human")
+    m.register_agent("ver", role="verifier",authority="admin"); m.register_agent("maker", role="dev")
+    m.register_agent("rev", role="reviewer",authority="admin"); m.register_agent("human1", role="human",authority="admin")
     return m
 
 def done(m, tid="t", evidence=None, output=None, **kw):
@@ -39,7 +39,8 @@ def bind(t):
                 expected_lease_generation=t["completed_lease_generation"],
                 expected_criteria_hash=t.get("criteria_hash"),
                 expected_criteria_version=t.get("criteria_version"),
-                expected_evidence_generation=t.get("evidence_generation", 0))
+                expected_evidence_generation=t.get("evidence_generation", 0),
+                decision_id=uuid.uuid4().hex)
 
 class Rev010(unittest.TestCase):
     def test_001_previous_review_after_criteria_revision(self):
@@ -95,7 +96,7 @@ class Rev010(unittest.TestCase):
     def test_003_dir_sync_failure_restartable(self):
         with tempfile.TemporaryDirectory() as d:
             e = Engine(f"{d}/s.json", f"{d}/ev.jsonl")
-            e.register_agent("ver", role="verifier"); e.register_agent("maker", role="dev")
+            e.register_agent("ver", role="verifier",authority="admin"); e.register_agent("maker", role="dev")
             e.submit_workflow("w", [{"id": "a", "title": "A", "role": "dev"}])
             c = e.claim("w:a", "maker", "dev")
             e.complete("w:a", "maker", {"v": 1}, evidence=EV,
@@ -170,7 +171,7 @@ class Rev010(unittest.TestCase):
             def mut(mid, new):
                 return {"id": mid, "file": "mod.py", "old": "return True",
                         "new": new,
-                        "probe": 'from mod import f\nassert f(), "PROBE_ASSERT:f"\n'}
+                        "probe": f'from mod import f\nassert f(), "PROBE_ASSERT:{mid}"\n'}
             cases = [mut("genuine", "return False"),
                      mut("unrelated", "assert False, 'unrelated invariant'\n    return True")]
             results = {r["id"]: r for r in mutation_check.run(root, cases)}

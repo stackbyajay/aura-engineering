@@ -9,7 +9,7 @@ def run_demo(base):
     specs=[{"id":"spec","title":"Manifest spec","role":"research"},
            {"id":"build","title":"Validate firmware manifest","role":"engineering","deps":["spec"]},
            {"id":"release","title":"Release check","role":"engineering","deps":["build"]}]
-    eng.register_agent('agent-verifier',role='verifier'); eng.register_agent('verifier',role='verifier')
+    eng.register_agent('agent-verifier',role='verifier',authority="admin"); eng.register_agent('verifier',role='verifier',authority="admin")
     eng.register_agent('agent-researcher',role='research'); eng.register_agent('agent-engineer',role='engineering'); eng.register_agent('agent-engineer2',role='engineering')
     eng.submit_workflow("manifest-v1",specs,agent_id="agent-orchestrator")
     # research agent

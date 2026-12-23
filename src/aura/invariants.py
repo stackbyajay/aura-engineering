@@ -36,12 +36,19 @@ import copy
 import hashlib
 import json
 import math
+import os
 import time
 import unicodedata
 
 TERMINAL = {"verified", "cancelled"}
 CLAIMABLE = {"pending", "ready", "rejected"}
 REVIEWER_ROLES = {"verifier", "reviewer", "approver", "human"}
+# GOV-EVIDENCE-011 / REV010-005: privileged roles are created only
+# under a separate admin authority bootstrapped at init; ordinary
+# registration can never mint a verifier/reviewer/approver/human.
+PRIVILEGED_ROLES = REVIEWER_ROLES
+ADMIN_ROLE = "admin"
+PASS_STATES = {"PASS", "PASSED", "SUCCESS", "OK", "COMPLETED"}
 HUMAN_ROLES = {"human", "approver"}
 FAILURE_STATES = {"FAIL", "FAILED", "ERROR", "BLOCKED", "TIMED_OUT",
                   "TIMEOUT", "CANCELLED", "REJECTED", "NOT_TESTED",
@@ -131,11 +138,64 @@ def _canon(state, agent_id):
     return a
 
 
-def register_principal(state, agent_id, aliases=(), role=None):
+def ensure_admin(state, admin_id="admin"):
+    """Bootstrap the ONE admin authority. Called only from Engine /
+    InvariantMachine initialisation (REV010-005): there is no ordinary
+    registration path to the admin role, and an existing admin is never
+    replaced. Returns the admin canonical id."""
+    if not isinstance(admin_id, str) or not admin_id.strip():
+        raise InvariantError("I01", "admin id must be non-empty string")
+    agents = state.setdefault("agents", {})
+    for canon, info in agents.items():
+        if isinstance(info, dict) and isinstance(info.get("role"), str) \
+                and info["role"].strip().lower() == ADMIN_ROLE \
+                and not info.get("revoked"):
+            state.setdefault("admin_id", canon)
+            return canon
+    canon = _norm(admin_id)
+    existing = agents.get(canon)
+    if existing is not None:
+        raise InvariantError(
+            "I01", f"cannot bootstrap admin: {canon} already registered "
+                   f"with role {existing.get('role')!r}")
+    for other, ids in _agent_sets(state).items():
+        if canon in ids:
+            raise InvariantError(
+                "I01", f"cannot bootstrap admin: {canon} is an alias of {other}")
+    agents[canon] = {"aliases": [], "role": ADMIN_ROLE}
+    state["admin_id"] = canon
+    return canon
+
+
+def _require_admin(state, authority, what="privileged registration"):
+    """Separate admin authority (REV010-005): the authority principal
+    must be the bootstrapped, non-revoked admin. Naming oneself, a
+    verifier, or an unregistered identity never authorises."""
+    if not isinstance(authority, str) or not authority.strip():
+        raise InvariantError(
+            "I01", f"{what} requires admin authority: pass "
+                   "authority=<bootstrapped admin id>; ordinary "
+                   "registration cannot create privileged roles")
+    canon = _canon(state, authority)
+    info = state.get("agents", {}).get(canon)
+    if info is None or not isinstance(info.get("role"), str) \
+            or info["role"].strip().lower() != ADMIN_ROLE:
+        raise InvariantError(
+            "I01", f"authority {authority!r} is not the bootstrapped admin")
+    if info.get("revoked"):
+        raise InvariantError("I01", f"admin authority {canon} is revoked")
+    return canon
+
+
+def register_principal(state, agent_id, aliases=(), role=None, authority=None):
     """Register/extend a principal. REV008-001: an identity (canonical id or
     alias) already owned by a DIFFERENT principal is a collision and is
     rejected; aliases are unioned, never shed, so re-registration cannot
-    launder a maker into an apparently independent verifier."""
+    launder a maker into an apparently independent verifier.
+    REV010-005: creating (or extending the aliases of) a privileged
+    principal -- verifier/reviewer/approver/human -- requires the
+    separate bootstrapped admin authority; the admin role itself can
+    only be bootstrapped at init (ensure_admin), never registered."""
     if not isinstance(agent_id, str) or not agent_id.strip():
         raise InvariantError("I01", "agent id must be non-empty string")
     if aliases is None:
@@ -158,21 +218,62 @@ def register_principal(state, agent_id, aliases=(), role=None):
     if role is not None and (not isinstance(role, str) or not role.strip()):
         raise InvariantError("I01", "role must be a non-empty string")
     role = role.strip().lower() if isinstance(role, str) else None
+    if role == ADMIN_ROLE:
+        raise InvariantError(
+            "I01", "admin role is bootstrapped only at init; it cannot "
+                   "be registered through the ordinary interface")
     existing = agents.get(canon) or {}
     existing_role = existing.get("role")
     if existing_role is not None and not isinstance(existing_role, str):
         raise InvariantError("I01", "registered role is malformed")
+    existing_role_norm = existing_role.strip().lower() \
+        if isinstance(existing_role, str) else None
     # REV009-007: ordinary registration can never reassign an existing
     # principal's role (same-role re-registration stays idempotent).
     if role is not None and existing_role is not None \
-            and role != existing_role.strip().lower():
+            and role != existing_role_norm:
         raise InvariantError(
             "I01", f"role reassignment forbidden: {canon} is "
                    f"{existing_role!r}, cannot become {role!r} via "
                    "ordinary registration")
+    privileged = role in PRIVILEGED_ROLES \
+        or existing_role_norm in PRIVILEGED_ROLES \
+        or existing_role_norm == ADMIN_ROLE
+    if privileged:
+        admin = _require_admin(state, authority)
+        if admin == canon or identity_closure(state, admin) & wanted:
+            raise InvariantError(
+                "I01", "admin authority cannot register itself as a "
+                       "privileged verifier/reviewer/human")
+    if existing.get("revoked"):
+        raise InvariantError(
+            "I01", f"principal {canon} is revoked; re-registration "
+                   "cannot resurrect it")
     merged = sorted(set(existing.get("aliases", [])) | set(alias_list) - {canon})
-    agents[canon] = {"aliases": merged,
-                     "role": role if role is not None else existing_role}
+    record = {"aliases": merged,
+              "role": role if role is not None else existing_role}
+    if existing.get("revoked"):
+        record["revoked"] = True
+    agents[canon] = record
+    return canon
+
+
+def revoke_principal(state, agent_id, authority=None):
+    """REV010-005 revocation: only the bootstrapped admin may revoke;
+    a revoked principal can no longer verify/review/approve/claim and
+    cannot be resurrected by re-registration. The admin itself cannot
+    be revoked through this interface."""
+    admin = _require_admin(state, authority, what="revocation")
+    if not isinstance(agent_id, str) or not agent_id.strip():
+        raise InvariantError("I01", "agent id must be non-empty string")
+    canon = _canon(state, agent_id)
+    info = state.get("agents", {}).get(canon)
+    if info is None:
+        raise InvariantError("I01", f"unregistered principal: {agent_id}")
+    if canon == admin or (isinstance(info.get("role"), str)
+                          and info["role"].strip().lower() == ADMIN_ROLE):
+        raise InvariantError("I01", "the bootstrapped admin cannot be revoked")
+    info["revoked"] = True
     return canon
 
 
@@ -183,6 +284,9 @@ def _registered_role(state, agent_id, roles, code="I01", what="reviewer"):
     info = state.get("agents", {}).get(canon)
     if info is None:
         raise InvariantError(code, f"unregistered {what}: {agent_id}")
+    if isinstance(info, dict) and info.get("revoked"):
+        raise InvariantError(code, f"revoked {what}: {agent_id} "
+                                   "cannot act (REV010-005)")
     if roles and (not isinstance(info.get("role"), str)
                   or info.get("role").strip().lower() not in roles):
         raise InvariantError(
@@ -191,42 +295,313 @@ def _registered_role(state, agent_id, roles, code="I01", what="reviewer"):
     return canon
 
 
+def _norm_status(val):
+    """REV010-001: status normalisation -- strip, upper, and fold
+    spaces/hyphens to underscores, so 'NOT TESTED' / 'in progress'
+    cannot evade the failure-state check."""
+    if not isinstance(val, str):
+        return None
+    return "_".join(val.strip().upper().replace("-", " ").split())
+
+
+def _provider_norm(record):
+    provider = record.get("provider") if isinstance(record, dict) else None
+    return provider.strip().lower() if isinstance(provider, str) else None
+
+
 def execution_failure(record):
-    """REV009-002: reason string if a record (output or evidence item) is a
-    failed / not-tested execution: success is not boolean True when present,
-    exit_code present and not integer 0, a failure/NOT_TESTED status field,
-    an error, or a non-qualifying provider. Such a record can be rejected,
-    never verified, and never qualifies as (real) evidence."""
+    """REV009-002/REV010-001/002: reason string if a record (output or
+    evidence item) is a failed / not-tested / incomplete execution.
+    Strict schema: any record presenting execution identity fields
+    (command / exit_code / success) must present ALL of them validly --
+    command non-empty, exit_code integer 0, success boolean True -- so
+    'success=True without exit_code' and 'exit-zero without a command'
+    never qualify. Every status/result/state field, normalised
+    (spaced forms included), must be a pass state when execution
+    identity is presented, and must never be a failure/not-tested/
+    in-progress state. Such a record can be rejected, never verified,
+    and never qualifies as (real) evidence."""
     if not isinstance(record, dict):
         return None
     if record.get("error"):
         return f"record carries error {record.get('error')!r}"
-    if "success" in record and record["success"] is not True:
-        return f"success={record['success']!r} is not boolean true"
-    if "exit_code" in record:
+    presents_execution = any(k in record
+                             for k in ("command", "exit_code", "success"))
+    if presents_execution:
+        command = record.get("command")
+        if not isinstance(command, str) or not command.strip():
+            return ("execution identity incomplete: command must be a "
+                    "non-empty string (REV010-001)")
+        if "exit_code" not in record:
+            return ("execution identity incomplete: success/command "
+                    "without exit_code (REV010-001)")
         ec = record["exit_code"]
         if ec is None:
             return "exit_code is null (incomplete execution, REV010-002)"
         if not _is_int(ec) or ec != 0:
             return f"exit_code={ec!r} is not integer 0"
+        if record.get("success") is not True:
+            return (f"success={record.get('success')!r} is not boolean "
+                    "true (execution identity incomplete, REV010-001)")
     for key in ("status", "result", "state", "execution_status", "verdict"):
+        if key not in record:
+            continue
         val = record.get(key)
-        if isinstance(val, str) and val.strip().upper() in FAILURE_STATES:
+        norm = _norm_status(val)
+        if norm is None or not norm:
+            return f"{key}={val!r} is not a valid execution status"
+        if norm in FAILURE_STATES:
             return f"{key}={val!r} is a failure/not-tested state"
+        if presents_execution and norm not in PASS_STATES:
+            return (f"{key}={val!r} normalised {norm!r} is not a pass "
+                    f"state {sorted(PASS_STATES)} (REV010-001)")
     nested = record.get("execution")
     if isinstance(nested, dict):
         nf = execution_failure(nested)
         if nf:
             return f"nested execution: {nf}"
-    provider = record.get("provider")
-    if isinstance(provider, str) and provider.strip().lower() in \
-            NON_QUALIFYING_PROVIDERS:
-        return f"provider {provider!r} is not a qualifying execution"
+    provider = _provider_norm(record)
+    if provider in NON_QUALIFYING_PROVIDERS:
+        return f"provider {record.get('provider')!r} is not a qualifying execution"
     return None
+
+
+def _execution_identity_failure(record):
+    """Qualifying-evidence identity (REV010-001): a PASS label alone is
+    not evidence. Command evidence must carry the full identity --
+    non-empty command, integer exit_code 0, success boolean True and a
+    normalised pass result/status -- at top level or in a nested
+    execution record, with no contradictory field anywhere."""
+    if not isinstance(record, dict):
+        return "evidence is not an object"
+    failure = execution_failure(record)
+    if failure:
+        return failure
+    candidates = [record]
+    if isinstance(record.get("execution"), dict):
+        candidates.append(record["execution"])
+    for cand in candidates:
+        if isinstance(cand.get("command"), str) and cand["command"].strip() \
+                and _is_int(cand.get("exit_code")) and cand["exit_code"] == 0 \
+                and cand.get("success") is True:
+            statuses = [_norm_status(cand.get(k)) for k in
+                        ("result", "status", "state", "execution_status")
+                        if k in cand]
+            top_statuses = [_norm_status(record.get(k)) for k in
+                            ("result", "status", "state", "execution_status")
+                            if k in record]
+            if any(st in PASS_STATES for st in statuses + top_statuses) \
+                    and all(st in PASS_STATES
+                            for st in statuses + top_statuses):
+                return None
+    return ("evidence has no meaningful execution identity: command + "
+            "exit_code 0 + success true + pass status are all required "
+            "(REV010-001)")
 
 
 def output_failure(output):
     return execution_failure(output)
+
+
+# --- GOV-EVIDENCE-011 / REV012-001/002: artifact identity --------------
+# An output/evidence record declaring an artifact path + sha256 must
+# match the actual file bytes at complete AND at verify; a corrupted,
+# swapped, missing, empty or (for .json) unparseable artifact never
+# verifies, and post-verification modification is audit-visible.
+# Generic: every <prefix>_sha256 with a sibling <prefix>_path (and
+# nested {"path": ..., "sha256": ...} objects) is validated against
+# the declared file. A bare manifest {"name":..., "sha256":...} with
+# no path declares no file and is not treated as one.
+_SOURCE_PREFIXES = ("source", "analysis", "input", "dependency",
+                    "upstream", "parent", "based_on", "derived_from")
+_HEX64 = set("0123456789abcdef")
+
+
+def _is_sha256(val):
+    return isinstance(val, str) and len(val) == 64 \
+        and set(val.strip().lower()) <= _HEX64
+
+
+def _artifact_declarations(record, _depth=0):
+    """Yield (prefix, path, sha256, container_dict) declarations."""
+    if _depth > 20:
+        return
+    if isinstance(record, dict):
+        if isinstance(record.get("path"), str) and "sha256" in record:
+            yield ("artifact", record["path"], record.get("sha256"), record)
+        for key, val in record.items():
+            if isinstance(key, str) and key.endswith("_sha256"):
+                prefix = key[:-len("_sha256")]
+                path = record.get(f"{prefix}_path")
+                if path is not None:
+                    yield (prefix, path, val, record)
+            yield from _artifact_declarations(val, _depth + 1)
+    elif isinstance(record, (list, tuple)):
+        for item in record:
+            yield from _artifact_declarations(item, _depth + 1)
+
+
+def _declared_digests(record):
+    """{prefix: sha256} for every *_sha256 field (top level + nested)."""
+    out = {}
+    if isinstance(record, dict):
+        for key, val in record.items():
+            if isinstance(key, str) and key.endswith("_sha256") \
+                    and _is_sha256(val):
+                out.setdefault(key[:-len("_sha256")], val.strip().lower())
+            for prefix, digest in _declared_digests(val).items():
+                out.setdefault(prefix, digest)
+    elif isinstance(record, (list, tuple)):
+        for item in record:
+            for prefix, digest in _declared_digests(item).items():
+                out.setdefault(prefix, digest)
+    return out
+
+
+def _resolve_artifact_path(path, artifact_base=None):
+    if os.path.isabs(path):
+        return path
+    candidates = []
+    if artifact_base:
+        candidates.append(os.path.join(str(artifact_base), path))
+    candidates.append(os.path.join(os.getcwd(), path))
+    for cand in candidates:
+        if os.path.isfile(cand):
+            return cand
+    return candidates[0]
+
+
+def artifact_failure(record, artifact_base=None, _depth=0):
+    """Reason string if any declared artifact file in record is
+    missing/empty/swapped/corrupt or its digest/size/JSON content
+    does not match the declaration; None when every declaration
+    matches the actual bytes (or none is declared)."""
+    for prefix, path, declared, container in _artifact_declarations(record):
+        if not isinstance(path, str) or not path.strip():
+            return f"{prefix}_path must be a non-empty string"
+        if not _is_sha256(declared):
+            return f"{prefix}_sha256 {declared!r} is not a sha256 digest"
+        resolved = _resolve_artifact_path(path.strip(), artifact_base)
+        if not os.path.isfile(resolved):
+            return (f"declared artifact {path!r} ({prefix}) is missing; "
+                    "a missing artifact never verifies (REV012-001)")
+        try:
+            with open(resolved, "rb") as f:
+                data = f.read()
+        except OSError as e:
+            return f"declared artifact {path!r} unreadable: {e}"
+        if not data:
+            return f"declared artifact {path!r} is empty (REV012-001)"
+        actual = hashlib.sha256(data).hexdigest()
+        if actual != declared.strip().lower():
+            return (f"artifact identity mismatch for {path!r}: declared "
+                    f"{prefix}_sha256 {declared.strip().lower()[:12]}... "
+                    f"!= actual file sha256 {actual[:12]}... "
+                    "(swapped/corrupt artifact, REV012-001/002)")
+        for size_key in (f"{prefix}_size", "artifact_size", "size_bytes"):
+            if size_key in container:
+                size = container[size_key]
+                if not _is_int(size) or size != len(data):
+                    return (f"artifact {path!r} declared {size_key}="
+                            f"{size!r} != actual size {len(data)}")
+                break
+        if resolved.lower().endswith(".json"):
+            try:
+                parsed = json.loads(data.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError) as e:
+                return (f"declared artifact {path!r} is not valid JSON: "
+                        f"{e} (corrupt artifact, REV012-001)")
+            # Content linkage inside the artifact itself must also hold.
+            inner = artifact_failure(parsed, artifact_base, _depth + 1) \
+                if _depth < 10 else 'artifact nesting too deep'
+            if inner:
+                return f"artifact {path!r} content invalid: {inner}"
+    return None
+
+
+def _task_artifact_digests(task):
+    digests = set()
+    for record in [task.get("output")] + list(task.get("evidence") or []):
+        for digest in _declared_digests(record).values():
+            digests.add(digest)
+        for _prefix, _path, declared, _c in _artifact_declarations(record):
+            if _is_sha256(declared):
+                digests.add(declared.strip().lower())
+    return digests
+
+
+def validate_task_artifacts(state, task, output=None, evidence=None,
+                            artifact_base=None):
+    """REV012-001/002 atomic artifact-identity validation for one task
+    submission/verification, including dependency artifacts (a
+    corrupted upstream artifact invalidates dependents) and summary
+    linkage (declared source/analysis digests must match a dependency
+    artifact; evidence artifact digest must equal output digest)."""
+    out = task.get("output") if output is None else output
+    ev = task.get("evidence") or [] if evidence is None else evidence
+    failure = artifact_failure(out, artifact_base)
+    if failure:
+        raise InvariantError("I02", failure)
+    out_digests = _declared_digests(out)
+    # Self digests (artifact/summary/output/result) in one record must
+    # all name the SAME artifact (REV012-002 dictionary-overwrite swap).
+    _SELF = ("artifact", "summary", "output", "result", "deliverable")
+    for record in [out] + list(ev):
+        self_digests = {k: v for k, v in _declared_digests(record).items()
+                        if k in _SELF}
+        if len(set(self_digests.values())) > 1:
+            raise InvariantError(
+                "I02", f"inconsistent self artifact identities "
+                       f"{self_digests}: artifact/summary/output digests "
+                       "must agree (REV012-002)")
+        file_digests = {declared.strip().lower()
+                        for _p, _path, declared, _c
+                        in _artifact_declarations(record)
+                        if _is_sha256(declared)}
+        if self_digests.get("artifact") and file_digests \
+                and self_digests["artifact"] not in file_digests:
+            raise InvariantError(
+                "I02", "artifact_sha256 does not match any declared "
+                       "artifact file in the same record (REV012-002)")
+    for item in ev:
+        failure = artifact_failure(item, artifact_base)
+        if failure:
+            raise InvariantError("I02", f"evidence artifact: {failure}")
+        ev_digest = _declared_digests(item).get("artifact")
+        if ev_digest and out_digests.get("artifact") \
+                and ev_digest != out_digests["artifact"]:
+            raise InvariantError(
+                "I02", "evidence artifact_sha256 does not equal output "
+                       "artifact_sha256: inconsistent output/evidence/"
+                       "actual-artifact identities (REV012-002)")
+    dep_digests = set()
+    for dep_id in task.get("deps", []) or []:
+        dep = state.get("tasks", {}).get(dep_id)
+        if dep is None:
+            continue
+        failure = artifact_failure(dep.get("output"), artifact_base)
+        if failure:
+            raise InvariantError(
+                "I02", f"dependency {dep_id} artifact invalidated: "
+                       f"{failure} (dependents cannot verify on a "
+                       "corrupted upstream artifact, REV012-001)")
+        for item in dep.get("evidence") or []:
+            failure = artifact_failure(item, artifact_base)
+            if failure:
+                raise InvariantError(
+                    "I02", f"dependency {dep_id} evidence artifact "
+                           f"invalidated: {failure}")
+        dep_digests |= _task_artifact_digests(dep)
+    for prefix, digest in out_digests.items():
+        if prefix in _SOURCE_PREFIXES or prefix.endswith("_source") \
+                or prefix.endswith("_analysis"):
+            if digest not in dep_digests:
+                raise InvariantError(
+                    "I02", f"summary linkage broken: declared "
+                           f"{prefix}_sha256 {digest[:12]}... does not "
+                           "match any dependency artifact digest "
+                           "(REV012-002)")
+    return True
 
 
 def _evidence_core_hash(item):
@@ -273,9 +648,11 @@ def _qualifying_evidence(state, task):
     for e in task.get("evidence", []) or []:
         if not isinstance(e, dict):
             continue
-        if e.get("result") != "PASS" or execution_failure(e):
+        if _norm_status(e.get("result")) not in PASS_STATES \
+                or _execution_identity_failure(e):
             continue
-        if e.get("dependency_mode") not in ("real", "mock"):
+        if not isinstance(e.get("dependency_mode"), str) \
+                or e["dependency_mode"].strip().lower() not in ("real", "mock"):
             continue
         if e.get("output_hash") != task.get("output_hash"):
             continue
@@ -403,9 +780,9 @@ def accept_task(state, task_id, verifier_id, approve, reason="",
                 expected_criteria_hash=None, expected_criteria_version=None,
                 expected_evidence_generation=None,
                 human_approver=None, human_approved=None,
-                human_approval_required=None,
+                human_approval_required=None, decision_id=None,
                 evidence_chain=None, evidence_anchor=None,
-                require_chain=False, now=None):
+                require_chain=False, now=None, artifact_base=None):
     """ONE authoritative atomic acceptance operation (REV008).
 
     Validates everything before mutating; on InvariantError the task is
@@ -477,13 +854,50 @@ def accept_task(state, task_id, verifier_id, approve, reason="",
             state.get("criteria", []), version):
         raise InvariantError("I09", "criteria version tampered: binding "
                                      "mismatch")
-    if expected_criteria_hash is not None \
-            and expected_criteria_hash != state.get("criteria_hash"):
+    # GOV-EVIDENCE-011 / REV009-005: the COMPLETE binding is mandatory.
+    # The legacy five-field binding (task/contract/output/attempt/lease)
+    # must FAIL: criteria hash+version, evidence generation and a
+    # unique decision_id are always required, for approve and reject.
+    if not isinstance(expected_criteria_hash, str) \
+            or not expected_criteria_hash.strip():
+        raise InvariantError("I09", "binding required: "
+                                     "expected_criteria_hash must always "
+                                     "be supplied (five-field legacy "
+                                     "binding is obsolete)")
+    if expected_criteria_hash != state.get("criteria_hash"):
         raise InvariantError("I09", "criteria hash binding mismatch")
-    if expected_criteria_version is not None \
-            and (not _is_int(expected_criteria_version)
-                 or expected_criteria_version != version):
+    if not _is_int(expected_criteria_version):
+        raise InvariantError("I09", "binding required: "
+                                     "expected_criteria_version must "
+                                     "always be supplied as an integer")
+    if expected_criteria_version != version:
         raise InvariantError("I09", "criteria version binding mismatch")
+    if not _is_int(expected_evidence_generation):
+        raise InvariantError("I09", "binding required: "
+                                     "expected_evidence_generation must "
+                                     "always be supplied as an integer")
+    if expected_evidence_generation != task.get("evidence_generation", 0):
+        raise InvariantError(
+            "I09", "obsolete decision: evidence generation changed "
+                   "since review/human approval")
+    if not isinstance(decision_id, str) or not decision_id.strip():
+        raise InvariantError("I02", "binding required: a unique "
+                                     "decision_id must always be supplied")
+    decision_id = decision_id.strip()
+    decisions = state.get("decisions")
+    if decisions is not None and not isinstance(decisions, dict):
+        raise InvariantError("I02", "persisted decision records malformed")
+    if decision_id in (decisions or {}):
+        raise InvariantError(
+            "I02", f"decision_id {decision_id!r} already used: decision "
+                   "identity must be unique, reuse is rejected")
+    human_decisions = state.get("human_decisions")
+    if human_decisions is not None and not isinstance(human_decisions, dict):
+        raise InvariantError("I01", "persisted human-decision records malformed")
+    if decision_id in (human_decisions or {}):
+        raise InvariantError(
+            "I01", f"decision_id {decision_id!r} already used by a "
+                   "human decision: reuse is rejected")
     # --- principal + independent review (001) ---
     verifier = _registered_role(state, verifier_id, REVIEWER_ROLES)
     maker_closure = identity_closure(state, task.get("assignee") or "",
@@ -534,20 +948,16 @@ def accept_task(state, task_id, verifier_id, approve, reason="",
         elif human is not None and human_approved is not True:
             raise InvariantError("I01", "human approver named without "
                                          "human_approved=true")
-        # REV009-005/REV010-004: decision bound to evidence generation;
-        # a human/review decision predating fresh evidence is obsolete.
-        if expected_evidence_generation is not None and (
-                not _is_int(expected_evidence_generation)
-                or expected_evidence_generation
-                != task.get("evidence_generation", 0)):
-            raise InvariantError(
-                "I09", "obsolete decision: evidence generation changed "
-                       "since review/human approval")
         # --- qualifying execution (005) ---
         failure = output_failure(task.get("output"))
         if failure:
             raise InvariantError("I02", "provider-failure output cannot be "
                                          f"verified: {failure}")
+        # --- artifact identity (REV012-001/002): re-validate the
+        # actual files NOW, not the digest claimed at submission; a
+        # corrupted/swapped artifact or corrupted dependency blocks
+        # final verification and invalidates dependents.
+        validate_task_artifacts(state, task, artifact_base=artifact_base)
         # --- evidence completeness (002/003) ---
         evidence = task.get("evidence") or []
         if require_chain:
@@ -558,9 +968,11 @@ def accept_task(state, task_id, verifier_id, approve, reason="",
             for e in evidence:
                 if not isinstance(e, dict):
                     raise InvariantError("I02", "evidence items must be objects")
-                if e.get("result") != "PASS":
-                    raise InvariantError("I02", "evidence result is not PASS")
-                _ef = execution_failure(e)
+                if _norm_status(e.get("result")) not in PASS_STATES:
+                    raise InvariantError(
+                        "I02", f"evidence result {e.get('result')!r} is "
+                               "not a normalised pass state")
+                _ef = _execution_identity_failure(e)
                 if _ef:
                     raise InvariantError(
                         "I02", "contradictory/incomplete evidence cannot "
@@ -597,22 +1009,30 @@ def accept_task(state, task_id, verifier_id, approve, reason="",
                     "I02", "no complete qualifying evidence bound to output, "
                            "attempt, lease generation, contract and criteria")
             if task.get("requires_real"):
-                pool = qualifying or [e for e in evidence
-                                      if not execution_failure(e)]
-                # REV010-002 explicit positive qualification: a bare
-                # PASS label with no command/exit/success never qualifies
-                pool = [e for e in pool
-                        if e.get("exit_code") == 0
-                        or e.get("success") is True]
-                if not any(e.get("dependency_mode") == "real" for e in pool):
+                # REV010-002: real qualification is explicit and
+                # complete -- full execution identity, dependency_mode
+                # real, and provider never mock/synthetic (a mock
+                # provider relabelled dependency_mode=real is still
+                # mock). Compat-reviewed stale evidence must meet the
+                # same bar; there is no bare-label fallback pool.
+                pool = qualifying or [
+                    e for e in evidence
+                    if not _execution_identity_failure(e)
+                    and isinstance(e.get("dependency_mode"), str)
+                    and e["dependency_mode"].strip().lower() == "real"]
+                if not any(isinstance(e.get("dependency_mode"), str)
+                           and e["dependency_mode"].strip().lower() == "real"
+                           and _provider_norm(e) not in ("mock", "synthetic")
+                           for e in pool):
                     raise InvariantError(
-                        "I10", "mock evidence cannot satisfy real requirement")
+                        "I10", "mock/synthetic evidence cannot satisfy "
+                               "real requirement (REV010-002)")
                 out = task.get("output")
-                if isinstance(out, dict) and isinstance(
-                        out.get("provider"), str) and \
-                        out["provider"].strip().lower() in ("mock",):
+                if isinstance(out, dict) and _provider_norm(out) in \
+                        ("mock", "synthetic"):
                     raise InvariantError(
-                        "I10", "mock provider cannot satisfy real requirement")
+                        "I10", "mock/synthetic provider cannot satisfy "
+                               "real requirement (REV010-002)")
         else:
             # Engine path: the complete hash-chained log is the evidence;
             # a real requirement still needs real task evidence.
@@ -624,6 +1044,27 @@ def accept_task(state, task_id, verifier_id, approve, reason="",
                 raise InvariantError("I09", "criteria-stale task cannot be "
                                              "verified on chain evidence alone")
     # --- all validation passed: mutate atomically ---
+    # REV010-004/REV009-005: independently persisted unique decision
+    # record bound to the full snapshot; when human approval is
+    # required (or a human approver is named) a separate human-decision
+    # record is persisted too. Engine mirrors both into the chain.
+    snapshot = {"decision_id": decision_id, "task_id": task_id,
+                "contract_id": contract_id,
+                "criteria_hash": state.get("criteria_hash"),
+                "criteria_version": version,
+                "evidence_generation": task.get("evidence_generation", 0),
+                "output_hash": task.get("output_hash"),
+                "attempt": task.get("attempts"),
+                "lease_generation":
+                    task.get("completed_lease_generation"),
+                "verifier": verifier, "approve": approve,
+                "human_approver": human,
+                "human_approved": human_approved if approve else None,
+                "human_approval_required": task_human_required}
+    state.setdefault("decisions", {})[decision_id] = dict(snapshot)
+    if approve and (task_human_required or human is not None):
+        state.setdefault("human_decisions", {})[decision_id] = {
+            **snapshot, "human": human}
     task["status"] = "verified" if approve else "rejected"
     if not approve:
         task["rejected_output_hash"] = task.get("output_hash")
@@ -639,6 +1080,7 @@ def accept_task(state, task_id, verifier_id, approve, reason="",
                        "criteria_hash": state.get("criteria_hash"),
                        "criteria_version": version,
                        "human_approver": human,
+                       "decision_id": decision_id,
                        "human_approved": human_approved if approve else None}
     task["criteria_version"] = version
     task["criteria_hash"] = state.get("criteria_hash")
@@ -648,21 +1090,31 @@ def accept_task(state, task_id, verifier_id, approve, reason="",
     return task
 
 
-def new_state(budget_limit=0, criteria=None):
+def new_state(budget_limit=0, criteria=None, admin_id="admin"):
     criteria = list(criteria or [])
-    return {
+    state = {
         "tasks": {}, "agents": {}, "idempotency": {},
+        "decisions": {}, "human_decisions": {},
         "budget_limit": budget_limit, "budget_used": 0,
         "criteria": criteria, "criteria_hash": _hash(criteria),
         "criteria_version": 1,
         "criteria_binding": _criteria_binding(criteria, 1),
     }
+    ensure_admin(state, admin_id)
+    return state
 
 
 class InvariantMachine:
-    def __init__(self, state=None, clock=time.time):
-        self.state = state if state is not None else new_state()
+    def __init__(self, state=None, clock=time.time, admin_id="admin",
+                 artifact_base=None):
+        self.state = state if state is not None else new_state(
+            admin_id=admin_id)
         self.clock = clock
+        self.artifact_base = artifact_base
+        # Admin authority is bootstrapped only at init (REV010-005).
+        self.admin_id = ensure_admin(self.state, admin_id)
+        self.state.setdefault("decisions", {})
+        self.state.setdefault("human_decisions", {})
 
     # -- persistence (I07/I08/I09 survive restart) -------------------------
     def to_dict(self):
@@ -702,8 +1154,13 @@ class InvariantMachine:
             raise InvariantError("I05", f"task {t['id']} is cancelled (terminal)")
 
     # -- transitions ----------------------------------------------------------
-    def register_agent(self, agent_id, aliases=(), role=None):
-        return register_principal(self.state, agent_id, aliases, role)
+    def register_agent(self, agent_id, aliases=(), role=None,
+                       authority=None):
+        return register_principal(self.state, agent_id, aliases, role,
+                                  authority=authority)
+
+    def revoke_agent(self, agent_id, authority=None):
+        return revoke_principal(self.state, agent_id, authority=authority)
 
     def _require_registered(self, agent_id, roles=None):
         return _registered_role(self.state, agent_id, roles)
@@ -774,6 +1231,16 @@ class InvariantMachine:
                 "I09", "criteria-change reviewer cannot make work under "
                        "the criteria they reviewed (IV-007)")
         self._check_deps(t)
+        # REV012-001: a corrupted dependency artifact invalidates
+        # dependents before work even starts on them.
+        for dep_id in t["deps"]:
+            dep = self.state["tasks"][dep_id]
+            failure = artifact_failure(dep.get("output"),
+                                       self.artifact_base)
+            if failure:
+                raise InvariantError(
+                    "I02", f"dependency {dep_id} artifact invalidated: "
+                           f"{failure}")
         now = self.clock()
         status = t["status"]
         expired = status == "running" and t.get("lease_expires") is not None \
@@ -818,6 +1285,10 @@ class InvariantMachine:
                                  t.get("maker_identities") or ())
         if _norm(agent_id) not in maker:
             raise InvariantError("I04", "only assignee may complete")
+        assignee_info = self.state.get("agents", {}).get(
+            _canon(self.state, t.get("assignee") or ""))
+        if isinstance(assignee_info, dict) and assignee_info.get("revoked"):
+            raise InvariantError("I04", "revoked maker cannot complete")
         exp = t.get("lease_expires")
         if exp is not None and (isinstance(exp, bool)
                                 or not isinstance(exp, (int, float))
@@ -852,6 +1323,12 @@ class InvariantMachine:
         probe = dict(t, output_hash=_hash(output),
                      completed_lease_generation=t.get("lease_generation"))
         stamped = _stamp_evidence(self.state, probe, list(evidence))
+        # REV012-001/002: declared artifact identity must match the
+        # actual bytes at complete; summary linkage must match the
+        # dependency artifact. Failure leaves the attempt untouched.
+        validate_task_artifacts(self.state, t, output=output,
+                                evidence=stamped,
+                                artifact_base=self.artifact_base)
         t["output"] = copy.deepcopy(output)
         t["output_hash"] = probe["output_hash"]
         t["completed_lease_generation"] = t.get("lease_generation")
@@ -872,6 +1349,7 @@ class InvariantMachine:
 
     def verify(self, task_id, verifier_id, approve, reason="", **binding):
         """Delegates to the authoritative atomic accept_task (REV008)."""
+        binding["artifact_base"] = self.artifact_base
         task = accept_task(self.state, task_id, verifier_id, approve,
                            reason=reason, **binding)
         return copy.deepcopy(task)
@@ -894,6 +1372,10 @@ class InvariantMachine:
             raise InvariantError("I02", "evidence must be a non-empty list of objects")
         stamped = _stamp_evidence(self.state, t, evidence,
                                   preserve_criteria=True)
+        validate_task_artifacts(self.state, t,
+                                evidence=list(t.get("evidence") or [])
+                                + stamped,
+                                artifact_base=self.artifact_base)
         t.setdefault("evidence", []).extend(stamped)
         t["evidence_generation"] = t.get("evidence_generation", 0) + 1
         # REV009-005: fresh evidence obsoletes any prior criteria decision.
@@ -1005,10 +1487,12 @@ class InvariantMachine:
         return self.state["criteria_version"]
 
     def check(self, now=None):
-        return check_state(self.state, now=self.clock() if now is None else now)
+        return check_state(self.state,
+                           now=self.clock() if now is None else now,
+                           artifact_base=self.artifact_base)
 
 
-def check_state(state, now=None):
+def check_state(state, now=None, artifact_base=None):
     """Pure invariant audit over a state dict; returns [(code, message)]."""
     now = time.time() if now is None else now
     v = []
@@ -1071,6 +1555,44 @@ def check_state(state, now=None):
                         or identity_closure(state, human) & maker:
                     v.append(("I01", f"{tid} verified without independent "
                                      "human acceptance"))
+            # REV010-004: independently persisted unique decision record
+            # (and human-decision record when required) bound to this
+            # exact snapshot must exist; a verdict alone is not a record.
+            decision_id = verdict.get("decision_id")
+            decisions = state.get("decisions") or {}
+            record = decisions.get(decision_id) \
+                if isinstance(decisions, dict) else None
+            if not isinstance(decision_id, str) or not decision_id.strip() \
+                    or not isinstance(record, dict) \
+                    or record.get("task_id") != tid \
+                    or record.get("contract_id") != t.get("contract_id") \
+                    or record.get("output_hash") != t.get("output_hash") \
+                    or record.get("attempt") != t.get("attempts") \
+                    or record.get("lease_generation") \
+                    != t.get("completed_lease_generation") \
+                    or record.get("evidence_generation") \
+                    != t.get("evidence_generation", 0) \
+                    or record.get("criteria_hash") \
+                    != state.get("criteria_hash") \
+                    or record.get("criteria_version") \
+                    != state.get("criteria_version", 1) \
+                    or record.get("approve") is not True:
+                v.append(("I02", f"{tid} verified without a persisted "
+                                 "unique decision record bound to the "
+                                 "full snapshot (REV010-004)"))
+            if t.get("human_approval_required"):
+                human_records = state.get("human_decisions") or {}
+                hrec = human_records.get(decision_id) \
+                    if isinstance(human_records, dict) else None
+                if not isinstance(hrec, dict) \
+                        or hrec.get("human") != verdict.get("human_approver") \
+                        or hrec.get("task_id") != tid \
+                        or hrec.get("output_hash") != t.get("output_hash") \
+                        or hrec.get("evidence_generation") \
+                        != t.get("evidence_generation", 0):
+                    v.append(("I01", f"{tid} verified without a persisted "
+                                     "unique human-decision record "
+                                     "(REV010-004)"))
             # evidence completeness: chain-only engine tasks carry no task
             # evidence; those are audited via the anchored chain instead.
             if t.get("evidence") is not None and "evidence" in t \
@@ -1085,6 +1607,15 @@ def check_state(state, now=None):
         if status in ("done", "verified") and t.get("output") is not None \
                 and _hash(t["output"]) != t.get("output_hash"):
             v.append(("I02", f"{tid} output hash mismatch"))
+        # REV012-001: post-verification artifact modification is
+        # audit-visible on reload/audit.
+        if status in ("done", "verified"):
+            try:
+                validate_task_artifacts(state, t,
+                                        artifact_base=artifact_base)
+            except InvariantError as e:
+                v.append(("I02", f"{tid} artifact identity audit failed: "
+                                 f"{e}"))
         # I03
         if status in ("running", "done", "verified"):
             for d in t.get("deps", []):
@@ -1114,6 +1645,14 @@ def check_state(state, now=None):
                 e.get("dependency_mode") == "real" and not execution_failure(e)
                 for e in t.get("evidence", []) if isinstance(e, dict)):
             v.append(("I10", f"{tid} real requirement met only by mock"))
+    seen_decisions = {}
+    for t in tasks.values():
+        did = (t.get("verdict") or {}).get("decision_id")
+        if did:
+            if did in seen_decisions and seen_decisions[did] != t.get("id"):
+                v.append(("I02", f"decision_id {did!r} reused across "
+                                 f"{seen_decisions[did]} and {t.get('id')}"))
+            seen_decisions[did] = t.get("id")
     # I07
     for k in ("budget_used", "budget_limit"):
         val = state.get(k, 0)

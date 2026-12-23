@@ -7,7 +7,7 @@ SPECS=[{"id":"a","title":"A","role":"engineering"},{"id":"b","title":"B","role":
 class EngineTests(unittest.TestCase):
  def setUp(self):
   self.d=tempfile.TemporaryDirectory(); p=pathlib.Path(self.d.name)
-  self.e=Engine(p/"s.json",p/"ev.jsonl"); self.e.register_agent("ver1",role="verifier"); self.e.register_agent("eng1",role="engineering")
+  self.e=Engine(p/"s.json",p/"ev.jsonl"); self.e.register_agent("ver1",role="verifier",authority="admin"); self.e.register_agent("eng1",role="engineering")
   [self.e.register_agent(f"eng{i}",role="engineering") for i in range(8)]
   self.e.submit_workflow("w",SPECS)
  def tearDown(self): self.d.cleanup()

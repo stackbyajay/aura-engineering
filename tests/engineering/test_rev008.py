@@ -5,7 +5,7 @@
 failure not verified; 006 contradictory human-approval flags; plus mock
 subclass provider, tampered criteria-version audit, mutation classification.
 """
-import copy, json, pathlib, sys, tempfile, unittest
+import copy, json, pathlib, sys, tempfile, unittest, uuid
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src")); sys.path.insert(0, str(ROOT / "tools/engineering"))
 sys.path.insert(0, str(ROOT / "tests/engineering"))
@@ -21,11 +21,15 @@ PASS_EV = [{"result": "PASS", "dependency_mode": "real", "command": "make test",
 def bind_task(t):
     return dict(expected_task_id=t["id"], expected_contract_id=t["contract_id"],
                 expected_output_hash=t["output_hash"], expected_attempt=t["attempts"],
-                expected_lease_generation=t["completed_lease_generation"])
+                expected_lease_generation=t["completed_lease_generation"],
+                expected_criteria_hash=t.get("criteria_hash"),
+                expected_criteria_version=t.get("criteria_version"),
+                expected_evidence_generation=t.get("evidence_generation", 0),
+                decision_id=uuid.uuid4().hex)
 
 def imachine(**kw):
     m = InvariantMachine(new_state(criteria=["tests pass"]), **kw)
-    m.register_agent("ver", role="verifier"); m.register_agent("human1", role="human"); m.register_agent("maker", role="dev")
+    m.register_agent("ver", role="verifier",authority="admin"); m.register_agent("human1", role="human",authority="admin"); m.register_agent("maker", role="dev")
     return m
 
 def idone(m, output=None, evidence=None, **submit_kw):
@@ -38,7 +42,7 @@ def idone(m, output=None, evidence=None, **submit_kw):
 
 def engine(d, specs=None):
     e = Engine(f"{d}/s.json", f"{d}/ev.jsonl")
-    e.register_agent("ver", role="verifier"); e.register_agent("human1", role="human"); e.register_agent("maker", role="dev")
+    e.register_agent("ver", role="verifier",authority="admin"); e.register_agent("human1", role="human",authority="admin"); e.register_agent("maker", role="dev")
     e.submit_workflow("w", specs or [{"id": "a", "title": "A", "role": "dev"}])
     return e
 
@@ -53,13 +57,13 @@ class Rev008(unittest.TestCase):
     def test_001_alias_collision_registration_rejected(self):
         m = imachine(); m.register_agent("maker", aliases=["shared"])
         with self.assertRaises(InvariantError):
-            m.register_agent("ver2", aliases=["shared"], role="verifier")
+            m.register_agent("ver2", aliases=["shared"], role="verifier",authority="admin")
         with self.assertRaises(InvariantError):
-            m.register_agent("shared", role="verifier")
+            m.register_agent("shared", role="verifier",authority="admin")
         with tempfile.TemporaryDirectory() as d:
             e = engine(d); e.register_agent("maker", aliases=["shared"])
             with self.assertRaises(EngineError):
-                e.register_agent("ver2", aliases=["shared"], role="verifier")
+                e.register_agent("ver2", aliases=["shared"], role="verifier",authority="admin")
 
     def test_001_posthoc_alias_of_maker_cannot_verify(self):
         # IV-005: maker is registered; a later verifier claiming the
@@ -67,7 +71,7 @@ class Rev008(unittest.TestCase):
         # tampered registry still cannot verify (closure check).
         m = imachine(); t = idone(m)
         with self.assertRaises(InvariantError):
-            m.register_agent("sneaky", aliases=["maker"], role="verifier")
+            m.register_agent("sneaky", aliases=["maker"], role="verifier",authority="admin")
         m.state["agents"]["sneaky"] = {"aliases": ["maker"], "role": "verifier"}
         with self.assertRaises(InvariantError):
             m.verify("t", "sneaky", True, **bind_task(t))
@@ -76,7 +80,7 @@ class Rev008(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             e = engine(d); t = edone(e)
             with self.assertRaises(EngineError):
-                e.register_agent("sneaky", aliases=["maker"], role="verifier")
+                e.register_agent("sneaky", aliases=["maker"], role="verifier",authority="admin")
 
     def test_001_tampered_registry_collision_audited(self):
         m = imachine(); t = idone(m)
@@ -89,7 +93,7 @@ class Rev008(unittest.TestCase):
     def test_002_binding_always_required_identical_retry(self):
         now = [1000.0]
         m = InvariantMachine(new_state(criteria=["c"]), clock=lambda: now[0])
-        m.register_agent("ver", role="verifier"); m.register_agent("maker", role="dev")
+        m.register_agent("ver", role="verifier",authority="admin"); m.register_agent("maker", role="dev")
         m.submit("t", "dev")
         c1 = m.claim("t", "maker", "dev", lease_seconds=10)
         now[0] += 11  # lease expires; retry produces identical output
@@ -150,7 +154,7 @@ class Rev008(unittest.TestCase):
     def test_004_expired_worker_old_generation_same_identity(self):
         now = [1000.0]
         m = InvariantMachine(new_state(criteria=["c"]), clock=lambda: now[0])
-        m.register_agent("ver", role="verifier"); m.register_agent("maker", role="dev"); m.submit("t", "dev")
+        m.register_agent("ver", role="verifier",authority="admin"); m.register_agent("maker", role="dev"); m.submit("t", "dev")
         c1 = m.claim("t", "maker", "dev", lease_seconds=10)
         now[0] += 11
         c2 = m.claim("t", "maker", "dev")  # reassigned to SAME identity
@@ -294,8 +298,9 @@ class Rev008(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             root = pathlib.Path(d); (root / "mod.py").write_text(
                 "def f():\n    return True\n")
-            def mut(mid, old, new, probe='from mod import f\nassert f(), "PROBE_ASSERT:f must hold"\n', file="mod.py"):
-                return {"id": mid, "file": file, "old": old, "new": new, "probe": probe}
+            def mut(mid, old, new, probe=None, file="mod.py"):
+                return {"id": mid, "file": file, "old": old, "new": new,
+                        "probe": probe or f'from mod import f\nassert f(), "PROBE_ASSERT:{mid}"\n'}
             cases = [
                 mut("killed", "return True", "return False"),
                 mut("survived", "return True", "return True"),

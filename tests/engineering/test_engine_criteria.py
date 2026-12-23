@@ -21,8 +21,8 @@ class EngineCriteriaCycle(unittest.TestCase):
         self.sp, self.ep = p / "s.json", p / "ev.jsonl"
         e = self.e = Engine(self.sp, self.ep)
         e.register_agent("maker", role="engineering")
-        e.register_agent("ver", role="verifier")
-        e.register_agent("critrev", role="reviewer")
+        e.register_agent("ver", role="verifier",authority="admin")
+        e.register_agent("critrev", role="reviewer",authority="admin")
         e.submit_workflow("w", [{"id": "a", "title": "A", "role": "engineering",
                                  "requires_real": True}])
         c = e.claim("w:a", "maker", "engineering")

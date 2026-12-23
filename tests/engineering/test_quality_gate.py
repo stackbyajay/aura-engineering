@@ -5,11 +5,11 @@ from quality_gate import validate
 
 def base():
     return {"project":"KRI" if False else "PROJ","task_id":"T1","commit":"abc123","verdict":"GO","implementer":"muse","review_required":True,
-      "evidence_generation":1,"review":{"evidence_generation":1,"id":"R1","status":"COMPLETED","decision":"GO","reviewer":"chatgpt","commit":"abc123","project":"PROJ","task_id":"T1","criteria_hash":"crit1"},
-      "approvals":{"evidence_generation":1,"verifier":"ci","approver":"ajay"},
+      "evidence_generation":1,"review":{"evidence_generation":1,"decision_id":"decision-1","id":"R1","status":"COMPLETED","decision":"GO","reviewer":"chatgpt","commit":"abc123","project":"PROJ","task_id":"T1","criteria_hash":"crit1"},
+      "approvals":{"evidence_generation":1,"decision_id":"decision-1","verifier":"ci","approver":"ajay"},
       "claims":[{"id":"C1","status":"PASS","evidence_ids":["E1"],"required_levels":["L2","L4"]}],
-      "evidence":[{"evidence_generation":1,"id":"E1","project":"PROJ","task_id":"T1","command":"make test","commit":"abc123","criteria_hash":"crit1","result":"PASS","exit_code":0,"level":"L2","dependency_mode":"real"},
-                  {"evidence_generation":1,"id":"E2","project":"PROJ","task_id":"T1","command":"make integration","commit":"abc123","criteria_hash":"crit1","result":"PASS","exit_code":0,"level":"L4","dependency_mode":"real"}],
+      "evidence":[{"evidence_generation":1,"id":"E1","project":"PROJ","task_id":"T1","command":"make test","commit":"abc123","criteria_hash":"crit1","result":"PASS","exit_code":0,"success":True,"level":"L2","dependency_mode":"real"},
+                  {"evidence_generation":1,"id":"E2","project":"PROJ","task_id":"T1","command":"make integration","commit":"abc123","criteria_hash":"crit1","result":"PASS","exit_code":0,"success":True,"level":"L4","dependency_mode":"real"}],
       "findings":[],"metrics":{"executed":10,"success_rate_percent":100},
       "execution":{"consecutive_failed_corrections":0,"budget_used":1,"budget_limit":10,"state":"COMPLETE"},
       "acceptance_criteria":{"weakened_during_implementation":False,"hash":"crit1"}}

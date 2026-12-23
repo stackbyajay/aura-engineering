@@ -11,7 +11,7 @@ def main():
     llm=get_llm_for_mode(ExecutionMode.REAL,model=MODEL,timeout=120,retries=1)
     out=pathlib.Path(__file__).resolve().parents[1]/"docs/validation/real-llm-evidence.jsonl"
     with tempfile.TemporaryDirectory() as d:
-        e=Engine(f"{d}/s.json",f"{d}/ev.jsonl"); e.register_agent("independent-verifier",role="verifier")
+        e=Engine(f"{d}/s.json",f"{d}/ev.jsonl"); e.register_agent("independent-verifier",role="verifier",authority="admin")
         ids=e.submit_workflow("real-llm",[{"id":f"t{i}","title":p,"role":"eng"} for i,p in enumerate(PROMPTS)])
         recs=[]
         for i,(tid,p) in enumerate(zip(ids,PROMPTS)):

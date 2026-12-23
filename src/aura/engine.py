@@ -10,15 +10,21 @@ atomic acceptance operation (REV008).
 import copy, fcntl, hashlib, json, math, os, pathlib, tempfile, time, uuid
 
 from .invariants import (InvariantError, InvariantMachine, accept_task,
-                         check_state, identity_closure, register_principal,
+                         artifact_failure, check_state, ensure_admin,
+                         identity_closure, register_principal,
+                         revoke_principal, validate_task_artifacts,
                          _canon, _criteria_binding, _hash, _norm,
                          _registered_role, _stamp_evidence)
 
 class EngineError(Exception): pass
 
-def acceptance_binding(task):
-    """Binding kwargs for verify() from the completed-task snapshot the
-    reviewer actually reviewed (REV008-002: always required)."""
+def acceptance_binding(task, decision_id=None):
+    """Complete binding kwargs for verify() from the completed-task
+    snapshot the reviewer actually reviewed (REV008-002/REV009-005:
+    task/contract/output/attempt/lease/criteria hash+version/evidence
+    generation AND a unique decision_id are always required; the
+    legacy five-field binding fails). A fresh decision_id is minted
+    per call unless the reviewer supplies their own unique id."""
     return {"expected_task_id":task["id"],
             "expected_contract_id":task["contract_id"],
             "expected_output_hash":task["output_hash"],
@@ -26,7 +32,8 @@ def acceptance_binding(task):
             "expected_lease_generation":task["completed_lease_generation"],
             "expected_criteria_hash":task.get("criteria_hash"),
             "expected_criteria_version":task.get("criteria_version"),
-            "expected_evidence_generation":task.get("evidence_generation",0)}
+            "expected_evidence_generation":task.get("evidence_generation",0),
+            "decision_id":decision_id or uuid.uuid4().hex}
 
 class EvidenceLog:
     def __init__(self,path): self.path=pathlib.Path(path); self.path.parent.mkdir(parents=True,exist_ok=True)
@@ -58,11 +65,21 @@ class EvidenceLog:
         return True
 
 class Engine:
-    def __init__(self,state_path,evidence_path):
+    def __init__(self,state_path,evidence_path,admin_id="admin"):
         self.state_path=pathlib.Path(state_path); self.log=EvidenceLog(evidence_path)
         self.state_path.parent.mkdir(parents=True,exist_ok=True)
         self._lock_path=self.state_path.with_suffix(".lock")
+        self._admin_id=admin_id
+        self.artifact_base=self.state_path.parent
+        # REV010-003 multi-stage persistence: an interrupted
+        # transaction (journal present) is recovered deterministically
+        # from the last-known-good backup pair before loading; without
+        # a journal, inconsistency is tamper and fails closed.
+        with open(self._lock_path,"w") as lf:
+            fcntl.flock(lf,fcntl.LOCK_EX)
+            self._recover_journal()
         self.state=self._load()
+        self.admin_id=self.state.get("admin_id") or admin_id
         self._recover()
     def _defaults(self,data):
         data.setdefault("workflows",{}); data.setdefault("agents",{})
@@ -72,6 +89,10 @@ class Engine:
         # so a tampered criteria_version stays audit-visible.
         data.setdefault("criteria_binding",_criteria_binding(data["criteria"],data["criteria_version"]))
         data.setdefault("evidence_anchor",None); data.setdefault("workflow_specs",{})
+        data.setdefault("decisions",{}); data.setdefault("human_decisions",{})
+        # Admin authority bootstrapped only at init (REV010-005).
+        try: ensure_admin(data,getattr(self,"_admin_id","admin"))
+        except InvariantError as e: raise EngineError(str(e)) from e
         for t in data.get("tasks",{}).values():
             t.setdefault("evidence",[]); t.setdefault("lease_generation",0)
             t.setdefault("completed_lease_generation",None)
@@ -110,6 +131,117 @@ class Engine:
         if anchor is None:
             return not self.log.path.exists() or not self.log.path.read_text().strip()
         return self.log.verify_chain(anchor)
+    # --- REV010-003: journal + last-known-good backup pair ----------
+    # Every transaction first persists a backup of the pre-transaction
+    # state+evidence pair and a journal naming it, then records the
+    # intended post-transaction hashes before saving. Combined
+    # failures (directory-sync failure after replace AND rollback
+    # replacement failure) leave the journal behind; restart recovers
+    # deterministically: intended pair present = committed, otherwise
+    # restore the backup pair. No journal + inconsistency = tamper,
+    # fail closed. Both pairs corrupt = fail closed.
+    @property
+    def _journal_path(self):
+        return self.state_path.with_name(self.state_path.name+".journal")
+    @property
+    def _state_backup(self):
+        return self.state_path.with_name(self.state_path.name+".bak")
+    @property
+    def _evidence_backup(self):
+        return self.log.path.with_name(self.log.path.name+".bak")
+    @staticmethod
+    def _sha(data): return hashlib.sha256(data).hexdigest() if data is not None else None
+    def _write_file_atomic(self,path,data):
+        fd,tmp=tempfile.mkstemp(dir=path.parent,suffix=".tmp")
+        try:
+            with os.fdopen(fd,"wb") as f: f.write(data); f.flush(); os.fsync(f.fileno())
+            os.replace(tmp,path)
+            dfd=os.open(path.parent,os.O_RDONLY)
+            try: os.fsync(dfd)
+            finally: os.close(dfd)
+        except BaseException: pathlib.Path(tmp).unlink(missing_ok=True); raise
+    def _pair_consistent(self,state_bytes,ev_bytes):
+        """(state,evidence) byte pair is a committed pair: state parses
+        and its anchor exactly matches the evidence chain (or the
+        initial empty pair with only the bootstrapped admin)."""
+        if state_bytes is None:
+            return ev_bytes is None or not ev_bytes.strip()
+        try: data=json.loads(state_bytes)
+        except (json.JSONDecodeError,UnicodeDecodeError): return False
+        if not isinstance(data,dict) or "tasks" not in data: return False
+        anchor=data.get("evidence_anchor")
+        if anchor is None:
+            agents=data.get("agents") or {}
+            only_admin=all(isinstance(v,dict) and v.get("role")=="admin"
+                           for v in agents.values())
+            return (not data.get("tasks") and not data.get("workflows")
+                    and only_admin
+                    and (ev_bytes is None or not ev_bytes.strip()))
+        if not isinstance(anchor,dict) or not isinstance(anchor.get("count"),int) or isinstance(anchor.get("count"),bool) or not isinstance(anchor.get("head_hash"),str):
+            return False
+        if ev_bytes is None: return False
+        try: entries=[json.loads(l) for l in ev_bytes.decode().splitlines() if l.strip()]
+        except (json.JSONDecodeError,UnicodeDecodeError): return False
+        if len(entries)!=anchor["count"]: return False
+        prev="0"*64
+        for i,e in enumerate(entries,start=1):
+            if not isinstance(e,dict): return False
+            body={k:v for k,v in e.items() if k!="hash"}
+            if e.get("seq")!=i or e.get("prev_hash")!=prev or _hash(body)!=e.get("hash"): return False
+            prev=e["hash"]
+        return prev==anchor["head_hash"]
+    def _begin_journal(self,state_snapshot,ev_snapshot):
+        if state_snapshot is None: self._state_backup.unlink(missing_ok=True)
+        else: self._write_file_atomic(self._state_backup,state_snapshot)
+        if ev_snapshot is None: self._evidence_backup.unlink(missing_ok=True)
+        else: self._write_file_atomic(self._evidence_backup,ev_snapshot)
+        journal={"backup_state_exists":state_snapshot is not None,
+                 "backup_evidence_exists":ev_snapshot is not None,
+                 "backup_state_sha256":self._sha(state_snapshot),
+                 "backup_evidence_sha256":self._sha(ev_snapshot),
+                 "intended_state_sha256":None,
+                 "intended_evidence_sha256":None}
+        self._write_file_atomic(self._journal_path,
+                                json.dumps(journal,sort_keys=True).encode())
+        return journal
+    def _mark_journal_intended(self,journal):
+        intended_state=json.dumps(self.state,indent=2,sort_keys=True).encode()
+        intended_ev=self.log.path.read_bytes() if self.log.path.exists() else None
+        journal=dict(journal,intended_state_sha256=self._sha(intended_state),
+                     intended_evidence_sha256=self._sha(intended_ev))
+        self._write_file_atomic(self._journal_path,
+                                json.dumps(journal,sort_keys=True).encode())
+        return journal
+    def _clear_journal(self):
+        try: self._journal_path.unlink(missing_ok=True)
+        except OSError: pass  # recovery recognises committed/backup pair
+    def _recover_journal(self):
+        if not self._journal_path.exists(): return
+        try: journal=json.loads(self._journal_path.read_text())
+        except (json.JSONDecodeError,UnicodeDecodeError,OSError) as e:
+            raise EngineError(f"transaction journal unreadable, failing closed: {e}") from e
+        state_bytes=self.state_path.read_bytes() if self.state_path.exists() else None
+        ev_bytes=self.log.path.read_bytes() if self.log.path.exists() else None
+        intended=(journal.get("intended_state_sha256"),journal.get("intended_evidence_sha256"))
+        current=(self._sha(state_bytes),self._sha(ev_bytes))
+        backup=(journal.get("backup_state_sha256"),journal.get("backup_evidence_sha256"))
+        if intended[0] is not None and current==intended and self._pair_consistent(state_bytes,ev_bytes):
+            self._clear_journal(); return  # committed before crash
+        if current==backup and self._pair_consistent(state_bytes,ev_bytes):
+            self._clear_journal(); return  # never mutated / rollback done
+        # Interrupted/inconsistent primary: restore last-known-good pair.
+        backup_state=self._state_backup.read_bytes() if self._state_backup.exists() else None
+        backup_ev=self._evidence_backup.read_bytes() if self._evidence_backup.exists() else None
+        if journal.get("backup_state_exists") and backup_state is None: backup_state=b""
+        if journal.get("backup_evidence_exists") and backup_ev is None: backup_ev=b""
+        if (self._sha(backup_state),self._sha(backup_ev))!=backup \
+                or not self._pair_consistent(backup_state,backup_ev):
+            raise EngineError("transaction journal present but backup pair corrupt/missing: failing closed (both pairs invalid)")
+        if backup_state is None: self.state_path.unlink(missing_ok=True)
+        else: self._write_file_atomic(self.state_path,backup_state)
+        if backup_ev is None: self.log.path.unlink(missing_ok=True)
+        else: self._write_file_atomic(self.log.path,backup_ev)
+        self._clear_journal()
     def _reconcile_chain(self):
         """REV009-004/IV-009: commit point is the persisted state+anchor.
         A valid chain tail beyond the anchor is an uncommitted transaction
@@ -122,7 +254,9 @@ class Engine:
         if anchor is None:
             if raw.strip():
                 raise EngineError("evidence log exists without anchor: refusing to re-anchor (tamper/state loss)")
-            if self.state.get("tasks") or self.state.get("workflows") or self.state.get("agents"):
+            agents=self.state.get("agents") or {}
+            only_admin=all(isinstance(v,dict) and v.get("role")=="admin" for v in agents.values())
+            if self.state.get("tasks") or self.state.get("workflows") or not only_admin:
                 raise EngineError("non-empty state without evidence anchor: refusing to bless emptied chain")
             return
         if not isinstance(anchor,dict) or not isinstance(anchor.get("count"),int) or isinstance(anchor.get("count"),bool) or not isinstance(anchor.get("head_hash"),str):
@@ -148,6 +282,7 @@ class Engine:
     def _locked(self,fn):
         with open(self._lock_path,"w") as lf:
             fcntl.flock(lf,fcntl.LOCK_EX)
+            self._recover_journal()
             # reload under lock so concurrent engines see each other's writes
             self.state=self._load() if self.state_path.exists() else self.state
             self._reconcile_chain()
@@ -155,22 +290,32 @@ class Engine:
             ev_snapshot=self.log.path.read_bytes() if self.log.path.exists() else None
             state_snapshot=self.state_path.read_bytes() \
                 if self.state_path.exists() else None
+            # Journal+backup BEFORE any mutation (REV010-003): if the
+            # backup cannot be persisted the transaction does not start.
+            journal=self._begin_journal(state_snapshot,ev_snapshot)
             try:
                 r=fn()
+                self._mark_journal_intended(journal)
                 self._save()
             except InvariantError as e:
-                self._rollback(snapshot,ev_snapshot,state_snapshot)
+                if self._rollback(snapshot,ev_snapshot,state_snapshot):
+                    self._clear_journal()
+                # else journal remains: restart recovers from backup
                 raise EngineError(str(e)) from e
             except BaseException:
-                self._rollback(snapshot,ev_snapshot,state_snapshot)
+                if self._rollback(snapshot,ev_snapshot,state_snapshot):
+                    self._clear_journal()
                 raise
+            self._clear_journal()
             return r
     def _rollback(self,snapshot,ev_snapshot,state_snapshot=None):
         """REV009-004/REV010-003: evidence append + state save are one
         transaction; any failure -- including directory-sync failure
-        AFTER os.replace replaced the state file -- restores BOTH files,
-        so the anchor never ends up ahead of the chain and the Engine
-        can always restart."""
+        AFTER os.replace replaced the state file -- restores BOTH
+        files. Returns True only when both files are byte-identical
+        to the pre-transaction pair; on combined rollback failure the
+        journal is left in place so restart deterministically restores
+        the last-known-good backup pair instead of bricking."""
         self.state=snapshot
         try:
             if state_snapshot is None:
@@ -194,7 +339,10 @@ class Engine:
                     try: os.fsync(f.fileno())
                     except OSError: pass
         except OSError:
-            pass  # recovery on next load reconciles tail beyond anchor
+            pass
+        state_now=self.state_path.read_bytes() if self.state_path.exists() else None
+        ev_now=self.log.path.read_bytes() if self.log.path.exists() else None
+        return state_now==state_snapshot and ev_now==ev_snapshot
     def _append(self,event,agent_id,task_id,detail=None):
         """Append only onto a chain that still matches the state anchor;
         appending onto an emptied/truncated chain would bless the tamper."""
@@ -212,6 +360,7 @@ class Engine:
         # token can never complete the reassigned attempt (REV008-004).
         with open(self._lock_path,"w") as lf:
             fcntl.flock(lf,fcntl.LOCK_EX)
+            self._recover_journal()
             if self.state_path.exists(): self.state=self._load()
             self._reconcile_chain()
             changed=False
@@ -222,22 +371,35 @@ class Engine:
                     t["lease_generation"]=t.get("lease_generation",0)+1; changed=True
                     self._append("recovered","engine",t["id"],{"reason":"lease expired at load","lease_generation":t["lease_generation"]})
             if changed:
-                ev_snapshot=self.log.path.read_bytes() if self.log.path.exists() else None
-                # _append already advanced the log; persist or roll back tail
+                # _append already advanced the log; persist under the
+                # same journal discipline or roll back the tail.
                 try: self._save()
                 except BaseException:
                     self._reconcile_chain(); raise
-            violations=[(c,m) for c,m in check_state(self.state)
+            violations=[(c,m) for c,m in check_state(self.state,artifact_base=self.artifact_base)
                         if not (c=="I04" and "expired" in m)]
             if violations:
                 raise EngineError(f"persisted state violates invariants on load: {violations}")
 
     def _canonical(self,agent_id):
         return _canon(self.state,agent_id)
-    def register_agent(self,agent_id,aliases=(),role=None):
+    def register_agent(self,agent_id,aliases=(),role=None,authority=None):
+        """Ordinary registration for non-privileged roles. Privileged
+        roles (verifier/reviewer/approver/human) require
+        authority=<bootstrapped admin id> (REV010-005); the admin role
+        itself is bootstrapped only at Engine init."""
         def fn():
-            canon=register_principal(self.state,agent_id,aliases,role)
-            self._append("agent_registered",canon,canon,{"aliases":list(self.state["agents"][canon]["aliases"])})
+            canon=register_principal(self.state,agent_id,aliases,role,authority=authority)
+            self._append("agent_registered",canon,canon,{"aliases":list(self.state["agents"][canon]["aliases"]),"role":self.state["agents"][canon].get("role"),"authority":authority})
+            return canon
+        return self._locked(fn)
+    def revoke_agent(self,agent_id,authority=None):
+        """Admin-only revocation (REV010-005): a revoked principal
+        cannot verify/review/approve/claim and cannot be resurrected
+        by re-registration."""
+        def fn():
+            canon=revoke_principal(self.state,agent_id,authority=authority)
+            self._append("agent_revoked",authority,canon,{"revoked":canon})
             return canon
         return self._locked(fn)
     @staticmethod
@@ -340,6 +502,13 @@ class Engine:
             for d in t["deps"]:
                 if self.state["tasks"][d]["status"]!="verified":
                     raise EngineError(f"dependency not verified: {d}")
+                # REV012-001: corrupted dependency artifact invalidates dependents
+                failure=artifact_failure(self.state["tasks"][d].get("output"),self.artifact_base)
+                if not failure:
+                    for _item in self.state["tasks"][d].get("evidence") or []:
+                        failure=artifact_failure(_item,self.artifact_base)
+                        if failure: break
+                if failure: raise EngineError(f"dependency {d} artifact invalidated: {failure}")
             status=t["status"]; expired=False
             if status=="running" and t.get("lease_expires") is not None and isinstance(t["lease_expires"],(int,float)) and math.isfinite(t["lease_expires"]) and t["lease_expires"]<time.time():
                 status="ready"; expired=True
@@ -368,6 +537,8 @@ class Engine:
             raise EngineError("lease generation mismatch: expired/superseded worker")
         maker=identity_closure(self.state,t.get("assignee") or "",t.get("maker_identities") or ())
         if _norm(agent_id) not in maker: raise EngineError("only assignee may act on this attempt")
+        _info=self.state.get("agents",{}).get(_canon(self.state,t.get("assignee") or ""))
+        if isinstance(_info,dict) and _info.get("revoked"): raise EngineError("revoked maker cannot act")
     def heartbeat(self,task_id,agent_id,lease_generation=None,extend_seconds=300):
         if isinstance(extend_seconds,bool) or not isinstance(extend_seconds,(int,float)) or not math.isfinite(extend_seconds) or extend_seconds<=0:
             raise EngineError("extend_seconds must be finite positive")
@@ -392,7 +563,10 @@ class Engine:
             if t.get("rejected_output_hash") is not None and _hash(output)==t["rejected_output_hash"]:
                 raise EngineError("I06: resubmitted output is identical to rejected output (IV-002)")
             probe=dict(t,output_hash=_hash(output),completed_lease_generation=t.get("lease_generation"))
-            try: stamped=_stamp_evidence(self.state,probe,list(evidence))
+            try:
+                stamped=_stamp_evidence(self.state,probe,list(evidence))
+                # REV012-001/002 artifact identity at complete
+                validate_task_artifacts(self.state,t,output=output,evidence=stamped,artifact_base=self.artifact_base)
             except InvariantError as e: raise EngineError(str(e)) from e
             t["output"]=copy.deepcopy(output); t["output_hash"]=probe["output_hash"]
             t["completed_lease_generation"]=t.get("lease_generation")
@@ -413,14 +587,21 @@ class Engine:
             try: chain=self.log.entries()
             except (json.JSONDecodeError,UnicodeDecodeError) as e:
                 raise EngineError(f"evidence chain unreadable: {e}") from e
+            binding["artifact_base"]=self.artifact_base
             t=accept_task(self.state,task_id,verifier_id,approve,reason=reason,
                           evidence_chain=chain,
                           evidence_anchor=self.state.get("evidence_anchor"),
                           require_chain=True,**binding)
-            self._append("verified" if approve else "rejected",t["verdict"]["by"],task_id,
-                         {"reason":reason,"output_hash":t["output_hash"],
-                          "attempt":t["attempts"],
-                          "lease_generation":t["completed_lease_generation"]})
+            decision_id=t["verdict"]["decision_id"]
+            detail={"reason":reason,"output_hash":t["output_hash"],
+                    "attempt":t["attempts"],
+                    "lease_generation":t["completed_lease_generation"],
+                    "decision_id":decision_id,
+                    "decision_record":copy.deepcopy(self.state["decisions"][decision_id])}
+            # REV010-004: human-decision record persisted in state AND chain
+            if decision_id in self.state.get("human_decisions",{}):
+                detail["human_decision_record"]=copy.deepcopy(self.state["human_decisions"][decision_id])
+            self._append("verified" if approve else "rejected",t["verdict"]["by"],task_id,detail)
             return copy.deepcopy(t)
         return self._locked(fn)
     accept=verify
@@ -436,7 +617,7 @@ class Engine:
         def fn():
             before=(self.state.get("criteria_version"),
                     self.state.get("criteria_hash"))
-            version=InvariantMachine(self.state).change_criteria(
+            version=InvariantMachine(self.state,artifact_base=self.artifact_base).change_criteria(
                 new_criteria,reviewed_by=reviewed_by,weakened=weakened,
                 implementer=implementer)
             if (version,self.state.get("criteria_hash"))!=before:
@@ -451,7 +632,7 @@ class Engine:
     def add_evidence(self,task_id,agent_id,evidence):
         def fn():
             before=len(self.state["tasks"].get(task_id,{}).get("evidence") or [])
-            t=InvariantMachine(self.state).add_evidence(task_id,agent_id,evidence)
+            t=InvariantMachine(self.state,artifact_base=self.artifact_base).add_evidence(task_id,agent_id,evidence)
             self._append("evidence_added",t["assignee"],task_id,
                          {"attempt":t["attempts"],
                           "lease_generation":t["completed_lease_generation"],
@@ -461,7 +642,7 @@ class Engine:
         return self._locked(fn)
     def compatibility_review(self,task_id,reviewer_id,reason=""):
         def fn():
-            t=InvariantMachine(self.state).compatibility_review(
+            t=InvariantMachine(self.state,artifact_base=self.artifact_base).compatibility_review(
                 task_id,reviewer_id,reason=reason)
             self._append("compatibility_reviewed",
                          t["compatibility_review"]["by"],task_id,

@@ -14,7 +14,7 @@ GOOD=dict(BAD); GOOD["artifacts"]=[{"name":"fw.bin","size":10,
 
 def team_trial(base):
     t0=time.time(); eng=Engine(pathlib.Path(base)/"s.json",pathlib.Path(base)/"ev.jsonl")
-    eng.register_agent("verifier",role="verifier"); eng.register_agent("engineer",role="engineering")
+    eng.register_agent("verifier",role="verifier",authority="admin"); eng.register_agent("engineer",role="engineering")
     eng.submit_workflow("w",[{"id":"build","title":"manifest","role":"engineering"}],
                         agent_id="orchestrator")
     c=eng.claim("w:build","engineer","engineering")

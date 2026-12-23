@@ -1,5 +1,6 @@
 import copy
 import random
+import uuid
 import sys
 import unittest
 from pathlib import Path
@@ -10,14 +11,14 @@ from aura.invariants import (InvariantError, InvariantMachine, check_state,
                              new_state)
 
 PASS_EV = [{"result": "PASS", "dependency_mode": "real", "command": "make test", "exit_code": 0, "success": True}]
-MOCK_EV = [{"result": "PASS", "dependency_mode": "mock"}]
+MOCK_EV = [{"result": "PASS", "dependency_mode": "mock", "command": "mock run", "exit_code": 0, "success": True}]
 
 
 def machine(budget=100, criteria=("tests pass",)):
     now = [1000.0]
     m = InvariantMachine(new_state(budget_limit=budget, criteria=list(criteria)),
                          clock=lambda: now[0])
-    for _r in ('ver1','checker','chatgpt'): m.register_agent(_r,role='verifier')
+    for _r in ('ver1','checker','chatgpt'): m.register_agent(_r,role='verifier',authority="admin")
     m.register_agent('eng1',role='eng'); m.register_agent('eng2',role='eng')
     m.register_agent('maker',role='dev')
     return m, now
@@ -28,7 +29,11 @@ def bind(m, tid="a"):
     return dict(expected_task_id=t["id"], expected_contract_id=t["contract_id"],
                 expected_output_hash=t["output_hash"],
                 expected_attempt=t["attempts"],
-                expected_lease_generation=t["completed_lease_generation"])
+                expected_lease_generation=t["completed_lease_generation"],
+                expected_criteria_hash=m.state["criteria_hash"],
+                expected_criteria_version=m.state["criteria_version"],
+                expected_evidence_generation=t["evidence_generation"],
+                decision_id=uuid.uuid4().hex)
 
 
 def done_task(m, tid="a", maker="eng1", evidence=PASS_EV, **kw):
@@ -244,9 +249,9 @@ if __name__ == "__main__":
 class TestDEF005I09(unittest.TestCase):
     def test_criteria_change_invalidates_verified_and_rejects_maker(self):
         m=InvariantMachine(new_state(budget_limit=10,criteria=["a"]))
-        m.register_agent("maker",role="dev"); m.register_agent("checker",role="verifier")
+        m.register_agent("maker",role="dev"); m.register_agent("checker",role="verifier",authority="admin")
         m.submit("t1","dev"); c=m.claim("t1","maker","dev")
-        m.complete("t1","maker",{"x":1},evidence=[{"result":"PASS","dependency_mode":"real"}],lease_generation=c["lease_generation"])
+        m.complete("t1","maker",{"x":1},evidence=[{"result":"PASS","dependency_mode":"real","command":"make test","exit_code":0,"success":True}],lease_generation=c["lease_generation"])
         m.verify("t1", "checker", True, **bind(m, "t1"))
         self.assertEqual(m.state["tasks"]["t1"]["status"],"verified")
         with self.assertRaises(InvariantError): m.change_criteria(["b"],reviewed_by="maker")
@@ -261,12 +266,12 @@ class TestI09StaleEvidenceLifecycle(unittest.TestCase):
     def _verified(self):
         m,_=machine()
         m.register_agent("maker",aliases=["maker-alias"])
-        m.register_agent("checker",role="verifier")
+        m.register_agent("checker",role="verifier",authority="admin")
         m.submit("t1","dev"); c=m.claim("t1","maker","dev")
-        m.complete("t1","maker",{"x":1},evidence=[{"result":"PASS","dependency_mode":"real","id":"ev-old"}],lease_generation=c["lease_generation"])
+        m.complete("t1","maker",{"x":1},evidence=[{"result":"PASS","dependency_mode":"real","command":"make test","exit_code":0,"success":True,"id":"ev-old"}],lease_generation=c["lease_generation"])
         m.verify("t1", "checker", False,"bad output", **bind(m, "t1"))
         c=m.claim("t1","maker","dev",reassessment="root cause fixed")
-        m.complete("t1","maker",{"x":2},evidence=[{"result":"PASS","dependency_mode":"real","id":"ev-old"}],lease_generation=c["lease_generation"])
+        m.complete("t1","maker",{"x":2},evidence=[{"result":"PASS","dependency_mode":"real","command":"make test","exit_code":0,"success":True,"id":"ev-old"}],lease_generation=c["lease_generation"])
         m.verify("t1", "checker", True, **bind(m, "t1"))
         self.assertEqual(m.state["tasks"]["t1"]["status"],"verified")
         return m
@@ -281,7 +286,7 @@ class TestI09StaleEvidenceLifecycle(unittest.TestCase):
         with self.assertRaises(InvariantError) as cm:
             m.verify("t1", "checker", True, **bind(m, "t1"))
         self.assertEqual(cm.exception.code,"I09")
-        m.add_evidence("t1","maker",[{"result":"PASS","dependency_mode":"real","id":"ev-old"}])
+        m.add_evidence("t1","maker",[{"result":"PASS","dependency_mode":"real","command":"make test","exit_code":0,"success":True,"id":"ev-old"}])
         with self.assertRaises(InvariantError):
             m.verify("t1", "checker", True, **bind(m, "t1"))
         m=InvariantMachine.from_dict(_json.loads(_json.dumps(m.to_dict())))
@@ -289,6 +294,7 @@ class TestI09StaleEvidenceLifecycle(unittest.TestCase):
         with self.assertRaises(InvariantError):
             m.verify("t1", "checker", True, **bind(m, "t1"))
         m.add_evidence("t1","maker",[{"result":"PASS","dependency_mode":"real","id":"ev-new",
+                                       "command":"make test v2","exit_code":0,"success":True,
                                        "criteria_hash":m.state["criteria_hash"]}])
         m.verify("t1", "checker", True, **bind(m, "t1"))
         self.assertEqual(m.state["tasks"]["t1"]["status"],"verified")
@@ -308,9 +314,9 @@ class TestI09StaleEvidenceLifecycle(unittest.TestCase):
         with self.assertRaises(InvariantError):
             m.verify("t1", "checker", True, **bind(m, "t1"))
     def test_done_task_evidence_stale_after_change(self):
-        m,_=machine(); m.register_agent("maker",role="dev"); m.register_agent("checker",role="verifier")
+        m,_=machine(); m.register_agent("maker",role="dev"); m.register_agent("checker",role="verifier",authority="admin")
         m.submit("t1","dev"); c=m.claim("t1","maker","dev")
-        m.complete("t1","maker",{"x":1},evidence=[{"result":"PASS","dependency_mode":"real"}],lease_generation=c["lease_generation"])
+        m.complete("t1","maker",{"x":1},evidence=[{"result":"PASS","dependency_mode":"real","command":"make test","exit_code":0,"success":True}],lease_generation=c["lease_generation"])
         m.change_criteria(["other"],reviewed_by="checker")
         with self.assertRaises(InvariantError) as cm:
             m.verify("t1", "checker", True, **bind(m, "t1"))

@@ -1,13 +1,13 @@
-import sys,unittest,pathlib,tempfile,json
+import sys,unittest,pathlib,tempfile,json,uuid
 ROOT=pathlib.Path(__file__).resolve().parents[2];sys.path.insert(0,str(ROOT/"src"));sys.path.insert(0,str(ROOT/"tools/engineering"))
 from aura.invariants import InvariantMachine,InvariantError,new_state
 from aura.engine import Engine,EngineError,acceptance_binding
 from aura.llm import LLMWorker
 from quality_gate import validate
 def bind(m,tid="t"):
- t=m.state["tasks"][tid];return dict(expected_task_id=t["id"],expected_contract_id=t["contract_id"],expected_output_hash=t["output_hash"],expected_attempt=t["attempts"],expected_lease_generation=t["completed_lease_generation"])
+ t=m.state["tasks"][tid];return dict(expected_task_id=t["id"],expected_contract_id=t["contract_id"],expected_output_hash=t["output_hash"],expected_attempt=t["attempts"],expected_lease_generation=t["completed_lease_generation"],expected_criteria_hash=m.state["criteria_hash"],expected_criteria_version=m.state["criteria_version"],expected_evidence_generation=t["evidence_generation"],decision_id=uuid.uuid4().hex)
 def done(m):
- m.register_agent("ver",role="verifier");m.register_agent("maker",role="dev");m.submit("t","dev");c=m.claim("t","maker","dev");m.complete("t","maker",{"v":1},evidence=[{"result":"PASS","dependency_mode":"real"}],lease_generation=c["lease_generation"]);return m
+ m.register_agent("ver",role="verifier",authority="admin");m.register_agent("maker",role="dev");m.submit("t","dev");c=m.claim("t","maker","dev");m.complete("t","maker",{"v":1},evidence=[{"result":"PASS","dependency_mode":"real","command":"make test","exit_code":0,"success":True}],lease_generation=c["lease_generation"]);return m
 class T(unittest.TestCase):
  def test_001_unregistered_and_wrong_role(self):
   m=done(InvariantMachine(new_state()))
@@ -25,7 +25,7 @@ class T(unittest.TestCase):
   m.verify("t","ver",True,**bind(m))
  def test_003_engine_and_001_002(self):
   with tempfile.TemporaryDirectory() as d:
-   e=Engine(f"{d}/s.json",f"{d}/e.jsonl");e.register_agent("ver",role="verifier");e.register_agent("maker",role="dev");e.submit_workflow("w",[{"id":"a","title":"A","role":"dev"}]);c=e.claim("w:a","maker","dev");done=e.complete("w:a","maker",{"v":2},lease_generation=c["lease_generation"])
+   e=Engine(f"{d}/s.json",f"{d}/e.jsonl");e.register_agent("ver",role="verifier",authority="admin");e.register_agent("maker",role="dev");e.submit_workflow("w",[{"id":"a","title":"A","role":"dev"}]);c=e.claim("w:a","maker","dev");done=e.complete("w:a","maker",{"v":2},lease_generation=c["lease_generation"])
    with self.assertRaises(EngineError):e.verify("w:a","stranger",True,**acceptance_binding(done))
    with self.assertRaises(EngineError):e.verify("w:a","ver","false",**acceptance_binding(done))
    with self.assertRaises(EngineError):e.verify("w:a","ver",True,expected_output_hash="v1hash",expected_attempt=1,expected_lease_generation=done["completed_lease_generation"])

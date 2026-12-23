@@ -11,7 +11,7 @@ STATUSES = {"PASS","FAIL","ERROR","BLOCKED","SKIPPED","NOT_TESTED","TIMED_OUT","
 FRAMEWORK_VERSION = "1.1.0"
 GO_VERDICTS = ("GO", "PASS", "COMPLETE")
 
-def validate(m):
+def validate(m, base_dir=None):
     """Return list of (code, message) violations."""
     v = []
     if not isinstance(m, dict):
@@ -103,21 +103,28 @@ def validate(m):
     # checks cannot be evaded (" go ", "p0", " Mock ", " Muse ")
     def _norm(x): return x.strip().upper() if isinstance(x,str) else x
     def _low(x): return x.strip().lower() if isinstance(x,str) else x
+    # REV010-001: spaced/hyphenated statuses normalise to underscored
+    # form so "NOT TESTED" / "IN PROGRESS" cannot evade failure checks.
+    def _norm_status(x):
+        return "_".join(x.strip().upper().replace("-"," ").split()) if isinstance(x,str) else x
     if isinstance(m.get("verdict"),str): m["verdict"]=_norm(m["verdict"])
     for c in claims:
-        if isinstance(c.get("status"),str): c["status"]=_norm(c["status"])
+        if isinstance(c.get("status"),str): c["status"]=_norm_status(c["status"])
         if isinstance(c.get("kind"),str): c["kind"]=_low(c["kind"])
         if isinstance(c.get("required_levels"),list):
             c["required_levels"]=[_norm(x) for x in c["required_levels"]]
     for e in evidence:
-        for k in ("result","level","integration_level"):
+        for k in ("level","integration_level"):
             if isinstance(e.get(k),str): e[k]=_norm(e[k])
+        if isinstance(e.get("result"),str): e["result"]=_norm_status(e["result"])
+        for k in ("status","execution_status","state"):
+            if isinstance(e.get(k),str): e[k]=_norm_status(e[k])
         if isinstance(e.get("dependency_mode"),str): e["dependency_mode"]=_low(e["dependency_mode"])
     for f in findings:
         if isinstance(f.get("severity"),str): f["severity"]=_norm(f["severity"])
-        if isinstance(f.get("status"),str): f["status"]=_norm(f["status"])
-    if isinstance(review.get("status"),str): review["status"]=_norm(review["status"])
-    if isinstance(execution.get("state"),str): execution["state"]=_norm(execution["state"])
+        if isinstance(f.get("status"),str): f["status"]=_norm_status(f["status"])
+    if isinstance(review.get("status"),str): review["status"]=_norm_status(review["status"])
+    if isinstance(execution.get("state"),str): execution["state"]=_norm_status(execution["state"])
     # ---- GOV-REV-005 remaining-hole hardening (existing registry IDs) ----
     # DEF004: mandatory is True unless explicitly False; null/0/""/[]/non-bool
     # is mandatory (and a type violation), never a silent opt-out.
@@ -459,7 +466,9 @@ def validate(m):
     for c in claims:
         if c.get("status") == "PASS" and _requires_real(c):
             modes = {ev_by_id[e].get("dependency_mode")
-                     for e in (c.get("evidence_ids") or []) if e in ev_by_id}
+                     for e in (c.get("evidence_ids") or []) if e in ev_by_id
+                     and str(ev_by_id[e].get("provider") or "").strip().lower()
+                     not in ("mock", "synthetic")}
             if "real" not in modes:
                 v.append(("F18", f"claim {c.get('id')} requires real but "
                                  f"evidence modes are {sorted(str(x) for x in modes)}"))
@@ -700,21 +709,39 @@ def validate(m):
                     "UNVERIFIED", "SKIPPED", "NOT_RUN", "PENDING",
                     "RUNNING", "QUEUED", "IN_PROGRESS", "WAITING",
                     "UNKNOWN", "INCOMPLETE"}
-    def _exec_failed(rec):
+    _PASS_STATES = {"PASS", "PASSED", "SUCCESS", "OK", "COMPLETED"}
+    def _exec_failed(rec, require_identity=True):
         if not isinstance(rec, dict): return "not an object"
         if rec.get("error"): return "carries error"
-        if "success" in rec and rec["success"] is not True:
-            return f"success={rec['success']!r} is not boolean true"
-        if "exit_code" in rec:
+        _presents = require_identity and any(k in rec for k in ("command", "exit_code", "success"))
+        if _presents:
+            # REV010-001 strict execution identity: command + exit_code
+            # integer 0 + success boolean true, all required together.
+            if _blank_str(rec.get("command")):
+                return "execution identity incomplete: command missing/blank"
+            if "exit_code" not in rec:
+                return "execution identity incomplete: success/command without exit_code"
             _ec = rec["exit_code"]
             if _ec is None:
                 return "exit_code is null (incomplete, REV010-002)"
             if not isinstance(_ec, int) or isinstance(_ec, bool) or _ec != 0:
                 return f"exit_code={_ec!r} is not integer 0"
+            if rec.get("success") is not True:
+                return f"success={rec.get('success')!r} is not boolean true"
+        if not require_identity:
+            if "success" in rec and rec["success"] is not True:
+                return f"success={rec['success']!r} is not boolean true"
+            if "exit_code" in rec and rec["exit_code"] not in (0,):
+                return f"exit_code={rec['exit_code']!r} is not integer 0"
         for _k in ("status", "result", "state", "execution_status", "verdict"):
             _val = rec.get(_k)
-            if isinstance(_val, str) and _val.strip().upper() in _FAIL_STATES:
+            if _k in rec and not isinstance(_val, str):
+                return f"{_k}={_val!r} is not a valid execution status"
+            _normed = _norm_status(_val) if isinstance(_val, str) else None
+            if _normed in _FAIL_STATES:
                 return f"{_k}={_val!r} is a failure/not-tested state"
+            if _presents and _k in rec and _normed not in _PASS_STATES:
+                return f"{_k}={_val!r} is not a normalised pass state"
         return None
     for _e in evidence:
         if _e.get("result") == "PASS":
@@ -723,8 +750,8 @@ def validate(m):
             _why = _exec_failed(_probe)
             if _why:
                 v.append(("REV009-002", f"PASS evidence {_e.get('id')} is a failed/not-tested execution: {_why}"))
-    if GO and _exec_failed(execution):
-        v.append(("REV009-002", f"GO with failed/not-tested execution: {_exec_failed(execution)}"))
+    if GO and _exec_failed(execution, require_identity=False):
+        v.append(("REV009-002", f"GO with failed/not-tested execution: {_exec_failed(execution, require_identity=False)}"))
     # REV009-005/REV010-001/004: every decision (review, human,
     # compatibility/criteria) binds to the CURRENT evidence generation
     # and criteria snapshot. Stripping generations does not evade: a GO
@@ -836,6 +863,101 @@ def validate(m):
             v.append(("IV-016", f"duplicate finding id {_f.get('id')}"))
         _seen_f.add(_f.get("id"))
 
+    # ---- GOV-EVIDENCE-011 (REV010-001/002/004, REV012-001/002) ----
+    # Unique decision identity: GO requires a decision_id on the
+    # review; required human approval requires the human decision
+    # record identity (approvals.decision_id / human_decision_id),
+    # agreeing with the review decision when both are declared.
+    if GO or review.get("status") == "COMPLETED":
+        _rid = review.get("decision_id")
+        if not (isinstance(_rid, str) and _rid.strip()):
+            v.append(("REV010-004", "GO/completed review without a unique decision_id; decision identity is mandatory"))
+        _human_req11 = any(isinstance(s2, dict) and s2.get("human_approval_required") is True
+                           for s2 in (m, review, approvals))
+        if _human_req11:
+            _hid = approvals.get("human_decision_id") or approvals.get("decision_id") \
+                or review.get("human_decision_id")
+            if not (isinstance(_hid, str) and _hid.strip()):
+                v.append(("REV010-004", "required human approval without a persisted human-decision record id"))
+            elif isinstance(_rid, str) and _rid.strip() and _hid.strip() != _rid.strip() \
+                    and approvals.get("decision_id") is not None \
+                    and str(approvals.get("decision_id")).strip() != _rid.strip():
+                v.append(("REV010-004", "human decision_id disagrees with review decision_id"))
+    # Artifact identity: every declared <prefix>_path + <prefix>_sha256
+    # (and nested path/sha256) must match the actual file bytes;
+    # evidence artifact digest must equal the manifest/output digest;
+    # declared source/analysis digest must match a dependency artifact
+    # digest declared in the manifest.
+    import hashlib as _hl
+    def _decls(rec, _depth=0):
+        if _depth > 20: return
+        if isinstance(rec, dict):
+            if isinstance(rec.get("path"), str) and "sha256" in rec:
+                yield ("artifact", rec["path"], rec.get("sha256"))
+            for _k, _val in rec.items():
+                if isinstance(_k, str) and _k.endswith("_sha256"):
+                    _prefix = _k[:-len("_sha256")]
+                    if rec.get(f"{_prefix}_path") is not None:
+                        yield (_prefix, rec[f"{_prefix}_path"], _val)
+                yield from _decls(_val, _depth + 1)
+        elif isinstance(rec, list):
+            for _item in rec:
+                yield from _decls(_item, _depth + 1)
+    def _digests(rec):
+        _out = {}
+        if isinstance(rec, dict):
+            for _k, _val in rec.items():
+                if isinstance(_k, str) and _k.endswith("_sha256") and isinstance(_val, str):
+                    _out.setdefault(_k[:-len("_sha256")], _val.strip().lower())
+                for _p2, _d2 in _digests(_val).items():
+                    _out.setdefault(_p2, _d2)
+        elif isinstance(rec, list):
+            for _item in rec:
+                for _p2, _d2 in _digests(_item).items():
+                    _out.setdefault(_p2, _d2)
+        return _out
+    for _prefix, _path, _declared in _decls(m):
+        if not isinstance(_path, str) or not _path.strip() \
+                or not isinstance(_declared, str) or len(_declared.strip()) != 64:
+            v.append(("REV012-001", f"malformed artifact declaration {_prefix}_path/{_prefix}_sha256"))
+            continue
+        _fp = Path(_path)
+        if not _fp.is_absolute() and base_dir and not _fp.is_file():
+            _fp = Path(base_dir) / _path
+        if not _fp.is_file():
+            v.append(("REV012-001", f"declared artifact {_path!r} missing; never qualifies"))
+            continue
+        _data = _fp.read_bytes()
+        if not _data:
+            v.append(("REV012-001", f"declared artifact {_path!r} is empty"))
+        elif _hl.sha256(_data).hexdigest() != _declared.strip().lower():
+            v.append(("REV012-002", f"artifact identity mismatch for {_path!r}: declared {_prefix}_sha256 != actual file sha256 (swapped/corrupt)"))
+        elif _path.lower().endswith(".json"):
+            try:
+                json.loads(_data.decode("utf-8"))
+            except Exception as _e:
+                v.append(("REV012-001", f"declared artifact {_path!r} is not valid JSON: {_e}"))
+    _self = {k: v for k, v in _digests(m).items()
+             if k in ("artifact", "summary", "output", "result", "deliverable")}
+    if len(set(_self.values())) > 1:
+        v.append(("REV012-002", f"inconsistent self artifact identities {_self}"))
+    _out_digest = _digests({k: m.get(k) for k in m if k != "evidence"}).get("artifact")
+    for _e in evidence:
+        _ed = _digests(_e).get("artifact")
+        if _ed and _out_digest and _ed != _out_digest:
+            v.append(("REV012-002", f"evidence {_e.get('id')} artifact_sha256 != output artifact_sha256: inconsistent identities"))
+    _dep_digests = set()
+    for _t in (m.get("tasks") or []):
+        if isinstance(_t, dict):
+            _dep_digests |= set(_digests(_t.get("output")).values())
+    for _src in ("source", "analysis", "input", "dependency", "upstream"):
+        _sd = _digests(m).get(_src)
+        # only linkage-check when the manifest carries task outputs to
+        # link against; a bare source digest with tasks present must match
+        if _sd and (m.get("tasks") or []) and _sd not in _dep_digests \
+                and _sd != _out_digest:
+            v.append(("REV012-002", f"declared {_src}_sha256 does not match any dependency artifact digest"))
+
     return v
 
 def main(argv=None):
@@ -846,7 +968,7 @@ def main(argv=None):
         m = json.loads(Path(a.manifest).read_text())
     except Exception as e:
         print(f"ERROR: cannot read manifest: {e}"); return 2
-    violations = validate(m)
+    violations = validate(m, base_dir=str(Path(a.manifest).resolve().parent))
     result = "PASS" if not violations else "FAIL"
     if a.json:
         print(json.dumps({"framework":FRAMEWORK_VERSION,"result":result,

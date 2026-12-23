@@ -33,37 +33,43 @@ BIND = ('t=m.state["tasks"]["a"]\n'
         'expected_contract_id=t["contract_id"],'
         'expected_output_hash=t["output_hash"],'
         'expected_attempt=t["attempts"],'
-        'expected_lease_generation=t["completed_lease_generation"])\n')
+        'expected_lease_generation=t["completed_lease_generation"],'
+        'expected_criteria_hash=m.state["criteria_hash"],'
+        'expected_criteria_version=m.state["criteria_version"],'
+        'expected_evidence_generation=t["evidence_generation"],'
+        'decision_id="mutation-probe-decision")\n')
 
 MUTATIONS = [
     {"id": "M1-I01-self-approval", "file": "src/aura/invariants.py",
      "old": 'if verifier_closure & maker_closure:',
      "new": 'if False and verifier_closure & maker_closure:',
      "probe": INV_PROBE_HEAD + """
-m = InvariantMachine(new_state(budget_limit=10)); m.register_agent("eng1",role="verifier")
+m = InvariantMachine(new_state(budget_limit=10)); m.register_agent("eng1",role="verifier",authority="admin")
 m.submit("a", "verifier"); c=m.claim("a", "eng1", "verifier")
-m.complete("a", "eng1", {"x": 1}, evidence=[{"result": "PASS","dependency_mode":"real"}],
+m.complete("a", "eng1", {"x": 1}, evidence=[{"result": "PASS","dependency_mode":"real","command":"make test","exit_code":0,"success":True}],
            lease_generation=c["lease_generation"])
 """ + BIND + """
 try:
     m.verify("a", "eng1", True, **bind)
-    raise AssertionError("PROBE_ASSERT:self-approval allowed")
+    raise AssertionError("PROBE_ASSERT:M1-I01-self-approval")
 except InvariantError:
     pass
 """},
     {"id": "M2-I10-mock-as-real", "file": "src/aura/invariants.py",
-     "old": 'if not any(e.get("dependency_mode") == "real" for e in pool):',
-     "new": 'if any(e.get("dependency_mode") == "real" for e in pool):',
+     "old": 'and e["dependency_mode"].strip().lower() == "real"\n'
+            '                           and _provider_norm(e) not in ("mock", "synthetic")',
+     "new": 'and e["dependency_mode"].strip().lower() != "real"\n'
+            '                           and _provider_norm(e) not in ("mock", "synthetic")',
      "probe": INV_PROBE_HEAD + """
-m = InvariantMachine(new_state(budget_limit=10)); m.register_agent("ver1",role="verifier"); m.register_agent("eng1",role="eng")
+m = InvariantMachine(new_state(budget_limit=10)); m.register_agent("ver1",role="verifier",authority="admin"); m.register_agent("eng1",role="eng")
 m.submit("a", "eng", requires_real=True); c=m.claim("a", "eng1", "eng")
 m.complete("a", "eng1", {"x": 1},
-           evidence=[{"result": "PASS", "dependency_mode": "mock", "exit_code": 0, "success": True}],
+           evidence=[{"result": "PASS", "dependency_mode": "mock", "command": "make test", "exit_code": 0, "success": True}],
            lease_generation=c["lease_generation"])
 """ + BIND + """
 try:
     m.verify("a", "ver1", True, **bind)
-    raise AssertionError("PROBE_ASSERT:mock satisfied real")
+    raise AssertionError("PROBE_ASSERT:M2-I10-mock-as-real")
 except InvariantError:
     pass
 """},
@@ -73,7 +79,7 @@ except InvariantError:
      "probe": INV_PROBE_HEAD + """
 m = InvariantMachine(new_state(budget_limit=5))
 try:
-    m.spend(6); raise AssertionError("PROBE_ASSERT:overspend allowed")
+    m.spend(6); raise AssertionError("PROBE_ASSERT:M3-I07-budget")
 except InvariantError:
     pass
 """},
@@ -84,7 +90,7 @@ except InvariantError:
 m = InvariantMachine(new_state(budget_limit=10))
 m.register_agent("eng1",role="eng"); m.submit("a", "eng"); m.submit("b", "eng", deps=["a"])
 try:
-    m.claim("b", "eng1", "eng"); raise AssertionError("PROBE_ASSERT:unverified dep allowed")
+    m.claim("b", "eng1", "eng"); raise AssertionError("PROBE_ASSERT:M4-I03-dependency")
 except InvariantError:
     pass
 """},
@@ -98,7 +104,7 @@ m.register_agent("eng1",role="eng"); m.submit("a", "eng"); c=m.claim("a", "eng1"
 now[0] = 2000.0
 try:
     m.complete("a", "eng1", {"x": 1}, lease_generation=c["lease_generation"])
-    raise AssertionError("PROBE_ASSERT:expired lease completed")
+    raise AssertionError("PROBE_ASSERT:M5-I04-lease-expiry")
 except InvariantError:
     pass
 """},
@@ -110,7 +116,7 @@ m = InvariantMachine(new_state(budget_limit=10))
 m.submit("a", "eng", idempotency_key="k1")
 try:
     m.submit("b", "eng", idempotency_key="k1")
-    raise AssertionError("PROBE_ASSERT:key reuse with other payload allowed")
+    raise AssertionError("PROBE_ASSERT:M6-I08-idempotency")
 except InvariantError:
     pass
 """},
@@ -132,7 +138,7 @@ m = {"commit": "c1", "verdict": "GO", "implementer": "muse",
                    "accepted_by": "muse-dev"}],
      "metrics": {}, "execution": {}, "acceptance_criteria": {}}
 codes = {c for c, _ in validate(m)}
-assert "F08" in codes, f"PROBE_ASSERT:alias accepted_by not flagged: {codes}"
+assert "F08" in codes, "PROBE_ASSERT:M7-F08-gate-self-approval"
 """},
     {"id": "M8-F18-gate-mock-real", "file": "tools/engineering/quality_gate.py",
      "old": 'if "real" not in modes:',
@@ -147,7 +153,7 @@ m = {"commit": "c1", "verdict": "CONDITIONAL GO", "implementer": "muse",
      "findings": [], "metrics": {}, "execution": {},
      "acceptance_criteria": {}}
 codes = {c for c, _ in validate(m)}
-assert "F18" in codes, f"PROBE_ASSERT:mock-as-real not flagged: {codes}"
+assert "F18" in codes, "PROBE_ASSERT:M8-F18-gate-mock-real"
 """},
 ]
 
@@ -155,19 +161,24 @@ assert "F18" in codes, f"PROBE_ASSERT:mock-as-real not flagged: {codes}"
 _PROBE_WRAPPER = """
 import sys, traceback
 src = open(sys.argv[1]).read()
+expected = sys.argv[2] if len(sys.argv) > 2 else ""
 try:
     exec(compile(src, "<probe>", "exec"), {"__name__": "__main__"})
 except AssertionError as _e:
-    # REV010-005: only the probe's own marked assertion counts as a
-    # killed mutant; an unrelated assertion inside mutant/probe setup
+    # REV010-006: KILLED only when the marker EQUALS this mutant's
+    # expected probe id (PROBE_ASSERT:<expected>, optionally with a
+    # ":detail" suffix). PROBE_ASSERT:wrong or any unrelated assertion
     # is a harness ERROR, never KILLED.
     traceback.print_exc()
-    sys.exit(42 if str(_e).startswith("PROBE_ASSERT:") else 43)
+    _msg = str(_e).strip()
+    _want = "PROBE_ASSERT:" + expected
+    sys.exit(42 if expected and (_msg == _want or _msg.startswith(_want + ":"))
+             else 43)
 except BaseException:
     traceback.print_exc(); sys.exit(43)
 """
 
-def run_probe(module_name, source, probe, tmp, timeout=30):
+def run_probe(module_name, source, probe, tmp, timeout=30, expected_marker=None):
     """Return (kind, detail): kind in PASS/ASSERT/TIMEOUT/ERROR.
 
     REV009-006: classification is by exception TYPE via a wrapper exit
@@ -180,7 +191,8 @@ def run_probe(module_name, source, probe, tmp, timeout=30):
     wrapper = Path(tmp) / "probe_wrapper.py"
     wrapper.write_text(_PROBE_WRAPPER)
     try:
-        r = subprocess.run([sys.executable, str(wrapper), str(script)],
+        r = subprocess.run([sys.executable, str(wrapper), str(script),
+                            expected_marker or ""],
                            cwd=tmp, capture_output=True, text=True,
                            timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -240,7 +252,9 @@ def run(root=ROOT, mutations=None, timeout=30):
             module = src_path.stem
             with tempfile.TemporaryDirectory() as tmp:
                 kind, out = run_probe(module, source, mut["probe"], tmp,
-                                      timeout=timeout)
+                                      timeout=timeout,
+                                      expected_marker=mut.get("probe_id")
+                                      or mut.get("id"))
             if kind == "TIMEOUT":
                 results.append(_result(mut, "TIMEOUT", "original_timeout",
                                        out, False))
@@ -251,7 +265,9 @@ def run(root=ROOT, mutations=None, timeout=30):
                 continue
             with tempfile.TemporaryDirectory() as tmp:
                 kind, out = run_probe(module, mutant, mut["probe"], tmp,
-                                      timeout=timeout)
+                                      timeout=timeout,
+                                      expected_marker=mut.get("probe_id")
+                                      or mut.get("id"))
             if kind == "PASS":
                 results.append(_result(mut, "SURVIVED",
                                        "probe_passed_on_mutant", out, True))

@@ -9,7 +9,7 @@ classifier credits RuntimeError containing AssertionError text; 007 existing
 principal role reassigned via ordinary registration; 008 idempotency key
 reuse with different workflow requirements silently returns original.
 """
-import copy, json, pathlib, sys, tempfile, unittest
+import copy, json, pathlib, sys, tempfile, unittest, uuid
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src")); sys.path.insert(0, str(ROOT / "tools/engineering"))
 sys.path.insert(0, str(ROOT / "tests/engineering")); sys.path.insert(0, str(ROOT / "scripts"))
@@ -24,12 +24,16 @@ PASS_EV = [{"result": "PASS", "dependency_mode": "real", "command": "make test",
 def bind_task(t):
     return dict(expected_task_id=t["id"], expected_contract_id=t["contract_id"],
                 expected_output_hash=t["output_hash"], expected_attempt=t["attempts"],
-                expected_lease_generation=t["completed_lease_generation"])
+                expected_lease_generation=t["completed_lease_generation"],
+                expected_criteria_hash=t.get("criteria_hash"),
+                expected_criteria_version=t.get("criteria_version"),
+                expected_evidence_generation=t.get("evidence_generation", 0),
+                decision_id=uuid.uuid4().hex)
 
 def imachine():
     m = InvariantMachine(new_state(criteria=["tests pass"]))
-    m.register_agent("ver", role="verifier"); m.register_agent("human1", role="human")
-    m.register_agent("critrev", role="reviewer"); m.register_agent("maker", role="dev")
+    m.register_agent("ver", role="verifier",authority="admin"); m.register_agent("human1", role="human",authority="admin")
+    m.register_agent("critrev", role="reviewer",authority="admin"); m.register_agent("maker", role="dev")
     return m
 
 def idone(m, tid="t", output=None, evidence=None, **submit_kw):
@@ -42,7 +46,7 @@ def idone(m, tid="t", output=None, evidence=None, **submit_kw):
 
 def engine(d, specs=None):
     e = Engine(f"{d}/s.json", f"{d}/ev.jsonl")
-    e.register_agent("ver", role="verifier"); e.register_agent("human1", role="human"); e.register_agent("maker", role="dev")
+    e.register_agent("ver", role="verifier",authority="admin"); e.register_agent("human1", role="human",authority="admin"); e.register_agent("maker", role="dev")
     e.submit_workflow("w", specs or [{"id": "a", "title": "A", "role": "dev"}])
     return e
 
@@ -126,13 +130,16 @@ class Rev009(unittest.TestCase):
         # positive controls: genuine real success; failed item + genuine item
         m = imachine(); t = idone(m, requires_real=True,
             evidence=[{"result": "PASS", "dependency_mode": "real",
+                       "command": "make test",
                        "success": True, "exit_code": 0, "status": "PASS"}],
-            output={"success": True, "exit_code": 0, "provider": "ollama"})
+            output={"command": "ollama run", "success": True,
+                    "exit_code": 0, "provider": "ollama"})
         m.verify("t", "ver", True, **bind_task(t))
         # REV010-002: failed + successful together never qualifies
         m = imachine(); t = idone(m, requires_real=True, evidence=[
             {"result": "PASS", "dependency_mode": "real", "success": False},
-            {"result": "PASS", "dependency_mode": "real", "success": True,
+            {"result": "PASS", "dependency_mode": "real",
+             "command": "make test", "success": True,
              "exit_code": 0}])
         with self.assertRaises(InvariantError):
             m.verify("t", "ver", True, **bind_task(t))
@@ -255,20 +262,28 @@ class Rev009(unittest.TestCase):
         # fresh evidence arrives after the criteria decision: decision is
         # obsolete and must not carry verification on its own
         m.add_evidence("t", "maker",
-                       [{"result": "PASS", "dependency_mode": "mock"}])
+                       [{"result": "PASS", "dependency_mode": "mock",
+                         "command": "mock run", "exit_code": 0,
+                         "success": True}])
         self.assertIsNone(m.state["tasks"]["t"]["compatibility_review"])
         with self.assertRaises(InvariantError):
             m.verify("t", "ver", True, **bind_task(m.state["tasks"]["t"]))
         # positive control: fresh criteria-bound real evidence verifies
-        m.add_evidence("t", "maker", [{"result": "PASS", "dependency_mode": "real", "command": "make test v2", "exit_code": 0}])
-        m.verify("t", "ver", True, **bind_task(m.state["tasks"]["t"]))
+        m.add_evidence("t", "maker", [{"result": "PASS", "dependency_mode": "real", "command": "make test v2", "exit_code": 0, "success": True}])
+        fresh = bind_task(m.state["tasks"]["t"]); fresh.update(
+            expected_criteria_hash=m.state["criteria_hash"],
+            expected_criteria_version=m.state["criteria_version"])
+        m.verify("t", "ver", True, **fresh)
         self.assertEqual(m.state["tasks"]["t"]["status"], "verified")
         # criteria change again voids everything (adjacent transition)
         m.change_criteria(["tests pass", "docs", "perf"], reviewed_by="critrev")
         with self.assertRaises(InvariantError):
             m.verify("t", "ver", True, **bind_task(m.state["tasks"]["t"]))
         m.compatibility_review("t", "critrev", reason="re-reviewed at v3")
-        m.verify("t", "ver", True, **bind_task(m.state["tasks"]["t"]))
+        fresh = bind_task(m.state["tasks"]["t"]); fresh.update(
+            expected_criteria_hash=m.state["criteria_hash"],
+            expected_criteria_version=m.state["criteria_version"])
+        m.verify("t", "ver", True, **fresh)
 
     def test_005_validator_decision_generation(self):
         m = good()
@@ -298,9 +313,10 @@ class Rev009(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             root = pathlib.Path(d); (root / "mod.py").write_text(
                 "def f():\n    return True\n")
-            def mut(mid, new, probe='from mod import f\nassert f(), "PROBE_ASSERT:f must hold"\n'):
+            def mut(mid, new, probe=None):
                 return {"id": mid, "file": "mod.py", "old": "return True",
-                        "new": new, "probe": probe}
+                        "new": new,
+                        "probe": probe or f'from mod import f\nassert f(), "PROBE_ASSERT:{mid}"\n'}
             cases = [
                 mut("killed", "return False"),
                 mut("runtime-assertion-text",
@@ -324,11 +340,11 @@ class Rev009(unittest.TestCase):
         m = imachine()
         m.register_agent("eng1", role="engineering")
         with self.assertRaises(InvariantError):
-            m.register_agent("eng1", role="verifier")
+            m.register_agent("eng1", role="verifier",authority="admin")
         with self.assertRaises(InvariantError):
-            m.register_agent("ver", role="human")
+            m.register_agent("ver", role="human",authority="admin")
         with self.assertRaises(InvariantError):  # case/whitespace variant
-            m.register_agent(" ENG1 ", role="verifier")
+            m.register_agent(" ENG1 ", role="verifier",authority="admin")
         m.register_agent("eng1", role="engineering")  # same role: idempotent
         m.register_agent("eng1", aliases=["e-one"])   # alias extension, no role
         self.assertEqual(m.state["agents"]["eng1"]["role"], "engineering")
@@ -336,12 +352,12 @@ class Rev009(unittest.TestCase):
             e = engine(d)
             e.register_agent("eng1", role="engineering")
             with self.assertRaises(EngineError):
-                e.register_agent("eng1", role="verifier")
+                e.register_agent("eng1", role="verifier",authority="admin")
             e2 = Engine(f"{d}/s.json", f"{d}/ev.jsonl")  # restart/reload
             with self.assertRaises(EngineError):
-                e2.register_agent("eng1", role="human")
+                e2.register_agent("eng1", role="human",authority="admin")
             e2.register_agent("eng1", role="engineering")  # positive
-            e2.register_agent("ver", role="verifier")       # positive
+            e2.register_agent("ver", role="verifier",authority="admin")       # positive
 
     # 008 -----------------------------------------------------------------
     def test_008_idempotency_key_different_requirements(self):
