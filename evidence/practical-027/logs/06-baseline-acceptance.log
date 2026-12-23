@@ -1,0 +1,10 @@
+PASS case1 exit 0 at 5% malformed exit=0
+PASS case1 counts {'ERROR': 1, 'INFO': 18}
+FAIL case1 quarantine line/reason None
+FAIL case2 exit 2 above 10% malformed exit=0
+FAIL case2 quarantine reasons None
+FAIL case2 empty line excluded from total None
+FAIL case3 min-level filtered_out {'counts': {'DEBUG': 1, 'ERROR': 1, 'INFO': 1}}
+RUBRIC contract_fidelity: 0/30
+ACCEPTANCE FAIL (5 checks)
+exit_code=1 (expected 1: baseline fails held-out acceptance)

@@ -1,0 +1,13 @@
+$ /usr/bin/python3 verifier/acceptance.py src/logparse.py
+exit_code=0
+--- stdout ---
+PASS case1 exit 0 at 5% malformed exit=0
+PASS case1 counts {'DEBUG': 0, 'ERROR': 1, 'INFO': 18, 'WARN': 0}
+PASS case1 quarantine line/reason [{'line': 20, 'reason': 'bad_format'}]
+PASS case2 exit 2 above 10% malformed exit=2
+PASS case2 quarantine reasons [{'line': 3, 'reason': 'bad_timestamp'}, {'line': 4, 'reason': 'bad_level'}]
+PASS case2 empty line excluded from total 3
+PASS case3 min-level filtered_out {'counts': {'DEBUG': 0, 'ERROR': 1, 'INFO': 0, 'WARN': 0}, 'filtered_out': 2, 'malformed': 0, 'malformed_percent': 0.0, 'quarantine': [], 'total': 3, 'valid': 3}
+RUBRIC contract_fidelity: 30/30
+ACCEPTANCE PASS
+--- stderr ---

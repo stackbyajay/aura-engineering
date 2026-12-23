@@ -1,0 +1,18 @@
+$ /usr/bin/python3 src/test_logparse.py
+exit_code=0
+--- stdout ---
+--- stderr ---
+test_bad_format_quarantined_with_line_number (__main__.TestLogParse.test_bad_format_quarantined_with_line_number) ... ok
+test_bad_level_quarantined (__main__.TestLogParse.test_bad_level_quarantined) ... ok
+test_bad_timestamp_quarantined (__main__.TestLogParse.test_bad_timestamp_quarantined) ... ok
+test_counts_per_level (__main__.TestLogParse.test_counts_per_level) ... ok
+test_empty_input (__main__.TestLogParse.test_empty_input) ... ok
+test_empty_lines_ignored_not_in_denominator (__main__.TestLogParse.test_empty_lines_ignored_not_in_denominator) ... ok
+test_min_level_filters_not_malformed (__main__.TestLogParse.test_min_level_filters_not_malformed) ... ok
+test_streaming_generator_input (__main__.TestLogParse.test_streaming_generator_input) ... ok
+test_threshold_boundary_exactly_10_percent (__main__.TestLogParse.test_threshold_boundary_exactly_10_percent) ... ok
+
+----------------------------------------------------------------------
+Ran 9 tests in 0.004s
+
+OK

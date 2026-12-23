@@ -1,0 +1,34 @@
+HEAD 5f15aeb1192e629231326dd676c8d7694559cae4
+== REV026-003 regeneration (before) ==
+differs: registry.json, registry_baseline.json, registry_anchor.json, REGISTRY.md exit 1
+== REV028-002 REGISTRY.md prose mutations (before; AURA MD byte pin) ==
+positive control unmutated PASS (expected)
+append prose FAIL-closed
+append marker row FAIL-closed
+substitute word FAIL-closed
+delete legacy prose line FAIL-closed
+remove Source line FAIL-closed
+append blank line FAIL-closed
+prepend prose FAIL-closed
+extra prose file reviews/findings/NOTES.md PASS (bypass)
+extra reviews/findings/registry.json.bak PASS (bypass)
+extra dir reviews/findings/sub PASS (bypass)
+== REV028-001 fixture_refs / regression audit (before) ==
+findings 132 superseded 17
+fixture_refs total 139 AURA 69 KRI 70
+AURA refs missing file []
+findings with fixture_refs 73 without 59
+NEW005 regression test_new005_mandatory_non_bool method exists in AURA: False
+NEW006 regression test_new006_review_decision_variants method exists in AURA: False
+NEW007 regression test_new007_identity_type_confusion method exists in AURA: False
+NEW008 regression test_new008_mock_levels method exists in AURA: False
+NEW009 regression test_new009_contract_criteria_binding method exists in AURA: False
+NEW010 regression test_new010_malformed_types_no_crash method exists in AURA: False
+NEW011 regression test_new011_no_mandatory_pass method exists in AURA: False
+== NEW008 invalid integration_level (before) ==
+integration_level 'banana' codes PASS (bypass)
+integration_level 'L9' codes PASS (bypass)
+integration_level '' codes PASS (bypass)
+integration_level 'mock' codes PASS (bypass)
+== Ollama probe ==
+curl exit 7 stdout ''

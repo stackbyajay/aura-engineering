@@ -1924,6 +1924,34 @@ def validate(m, base_dir=None):
             _why2 = _exec_failed(_e)
             if _why2 or str(_e.get("result") or "").strip().upper() in _FAIL_STATES:
                 v.append(("REV010-002", f"contradictory/incomplete evidence {_e.get('id')} cannot coexist with GO: {_why2 or _e.get('result')}"))
+    # NEW008: a declared integration_level must be a known level
+    # (L1-L8 or REAL); an invalid/empty/contradictory value such
+    # as "banana", "L9" or "mock" fails closed instead of being
+    # silently ignored (reproduced passing before this check).
+    # Absent integration_level remains legitimate (level +
+    # dependency_mode carry the requirement).
+    for _e in evidence:
+        if "integration_level" in _e:
+            _il = _e.get("integration_level")
+            if not isinstance(_il, str) or _il.strip().upper() not in (
+                    "REAL", "L1", "L2", "L3", "L4", "L5", "L6",
+                    "L7", "L8"):
+                v.append(("NEW008",
+                          f"evidence {_e.get('id')} invalid "
+                          f"integration_level {_il!r}"))
+    # NEW010: a declared evidence artifact must be a non-empty
+    # string path or an artifact record object; malformed typed
+    # artifact values (123, list, bool, null) fail closed instead
+    # of being silently ignored (reproduced passing).
+    for _e in evidence:
+        for _ak in ("artifact", "output_artifact"):
+            if _ak in _e:
+                _av = _e.get(_ak)
+                if not ((isinstance(_av, str) and _av.strip())
+                        or isinstance(_av, dict)):
+                    v.append(("NEW010",
+                              f"evidence {_e.get('id')} malformed "
+                              f"{_ak} {_av!r}"))
     # IV-012: mock/synthetic can never satisfy real levels L4-L8 (both gates)
     _REAL_LV = ("REAL", "L4", "L5", "L6", "L7", "L8")
     for _e in evidence:

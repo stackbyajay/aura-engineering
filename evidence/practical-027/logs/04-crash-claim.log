@@ -1,0 +1,2 @@
+implement claimed attempt=1 lease_generation=1 lease_seconds=2; simulating work, shell will SIGKILL
+exit_code=137 (137=SIGKILL)

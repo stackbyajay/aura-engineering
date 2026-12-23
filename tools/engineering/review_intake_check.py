@@ -419,6 +419,21 @@ def _validate_registry_record(entry, failures, superseded=False,
                     or root.resolve() not in \
                     target.resolve().parents:
                 return False
+            # REV028-001 (label only, definition pending): an
+            # AURA test fixture reference must resolve to a file
+            # that actually contains test methods, not merely an
+            # existing (possibly empty/stub) file. KRI references
+            # are explicitly cross-repo and cannot be resolved
+            # from this repo; they are counted in the audit test.
+            if r["path"].startswith("tests/") \
+                    and r["path"].endswith(".py"):
+                try:
+                    text = target.read_text(encoding="utf-8")
+                except (OSError, UnicodeDecodeError):
+                    return False
+                if not re.search(r"^\s*def test\w*\s*\(",
+                                 text, re.M):
+                    return False
         return True
     if refs is not None and (not isinstance(refs, list)
                              or any(not _ref_ok(r) for r in refs)
@@ -567,6 +582,35 @@ def _check(root):
             "canonical registry pin in checker code; coordinated "
             "registry data substitution is rejected "
             "(REV022-001)")
+    # REV028-002 (label only, definition pending): arbitrary
+    # prose appended/substituted/deleted in REGISTRY.md already
+    # fails the byte pin above (verified by probe); the adjacent
+    # bypass was extra prose files beside the registry, which
+    # passed. reviews/findings/ must contain exactly the four
+    # canonical registry files -- no extra files, directories or
+    # symlinks carrying unpinned registry prose.
+    findings_dir = root / "reviews/findings"
+    try:
+        findings_entries = sorted(
+            p.name for p in findings_dir.iterdir())
+        findings_clean = all(
+            not (findings_dir / name).is_symlink()
+            and (findings_dir / name).is_file()
+            for name in findings_entries)
+    except OSError:
+        findings_entries, findings_clean = [], False
+    # Extra entries only: a missing canonical file already fails
+    # the containment/pin checks above.
+    if set(findings_entries) - {"REGISTRY.md", "registry.json",
+                                "registry_anchor.json",
+                                "registry_baseline.json"} \
+            or not findings_clean:
+        failures.append(
+            "reviews/findings/ must contain only REGISTRY.md, "
+            "registry.json, registry_anchor.json and "
+            f"registry_baseline.json, found {findings_entries}; "
+            "extra registry prose files/directories are rejected "
+            "(REV028-002 registry prose)")
     if not isinstance(registry, dict) or set(registry) != {
             "registry_version", "findings", "superseded_history",
             "history_notes"} \

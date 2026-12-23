@@ -1,0 +1,24 @@
+contract criteria frozen: criteria_version=2
+submitted ['practical027:clarify', 'practical027:confirm', 'practical027:implement', 'practical027:independent-verify']
+practical027:clarify verified by agent-verifier
+GATE PASS: early implement claim rejected: dependency not verified: practical027:confirm
+status {
+  "practical027:clarify": {
+    "attempts": 1,
+    "status": "verified"
+  },
+  "practical027:confirm": {
+    "attempts": 0,
+    "status": "pending"
+  },
+  "practical027:implement": {
+    "attempts": 0,
+    "status": "pending"
+  },
+  "practical027:independent-verify": {
+    "attempts": 0,
+    "status": "pending"
+  }
+}
+criteria_version 2 chain_valid True
+exit_code=0

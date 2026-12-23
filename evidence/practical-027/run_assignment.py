@@ -1,0 +1,234 @@
+#!/usr/bin/env python3
+"""PRACTICAL-027 driver: ambiguous request -> clarification ->
+restated contract -> confirmation gate -> implementation ->
+interruption/restart -> independent verification, through the
+real AURA engine (one process per phase, state under state/).
+
+Phases:
+  init        register agents, freeze contract criteria, submit
+              clarify -> confirm -> implement -> independent-verify;
+              clarify completed+verified; early implement claim
+              must be rejected (confirm not yet verified)
+  confirm     exit 3 BLOCKED until confirmation.txt exists
+              (SIMULATED approver); then complete+verify confirm
+  crash-claim claim implement with 2s lease, write partial
+              marker, sleep (shell SIGKILLs this process)
+  finish      fresh Engine recovers expired-lease implement,
+              reclaim (attempt 2), run maker tests + verifier
+              held-out acceptance for real, complete implement,
+              maker self-verify must be rejected, distinct
+              verifier verifies implement and completes
+              independent-verify (verified by criteria reviewer)
+Agent identities are operated by one operator: simulated
+distinct agents, not independent human/LLM review. No Ollama
+call is made (unreachable, BLOCKED; no mock substituted).
+"""
+import hashlib
+import json
+import pathlib
+import subprocess
+import sys
+import time
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT / "src"))
+from aura.engine import Engine, EngineError, acceptance_binding  # noqa: E402
+
+STATE = HERE / "state" / "state.json"
+EVID = HERE / "state" / "evidence.jsonl"
+CRITERIA = [
+    "AC1 maker unit tests exit 0 (quarantine reasons, empty "
+    "lines, min-level, 10% threshold boundary)",
+    "AC2 verifier held-out acceptance exit 0 (exact summary, "
+    "quarantine, exit codes via CLI subprocess)",
+    "AC3 implement claimable only after confirm verified; "
+    "confirmation gate blocks without confirmation file",
+    "AC4 SIGKILL interruption under 2s lease recovered by fresh "
+    "Engine process; reclaim completes; chain valid",
+    "AC5 maker self-verify rejected; distinct verifier verifies; "
+    "baseline fails held-out acceptance",
+]
+SPECS = [
+    {"id": "clarify", "title": "Clarify ambiguous log parser request",
+     "role": "product", "task_type": "analysis",
+     "acceptance_criteria": ["clarification questions recorded",
+                             "goal restated as contract"]},
+    {"id": "confirm", "title": "Confirm contract before implementation",
+     "role": "product", "deps": ["clarify"], "task_type": "review",
+     "acceptance_criteria": ["explicit confirmation recorded"]},
+    {"id": "implement", "title": "Implement streaming log parser",
+     "role": "engineering", "deps": ["confirm"],
+     "task_type": "implementation",
+     "acceptance_criteria": CRITERIA[:2]},
+    {"id": "independent-verify",
+     "title": "Independent held-out verification",
+     "role": "verifier", "deps": ["implement"],
+     "task_type": "review",
+     "acceptance_criteria": ["held-out acceptance run by verifier",
+                             "rubric scored from raw outputs"]},
+]
+
+
+def engine():
+    return Engine(STATE, EVID)
+
+
+def digest(name):
+    return hashlib.sha256((HERE / name).read_bytes()).hexdigest()
+
+
+def show(eng, label="status"):
+    st = eng.status()
+    print(label, json.dumps(
+        {k: {"status": v["status"], "attempts": v.get("attempts")}
+         for k, v in st["tasks"].items()}, indent=2, sort_keys=True))
+    print("criteria_version", st["criteria_version"],
+          "chain_valid", eng.chain_valid())
+    return st
+
+
+def complete_verify(eng, tid, maker, role, output, verifier="agent-verifier"):
+    claim = eng.claim(tid, maker, role)
+    done = eng.complete(tid, maker, output,
+                        lease_generation=claim["lease_generation"])
+    eng.verify(tid, verifier, True,
+               "checked against recorded criteria and logs",
+               **acceptance_binding(done))
+    print(f"{tid} verified by {verifier}")
+    return done
+
+
+def run_logged(argv, logname):
+    proc = subprocess.run(argv, cwd=HERE, capture_output=True,
+                          text=True)
+    (HERE / "logs" / logname).write_text(
+        f"$ {' '.join(argv)}\nexit_code={proc.returncode}\n"
+        f"--- stdout ---\n{proc.stdout}--- stderr ---\n{proc.stderr}")
+    print(f"$ {' '.join(argv)}\nexit_code={proc.returncode}")
+    print(proc.stdout, end="")
+    print(proc.stderr, end="", file=sys.stderr)
+    return proc
+
+
+def phase_init():
+    eng = engine()
+    eng.register_agent("agent-product", role="product")
+    eng.register_agent("agent-engineer", role="engineering")
+    eng.register_agent("agent-verifier", role="verifier",
+                       authority="admin")
+    eng.register_agent("agent-criteria-reviewer", role="reviewer",
+                       authority="admin")
+    version = eng.change_criteria(
+        CRITERIA, reviewed_by="agent-criteria-reviewer")
+    print(f"contract criteria frozen: criteria_version={version}")
+    print("submitted", eng.submit_workflow(
+        "practical027", SPECS, agent_id="agent-orchestrator"))
+    complete_verify(eng, "practical027:clarify", "agent-product",
+                    "product", {
+                        "request_digest": digest("00-request.md"),
+                        "clarification_digest":
+                            digest("01-clarification.md"),
+                        "answers_origin":
+                            "SIMULATED approver, not Ajay",
+                        "contract_digest": digest("02-contract.md"),
+                        "restated_goal":
+                            "streaming parser, quarantine malformed "
+                            "with line+reason, >10% exit 2",
+                    })
+    try:
+        eng.claim("practical027:implement", "agent-engineer",
+                  "engineering")
+        print("GATE FAIL: implement claimed before confirm verified")
+        return 1
+    except EngineError as exc:
+        print(f"GATE PASS: early implement claim rejected: {exc}")
+    show(eng)
+    return 0
+
+
+def phase_confirm():
+    conf = HERE / "confirmation.txt"
+    if not conf.exists():
+        print("BLOCKED: confirmation.txt absent (SIMULATED "
+              "approver has not confirmed the contract)")
+        return 3
+    eng = engine()
+    complete_verify(eng, "practical027:confirm", "agent-product",
+                    "product", {
+                        "confirmation": conf.read_text().strip(),
+                        "confirmation_origin":
+                            "SIMULATED approver file, not Ajay",
+                        "contract_digest": digest("02-contract.md"),
+                    })
+    show(eng)
+    return 0
+
+
+def phase_crash_claim():
+    eng = engine()
+    claim = eng.claim("practical027:implement", "agent-engineer",
+                      "engineering", lease_seconds=2)
+    print(f"implement claimed attempt={claim['attempts']} "
+          f"lease_generation={claim['lease_generation']} "
+          "lease_seconds=2; simulating work, shell will SIGKILL",
+          flush=True)
+    (HERE / "state" / "partial-marker.txt").write_text(
+        "partial work before interruption\n")
+    time.sleep(60)
+    print("UNEXPECTED: survived sleep")
+    return 1
+
+
+def phase_finish():
+    eng = engine()  # fresh process: lease-expiry recovery at load
+    st = show(eng, "status_after_restart")
+    task = st["tasks"]["practical027:implement"]
+    print("RECOVERY", "PASS" if task["status"] == "ready"
+          and task["attempts"] == 1 else f"FAIL {task}")
+    if task["status"] != "ready":
+        return 1
+    tests = run_logged([sys.executable, "src/test_logparse.py"],
+                       "maker-tests.log")
+    if tests.returncode != 0:
+        return 1
+    claim = eng.claim("practical027:implement", "agent-engineer",
+                      "engineering")
+    print(f"implement reclaimed attempt={claim['attempts']} "
+          f"lease_generation={claim['lease_generation']}")
+    done = eng.complete("practical027:implement", "agent-engineer", {
+        "source_digest": digest("src/logparse.py"),
+        "maker_tests": "logs/maker-tests.log exit 0",
+        "recovered_from": "SIGKILL interruption, lease expiry",
+    }, lease_generation=claim["lease_generation"])
+    try:
+        eng.verify("practical027:implement", "agent-engineer", True,
+                   "self-verify attempt", **acceptance_binding(done))
+        print("I01 FAIL: maker self-verify accepted")
+        return 1
+    except EngineError as exc:
+        print(f"I01 PASS: maker self-verify rejected: {exc}")
+    acceptance = run_logged(
+        [sys.executable, "verifier/acceptance.py", "src/logparse.py"],
+        "verifier-acceptance.log")
+    if acceptance.returncode != 0:
+        return 1
+    eng.verify("practical027:implement", "agent-verifier", True,
+               "held-out acceptance PASS, logs/verifier-acceptance.log",
+               **acceptance_binding(done))
+    print("practical027:implement verified by agent-verifier")
+    complete_verify(
+        eng, "practical027:independent-verify", "agent-verifier",
+        "verifier", {
+            "acceptance": "logs/verifier-acceptance.log exit 0",
+            "rubric_contract_fidelity": "30/30 (verifier-scored)",
+        }, verifier="agent-criteria-reviewer")
+    show(eng, "final_status")
+    return 0 if eng.chain_valid() else 1
+
+
+PHASES = {"init": phase_init, "confirm": phase_confirm,
+          "crash-claim": phase_crash_claim, "finish": phase_finish}
+
+if __name__ == "__main__":
+    sys.exit(PHASES[sys.argv[1]]())

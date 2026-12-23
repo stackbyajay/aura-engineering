@@ -1,0 +1,21 @@
+practical027:confirm verified by agent-verifier
+status {
+  "practical027:clarify": {
+    "attempts": 1,
+    "status": "verified"
+  },
+  "practical027:confirm": {
+    "attempts": 1,
+    "status": "verified"
+  },
+  "practical027:implement": {
+    "attempts": 0,
+    "status": "pending"
+  },
+  "practical027:independent-verify": {
+    "attempts": 0,
+    "status": "pending"
+  }
+}
+criteria_version 2 chain_valid True
+exit_code=0

@@ -1,0 +1,71 @@
+test_bad_format_quarantined_with_line_number (__main__.TestLogParse.test_bad_format_quarantined_with_line_number) ... ok
+test_bad_level_quarantined (__main__.TestLogParse.test_bad_level_quarantined) ... ok
+test_bad_timestamp_quarantined (__main__.TestLogParse.test_bad_timestamp_quarantined) ... ok
+test_counts_per_level (__main__.TestLogParse.test_counts_per_level) ... ok
+test_empty_input (__main__.TestLogParse.test_empty_input) ... ok
+test_empty_lines_ignored_not_in_denominator (__main__.TestLogParse.test_empty_lines_ignored_not_in_denominator) ... ok
+test_min_level_filters_not_malformed (__main__.TestLogParse.test_min_level_filters_not_malformed) ... ok
+test_streaming_generator_input (__main__.TestLogParse.test_streaming_generator_input) ... ok
+test_threshold_boundary_exactly_10_percent (__main__.TestLogParse.test_threshold_boundary_exactly_10_percent) ... ok
+
+----------------------------------------------------------------------
+Ran 9 tests in 0.004s
+
+OK
+status_after_restart {
+  "practical027:clarify": {
+    "attempts": 1,
+    "status": "verified"
+  },
+  "practical027:confirm": {
+    "attempts": 1,
+    "status": "verified"
+  },
+  "practical027:implement": {
+    "attempts": 1,
+    "status": "ready"
+  },
+  "practical027:independent-verify": {
+    "attempts": 0,
+    "status": "pending"
+  }
+}
+criteria_version 2 chain_valid True
+RECOVERY PASS
+$ /usr/bin/python3 src/test_logparse.py
+exit_code=0
+implement reclaimed attempt=2 lease_generation=3
+I01 PASS: maker self-verify rejected: I01: self-approval forbidden: verifier is the maker principal (alias-resolved)
+$ /usr/bin/python3 verifier/acceptance.py src/logparse.py
+exit_code=0
+PASS case1 exit 0 at 5% malformed exit=0
+PASS case1 counts {'DEBUG': 0, 'ERROR': 1, 'INFO': 18, 'WARN': 0}
+PASS case1 quarantine line/reason [{'line': 20, 'reason': 'bad_format'}]
+PASS case2 exit 2 above 10% malformed exit=2
+PASS case2 quarantine reasons [{'line': 3, 'reason': 'bad_timestamp'}, {'line': 4, 'reason': 'bad_level'}]
+PASS case2 empty line excluded from total 3
+PASS case3 min-level filtered_out {'counts': {'DEBUG': 0, 'ERROR': 1, 'INFO': 0, 'WARN': 0}, 'filtered_out': 2, 'malformed': 0, 'malformed_percent': 0.0, 'quarantine': [], 'total': 3, 'valid': 3}
+RUBRIC contract_fidelity: 30/30
+ACCEPTANCE PASS
+practical027:implement verified by agent-verifier
+practical027:independent-verify verified by agent-criteria-reviewer
+final_status {
+  "practical027:clarify": {
+    "attempts": 1,
+    "status": "verified"
+  },
+  "practical027:confirm": {
+    "attempts": 1,
+    "status": "verified"
+  },
+  "practical027:implement": {
+    "attempts": 2,
+    "status": "verified"
+  },
+  "practical027:independent-verify": {
+    "attempts": 1,
+    "status": "verified"
+  }
+}
+criteria_version 2 chain_valid True
+exit_code=0

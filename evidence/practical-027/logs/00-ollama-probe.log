@@ -1,0 +1,6 @@
+date_utc 2026-12-23T15:43:41Z
+5f15aeb1192e629231326dd676c8d7694559cae4
+engineering-framework-v1.1
+Python 3.12.3
+ollama binary: not found
+curl_exit:7 (7=connection refused, Ollama BLOCKED, no mock substituted)
