@@ -1288,14 +1288,68 @@
    "source": "GOV-REV-017 exact"
   },
   {
-   "id": "REV018",
-   "definition": "DEFINITION_PENDING: no GOV-REV-018 report/definitions exist in parent brief, repos, or runtime DB search (0 rows for REV018) at packet017 build; not invented",
+   "id": "REV018-001",
+   "definition": "review-intake authenticity and canonical definition substitution: both intake checkers accepted coordinated substitution of reviewer report, finding definitions and digests, and accepted downgrading a P0 finding to P1; KRI accepted meaningless replacement review requirements, AURA accepted an arbitrary replacement finding definition; authenticity pinned in checker code, unpinned intake fails closed",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_gov_evidence_018.py (both repos, REV018-001..003)",
+   "fixture_refs": [
+    {
+     "repo": "KRI",
+     "path": "tests/engineering/test_gov_evidence_018.py"
+    },
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_018.py"
+    }
+   ],
+   "source": "GOV-REV-018 exact"
+  },
+  {
+   "id": "REV018-002",
+   "definition": "mandatory independent-review requirements can be neutralised: AURA accepted explicitly disabling mandatory independent-review requirements, KRI accepted meaningless replacement review requirements; canonical minimum requirements pinned structurally, disabling/emptying/weakening rejected",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_gov_evidence_018.py (both repos, REV018-001..003)",
+   "fixture_refs": [
+    {
+     "repo": "KRI",
+     "path": "tests/engineering/test_gov_evidence_018.py"
+    },
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_018.py"
+    }
+   ],
+   "source": "GOV-REV-018 exact"
+  },
+  {
+   "id": "REV018-003",
+   "definition": "intake path containment and malformed-record handling: path escape, symlinks, orphan files and malformed records must fail closed, never crash, never pass",
+   "severity": "P1",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_gov_evidence_018.py (both repos, REV018-001..003)",
+   "fixture_refs": [
+    {
+     "repo": "KRI",
+     "path": "tests/engineering/test_gov_evidence_018.py"
+    },
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_018.py"
+    }
+   ],
+   "source": "GOV-REV-018 exact"
+  },
+  {
+   "id": "REV019",
+   "definition": "DEFINITION_PENDING: no GOV-REV-019 report/definitions exist yet (packet017/018 re-score pending) at packet018 build; not invented",
    "severity": "P0",
    "status": "OPEN",
    "regression": "none - definition pending",
    "fixture_refs": [],
-   "source": "GOV-REV-018 (definition pending)",
-   "disposition_reason": "OPEN: exact REV018 definitions must be supplied/retrieved via reviews/intake before closure can be claimed"
+   "source": "GOV-REV-019 (definition pending)",
+   "disposition_reason": "OPEN: exact REV019 definitions must be supplied/retrieved via reviews/intake before closure can be claimed"
   }
  ],
  "superseded_history": [
@@ -1423,6 +1477,18 @@
    "disposition_reason": "OPEN: exact REV017 definitions must be supplied/retrieved via reviews/intake before closure can be claimed",
    "superseded_reason": "aggregate DEFINITION_PENDING placeholder replaced by exact REV017-001..003 in GOV-EVIDENCE-017 (definitions retrieved from GOV-REV-017 report, score 80/100; durable intake stored reviews/intake/GOV-REV-017)",
    "superseded_by": "REV017-001..003"
+  },
+  {
+   "id": "REV018",
+   "definition": "DEFINITION_PENDING: no GOV-REV-018 report/definitions exist in parent brief, repos, or runtime DB search (0 rows for REV018) at packet017 build; not invented",
+   "severity": "P0",
+   "status": "OPEN",
+   "regression": "none - definition pending",
+   "fixture_refs": [],
+   "source": "GOV-REV-018 (definition pending)",
+   "disposition_reason": "OPEN: exact REV018 definitions must be supplied/retrieved via reviews/intake before closure can be claimed",
+   "superseded_reason": "aggregate DEFINITION_PENDING placeholder replaced by exact REV018-001..003 in GOV-EVIDENCE-018 (definitions retrieved from GOV-REV-018 fresh audit, score 77/100; durable intake stored reviews/intake/GOV-REV-018 both repos)",
+   "superseded_by": "REV018-001..003"
   }
  ],
  "history_notes": [
@@ -1434,6 +1500,7 @@
   "GOV-EVIDENCE-014: IV-024..IV-032 appended from independent adversarial probes of packet013 fixes in both repos; REV015 recorded DEFINITION_PENDING/OPEN (78/100, definitions unavailable, not invented).",
   "GOV-EVIDENCE-015: exact REV015-001..005 registered individually (aggregate REV015 placeholder preserved in superseded_history); REV016 recorded DEFINITION_PENDING/OPEN (definitions unavailable, not invented).",
   "GOV-EVIDENCE-016: exact REV016-001..004 registered individually (aggregate REV016 placeholder preserved in superseded_history; durable intake reviews/intake/GOV-REV-016 both repos); REV017 recorded DEFINITION_PENDING/OPEN (no definitions exist yet, not invented).",
-  "GOV-EVIDENCE-017: exact REV017-001..003 registered individually (aggregate REV017 placeholder preserved in superseded_history; durable intake reviews/intake/GOV-REV-017 both repos); REV018 recorded DEFINITION_PENDING/OPEN (no definitions exist yet, not invented)."
+  "GOV-EVIDENCE-017: exact REV017-001..003 registered individually (aggregate REV017 placeholder preserved in superseded_history; durable intake reviews/intake/GOV-REV-017 both repos); REV018 recorded DEFINITION_PENDING/OPEN (no definitions exist yet, not invented).",
+  "GOV-EVIDENCE-018: exact REV018-001..003 registered individually (aggregate REV018 placeholder preserved in superseded_history; durable intake reviews/intake/GOV-REV-018 both repos, pins in checker code); REV019 recorded DEFINITION_PENDING/OPEN (no definitions exist yet, not invented)."
  ]
 }
