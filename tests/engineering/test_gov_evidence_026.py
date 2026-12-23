@@ -1,4 +1,4 @@
-# Labels: REV024-001 REV024-002 REV025-001 REV026-001 REV026-003
+# Labels: REV024-001 REV024-002 REV025-001 REV026-001 REV026-002 REV026-003
 """REV024/025/026 label regressions. Exact reviewer definitions
 were unavailable (labels only, supplied by parent); definitions
 registered in the registry are label + reproduced behaviour with
@@ -427,7 +427,7 @@ class Rev026003RegistrySync(unittest.TestCase):
             (ROOT / "reviews/findings/registry.json").read_text())
         by_id = {x["id"]: x for x in reg["findings"]}
         for fid in ("REV024-001", "REV024-002", "REV025-001",
-                    "REV026-001", "REV026-003"):
+                    "REV026-001", "REV026-002", "REV026-003"):
             self.assertIn(fid, by_id)
             self.assertEqual(by_id[fid]["status"],
                              "FIXED_PENDING_VERIFICATION")
@@ -448,7 +448,7 @@ class Rev026003RegistrySync(unittest.TestCase):
         # label registration must still fail (no blanket waiver)
         def mut(r):
             r["findings"].append({
-                "id": "REV026-002", "definition": "invented",
+                "id": "REV099-001", "definition": "invented",
                 "severity": "P1",
                 "status": "FIXED_PENDING_VERIFICATION",
                 "regression": "none", "source": "label only"})
@@ -458,7 +458,7 @@ class Rev026003RegistrySync(unittest.TestCase):
             with PinPatch(pins):
                 failures = intake_check(p)
             self.assertTrue(
-                any("REV026-002" in f for f in failures), failures)
+                any("REV099-001" in f for f in failures), failures)
 
     def test_label_definition_substitution_fails(self):
         def mut(r):

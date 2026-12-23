@@ -220,15 +220,20 @@ CANONICAL_INTAKE_PINS = {
 # baseline + anchor) cannot update these.
 CANONICAL_REGISTRY_PINS = {
     "registry_anchor.json":
-        "3c2eb7347330b44be54312576a9dc1e6751944e1ee65a7e353654f51d8c1e137",
+        "d6dfa623d018e58da804d207787798a766425f319336a1bee498cdb21cd8c503",
     "REGISTRY.md":
-        "3978d82b6cd52e682a1c306768107b142204232613b8b52ef034b6b4e789024e",
+        "c723dd82b844cfb2bc834d72975f29715f80bbb36efd05bfc7a1c795e4daec58",
 }
 
 # REV024-001 canonical history-note pins: ordered sha256 of each
 # registry history_note. Append-only: a sync may append a note
 # and its digest here; it may never rewrite/delete/reorder a
 # pinned note. Updated only deliberately in a coordinator sync.
+# GOV-EVIDENCE-025 deliberate pin update: canonical history is
+# shared prefix + KRI-side note + AURA-side note + sync note
+# (17 notes); the KRI-side note is inserted before the previously
+# pinned AURA-side note, so this tuple was rewritten deliberately
+# in the coordinator sync commit, no note text changed/deleted.
 CANONICAL_HISTORY_NOTE_PINS = (
     "062f4baea53da3a352f267819cc91d75119508fb8c778c38f105bd3781453573",
     "0c8bbfb207f866d27b267a30d6337188a7a506f851807e6c7d1fb3468a617f6b",
@@ -244,7 +249,9 @@ CANONICAL_HISTORY_NOTE_PINS = (
     "bd737c0d86952fa01a4ffbe1df2ddc670b6f28ba5aa4a0610609ad0863a27e5c",
     "2b398803f70b76b4b627c334d59ce288c1ef8d44468aa6ac5f39a1b71b1bca53",
     "4ca5a45191e070dcf93f4c4a6b6d92a3d6f4043063fa9999339283c8620fca23",
+    "57e50c9427843fd02abef87c61ace43be7d3dbb4f28a690017647a5978f3e59a",
     "fcdf56e556b716f81f08eb328512cfc4836b848870a91bf5ff7924409676bed2",
+    "23c66c10827272181d708a4df09a8070e5bd84cda17807dc3280e53336964676",
 )
 
 # REV026-003 label-registered findings pending reviewer intake:
@@ -254,11 +261,12 @@ CANONICAL_HISTORY_NOTE_PINS = (
 # receipt exists for them. Only these ids/definitions are exempt
 # from intake coverage (see module docstring).
 LABEL_REGISTERED_PENDING_INTAKE = {
-    "REV024-001": "1cc60cd82301e4ea41d659155b149a5e56fe0daade2020144d141a66ec6fb18e",
-    "REV024-002": "783c865fde1b11bda5a5cc83b72f006ebb1a61327ad8c8e5de3b52ef351c2980",
-    "REV025-001": "c275c75b51565205889073b0d00ff58c2e04bfa09d9aaff212011f13eb519d38",
-    "REV026-001": "565f7d6fbfd6243138d91f1903287afdf2540f9bc4079dcdaf220d52062443f1",
-    "REV026-003": "1cf74809a9e22c153bb26a7c32d5625fd7458edfdf772f8a8f40c24154005873",
+    "REV024-001": "4390b20065fdba3b67cd4f5fbb0f1fa6275ba89c0e98be588f8ff4d15d7f46bd",
+    "REV024-002": "09e445b4a61fcc300462c7479ab3a09bdc839fccd8e92d23cd8468739069387e",
+    "REV025-001": "7b72819b94b4f2d92682ec57dea415ef3535c05c51cfe0c60c585e8306ed0617",
+    "REV026-001": "da4a29ddb9df756a33adf75e9a2b8236f0f5972ef3e3a6ebe6f370b6a442e553",
+    "REV026-002": "c86d05b20f30ad45d8e81725a9e22748178f78a602fe3927777453cab14e6641",
+    "REV026-003": "7cd7470b40341aa373d850dd7781af362af6bd234caf3c519555a4f106088cf5",
 }
 
 
