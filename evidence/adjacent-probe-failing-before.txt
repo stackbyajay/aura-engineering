@@ -1,0 +1,85 @@
+Adjacent adversarial probe of packet025 fixes at a68c350
+(branch engineering-framework-v1.1). OBS027: no definition exists
+in workspace/repos/registry/intake (coordinator grep); none
+invented, closure not claimed. Probes run before any fix.
+
+DEFECTS REPRODUCED
+1. Criteria borrowing (REV026-001/I09 adjacent): task b claimed
+   under criteria v1, criteria changed (a verified->done stale,
+   b running stale), restart, a re-verified with fresh evidence,
+   then b completed on the original lease with the pre-change
+   command and VERIFIED with no fresh-evidence/compatibility
+   step. Engine.complete never marked the completion
+   criteria-stale (InvariantMachine.complete does), and
+   change_criteria's running branch snapshots no stale evidence
+   hashes, so evidence stamped at complete under v2 qualified.
+2. Malformed task_id crash (REV026-001 cancel wrapper /
+   REV024-002 adjacent): Engine.cancel(["w:a"],"admin") and
+   cancel({"x":1},"admin") raised TypeError (unhashable), not
+   EngineError. Same unhashable crash class in
+   InvariantMachine._task / accept_task task lookup.
+3. Evidence pseudo-contract aliases (REV025-001 adjacent):
+   evidence keys criteria, acceptance, criteria_list,
+   acceptance_criteria_list, acceptance_requirements,
+   measurement_spec, contract_spec, output_requirements,
+   deliverables, requirements, spec, task_specification,
+   acceptanceCriteriaList, and measurement as list/string were
+   silently accepted (no REV025-001).
+4. Pseudo-contract locations (REV025-001 adjacent):
+   task_contract under review, approvals, execution, metrics,
+   manifest output, claim output, claim/manifest
+   evidence_records was silently accepted. (Finding evidence
+   was already caught; legitimate manifest/claim/task
+   top-level contracts and mirrors are positive controls.)
+5. Malformed ID variants (REV024-002 adjacent): internal-space
+   and internal-tab ids, Cyrillic homoglyph duplicate of E1,
+   punctuation-variant duplicates (E-1 vs E_1), padded/duplicate
+   resolution_evidence_ids, padded decision_id in
+   claim/evidence/task, evidence ID key variant, case-variant
+   evidence reference, deps as bare string, internal-space
+   review id: none flagged REV024-002.
+6. Registry cross-list duplicate id (REV024-002 adjacent):
+   superseded_history copy of finding REV026-001 (with
+   superseded_by/reason, regenerated baseline/anchor, pin
+   update simulated) passed intake check: same id live in both
+   findings and superseded_history.
+7. Label-finding severity/source/regression/fixture_refs
+   substitution (REV026-003 adjacent): coordinated registry
+   edit downgrading REV026-001 P0->P3 (or replacing
+   source/regression/fixture_refs) with regenerated
+   baseline/anchor + simulated pin update passed, because
+   LABEL_REGISTERED_PENDING_INTAKE binds only definition
+   sha256 + status. NOT fixed here: pin expansion is
+   coordinator-owned (brief: do not edit registry/intake
+   pins); reported as needed pin change.
+
+PROBED, HELD (no defect)
+- Dependent pending/rejected/ready (lease-expired stale
+  running -> restart ready -> reclaim -> complete -> verify),
+  done dependent, 3-chain, criteria changed twice with partial
+  recovery: restart loads, recovery in dependency order works.
+- Cancel running lease-held task: complete/heartbeat/
+  add_evidence/compatibility after cancel all blocked;
+  restart loads; supersede via new workflow key works (same
+  key idempotently returns cancelled task).
+- Cancel stale upstream with running dependent: restart
+  loads, complete blocked, heartbeat allowed (lease only),
+  admin cancel of dependent is the exit.
+- Compatibility review downstream before upstream
+  re-verification: verify still blocked until dependency
+  re-verified, then succeeds.
+- Mandatory policy scope: disabling policy in evidence,
+  weakened list in claim, list only in evidence, padded/
+  duplicate MIR ids all fail closed.
+- Fabricated receipts: manifest receipt for GOV-REV-026 /
+  REV026-001, borrowing a real GOV-REV-019 report with a
+  label finding added, and a fabricated intake directory all
+  fail closed.
+- Criteria borrowing in gate: evidence criteria_hash from
+  another task, criteria borrowed from another claim, and
+  evidence criteria mirroring own contract all fail.
+- Covered-finding severity downgrade with regenerated
+  baseline/anchor + pin update fails (bound to intake
+  severity). History-note append, superseded-field and
+  non-label definition substitution after a coordinated pin
+  update remain the stated coordinator trust boundary.

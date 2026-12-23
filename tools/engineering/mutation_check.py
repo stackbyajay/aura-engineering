@@ -825,6 +825,96 @@ assert any("REV024-001" in f and "history_notes" in f
            for f in failures), \\
     "PROBE_ASSERT:M31-REV024-001-history-pin"
 """},
+    {"id": "M32-adjacent-stale-running-complete",
+     "file": "src/aura/invariants.py",
+     "old": '        if t.get("stale_criteria") \\\n'
+            '                or t.get("criteria_hash") != self.state.get("criteria_hash") \\\n'
+            '                or t.get("criteria_version") != \\\n'
+            '                self.state.get("criteria_version", 1):',
+     "new": '        if False:' ,
+     "probe": INV_PROBE_HEAD + """
+m = InvariantMachine(new_state(criteria=["c1"]))
+m.register_agent("maker", role="eng")
+m.register_agent("ver", role="verifier", authority="admin")
+m.register_agent("critrev", role="reviewer", authority="admin")
+m.submit("a", "eng", requires_real=True)
+m.submit("b", "eng", deps=["a"], requires_real=True)
+ev = [{"result": "PASS", "dependency_mode": "real",
+       "command": "run v1", "exit_code": 0, "success": True}]
+def bind(tid):
+    t = m.state["tasks"][tid]
+    return dict(expected_task_id=tid,
+                expected_contract_id=t["contract_id"],
+                expected_output_hash=t["output_hash"],
+                expected_attempt=t["attempts"],
+                expected_lease_generation=
+                t["completed_lease_generation"],
+                expected_criteria_hash=m.state["criteria_hash"],
+                expected_criteria_version=
+                m.state["criteria_version"],
+                expected_evidence_generation=
+                t["evidence_generation"],
+                decision_id="mut32-" + tid + "-" +
+                str(m.state["criteria_version"]))
+c = m.claim("a", "maker", "eng")
+m.complete("a", "maker", {"v": 1}, evidence=ev,
+           lease_generation=c["lease_generation"])
+m.verify("a", "ver", True, **bind("a"))
+cb = m.claim("b", "maker", "eng")
+m.change_criteria(["c2"], reviewed_by="critrev")
+m.add_evidence("a", "maker",
+               [dict(ev[0], command="run v2")])
+m.verify("a", "ver", True, **bind("a"))
+m.complete("b", "maker", {"v": 2}, evidence=ev,
+           lease_generation=cb["lease_generation"])
+try:
+    m.verify("b", "ver", True, **bind("b"))
+    raise AssertionError(
+        "PROBE_ASSERT:M32-adjacent-stale-running-complete")
+except InvariantError as e:
+    assert e.code == "I09", \
+        "PROBE_ASSERT:M32-adjacent-stale-running-complete"
+"""},
+    {"id": "M33-adjacent-pseudo-contract-alias-location",
+     "file": "tools/engineering/quality_gate.py",
+     "old": "                if _is_contract_decl(_ck, _val, _in_ev):",
+     "new": "                if False and _is_contract_decl(_ck, _val, _in_ev):",
+     "probe": """
+from quality_gate import validate
+m = {"commit": "c1", "verdict": "GO", "implementer": "muse",
+     "mandatory_independent_review_requirements": [
+         {"id": f"MIR-00{i}", "mandatory": True, "enabled": True}
+         for i in range(1, 6)],
+     "claims": [{"id": "C1", "status": "PASS",
+                 "evidence_ids": ["E1"]}],
+     "evidence": [{"id": "E1", "criteria": ["trivial"]}],
+     "review": {"task_contract":
+                {"acceptance_criteria": ["x"]}},
+     "findings": [], "metrics": {}, "execution": {},
+     "acceptance_criteria": {}}
+codes = {c for c, _ in validate(m)}
+assert "REV025-001" in codes, \
+    "PROBE_ASSERT:M33-adjacent-pseudo-contract-alias-location"
+"""},
+    {"id": "M34-adjacent-malformed-id-canonical",
+     "file": "tools/engineering/quality_gate.py",
+     "old": '            re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]*", x))',
+     "new": '            re.fullmatch(r".+", x, re.S))',
+     "probe": """
+from quality_gate import validate
+m = {"commit": "c1", "verdict": "GO", "implementer": "muse",
+     "mandatory_independent_review_requirements": [
+         {"id": f"MIR-00{i}", "mandatory": True, "enabled": True}
+         for i in range(1, 6)],
+     "claims": [{"id": "C1", "status": "PASS",
+                 "evidence_ids": ["E 1"]}],
+     "evidence": [{"id": "E 1"}],
+     "findings": [], "metrics": {}, "execution": {},
+     "acceptance_criteria": {}}
+codes = {c for c, _ in validate(m)}
+assert "REV024-002" in codes, \
+    "PROBE_ASSERT:M34-adjacent-malformed-id-canonical"
+"""},
 
 ]
 

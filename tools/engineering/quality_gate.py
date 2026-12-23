@@ -253,13 +253,20 @@ def validate(m, base_dir=None):
     def _canon_id(x):
         if not isinstance(x, str):
             return None
-        return unicodedata.normalize("NFKC", x).translate(
+        folded = unicodedata.normalize("NFKC", x).translate(
             _ZW_KEYS).strip().casefold()
+        # Adjacent probe: punctuation-separator variants
+        # (E-1 / E_1 / E.1 / E:1) are one canonical identity;
+        # duplicate binding under separator folding fails.
+        return re.sub(r"[-_./:]+", "-", folded)
     def _id_canonical(x):
-        return isinstance(x, str) and bool(x.strip()) \
-            and x == x.strip() \
-            and unicodedata.normalize("NFKC", x) == x \
-            and not any(ord(c) in _ZW_KEYS for c in x)
+        # Adjacent probe: internal whitespace/control characters
+        # and non-ASCII (homoglyph) ids are malformed, not merely
+        # padded/fullwidth/zero-width variants. Canonical ids are
+        # ASCII alphanumerics plus . _ : / - separators, starting
+        # alphanumeric (E1, decision-1, w1:analysis, MIR-001).
+        return isinstance(x, str) and bool(
+            re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]*", x))
     def _check_ids(label, items):
         seen = {}
         for it in items:
@@ -287,51 +294,125 @@ def validate(m, base_dir=None):
     _check_ids("finding", findings)
     _check_ids("task", [t for t in (m.get("tasks") or [])
                         if isinstance(t, dict)])
-    for c in claims:
-        refs = c.get("evidence_ids")
-        if isinstance(refs, list):
-            seen_refs = {}
-            for ref in refs:
-                if not _id_canonical(ref):
-                    v.append(("REV024-002",
-                              f"claim {c.get('id')} evidence_id "
-                              f"reference {ref!r} is not "
-                              "canonical (REV024-002)"))
+    # Adjacent probe: id-variant keys (ID/Id/...) on claim/
+    # evidence/finding/task items are malformed identities, never
+    # a silently ignored second id field.
+    for _label, _items in (("claim", claims), ("evidence", evidence),
+                           ("finding", findings),
+                           ("task", [t for t in (m.get("tasks") or [])
+                                     if isinstance(t, dict)])):
+        for _it in _items:
+            if isinstance(_it, dict):
+                for _k in _it:
+                    if _canon_key(_k) == "id" and _k != "id":
+                        v.append(("REV024-002",
+                                  f"{_label} id declared under "
+                                  f"variant key {_k!r}; canonical "
+                                  "id key only (REV024-002)"))
+    # Adjacent probe: every id-reference list anywhere in the
+    # manifest (evidence_ids / resolution_evidence_ids /
+    # finding_ids / deps / dependencies, any container) carries
+    # canonical, duplicate-free references; a bare string is a
+    # malformed reference list, and a reference that matches a
+    # known id only under canonical folding (case/separator
+    # variant) is a malformed variant reference, never silently
+    # resolved to that id. Negative-probe snapshots are exact
+    # state records, handled by their own lossless rules.
+    _known_ids = {
+        "evidence": {e.get("id") for e in evidence
+                     if isinstance(e, dict)
+                     and isinstance(e.get("id"), str)},
+        "task": {t.get("id") for t in (m.get("tasks") or [])
+                 if isinstance(t, dict)
+                 and isinstance(t.get("id"), str)}}
+    _ref_list_kinds = {"evidence_ids": "evidence",
+                       "resolution_evidence_ids": "evidence",
+                       "finding_ids": None, "deps": "task",
+                       "dependencies": "task"}
+    _ref_stack = [(m, "manifest")]; _ref_seen = set()
+    while _ref_stack:
+        _node, _path = _ref_stack.pop()
+        if isinstance(_node, (dict, list)):
+            if id(_node) in _ref_seen:
+                continue
+            _ref_seen.add(id(_node))
+        if isinstance(_node, dict):
+            for _k, _val in _node.items():
+                _ck = _canon_key(_k)
+                if _path == "manifest" and _ck == "negative_probes":
                     continue
-                key = _canon_id(ref)
-                if key in seen_refs:
-                    v.append(("REV024-002",
-                              f"claim {c.get('id')} duplicate "
-                              f"evidence_id reference {ref!r} "
-                              "(REV024-002)"))
-                seen_refs.setdefault(key, ref)
-    for t in (m.get("tasks") or []):
-        if isinstance(t, dict) and isinstance(t.get("deps"), list):
-            seen_deps = {}
-            for dep in t["deps"]:
-                if not _id_canonical(dep):
-                    v.append(("REV024-002",
-                              f"task {t.get('id')} dependency id "
-                              f"{dep!r} is not canonical "
-                              "(REV024-002)"))
+                if _ck in _ref_list_kinds:
+                    if not isinstance(_val, list):
+                        v.append(("REV024-002",
+                                  f"{_path}.{_k} must be a list of "
+                                  "canonical id references "
+                                  "(REV024-002)"))
+                        continue
+                    _seen_refs = {}
+                    _known = _known_ids.get(_ref_list_kinds[_ck]) \
+                        or set()
+                    _known_canon = {_canon_id(x): x for x in _known}
+                    for _ref in _val:
+                        if not _id_canonical(_ref):
+                            v.append(("REV024-002",
+                                      f"{_path}.{_k} reference "
+                                      f"{_ref!r} is not canonical "
+                                      "(REV024-002)"))
+                            continue
+                        _key = _canon_id(_ref)
+                        if _key in _seen_refs:
+                            v.append(("REV024-002",
+                                      f"{_path}.{_k} duplicate "
+                                      f"reference {_ref!r} "
+                                      "(REV024-002)"))
+                        _seen_refs.setdefault(_key, _ref)
+                        if _known and _ref not in _known \
+                                and _key in _known_canon:
+                            v.append(("REV024-002",
+                                      f"{_path}.{_k} reference "
+                                      f"{_ref!r} is a canonical "
+                                      "variant of known id "
+                                      f"{_known_canon[_key]!r}; exact "
+                                      "id reference required "
+                                      "(REV024-002)"))
                     continue
-                key = _canon_id(dep)
-                if key in seen_deps:
+                _ref_stack.append((_val, f"{_path}.{_k}"))
+        elif isinstance(_node, list):
+            for _i, _item in enumerate(_node):
+                _ref_stack.append((_item, f"{_path}[{_i}]"))
+    # Adjacent probe: decision identity is canonical wherever it
+    # is declared (claim/evidence/task/finding/review/approvals),
+    # not only in review/approvals sections.
+    _dec_stack = [(m, "manifest")]; _dec_seen = set()
+    while _dec_stack:
+        _node, _path = _dec_stack.pop()
+        if isinstance(_node, (dict, list)):
+            if id(_node) in _dec_seen:
+                continue
+            _dec_seen.add(id(_node))
+        if isinstance(_node, dict):
+            for _k, _val in _node.items():
+                _ck = _canon_key(_k)
+                if _path == "manifest" and _ck == "negative_probes":
+                    continue
+                if _ck in ("decision_id", "human_decision_id") \
+                        and _val is not None \
+                        and not _id_canonical(_val):
                     v.append(("REV024-002",
-                              f"task {t.get('id')} duplicate "
-                              f"dependency id {dep!r} "
-                              "(REV024-002)"))
-                seen_deps.setdefault(key, dep)
+                              f"{_path}.{_k} {_val!r} is not a "
+                              "canonical id (REV024-002)"))
+                _dec_stack.append((_val, f"{_path}.{_k}"))
+        elif isinstance(_node, list):
+            for _i, _item in enumerate(_node):
+                _dec_stack.append((_item, f"{_path}[{_i}]"))
     for sect_name, sect in (("review", review),
                             ("approvals", approvals)):
-        if isinstance(sect, dict):
-            for key in ("id", "decision_id", "human_decision_id"):
-                if key in sect and sect[key] is not None \
-                        and not _id_canonical(sect[key]):
-                    v.append(("REV024-002",
-                              f"{sect_name} {key} {sect[key]!r} "
-                              "is not a canonical id "
-                              "(REV024-002)"))
+        if isinstance(sect, dict) and "id" in sect \
+                and sect["id"] is not None \
+                and not _id_canonical(sect["id"]):
+            v.append(("REV024-002",
+                      f"{sect_name} id {sect['id']!r} is not a "
+                      "canonical id (REV024-002)"))
     # REV025-001: evidence must never declare the contract it is
     # judged against. A contract declaration (task_contract /
     # contract aliases, required_outputs/output_contract,
@@ -343,71 +424,100 @@ def validate(m, base_dir=None):
     # Contract requirements are satisfiable only by the
     # pre-declared manifest/claim/task contract (REV019-002/
     # REV021-003 blocks below).
-    _contract_decl_keys = {
-        "task_contract", "pre_execution_contract",
-        "execution_contract", "outcome_contract",
-        "deliverable_contract", "contract",
-        "required_outputs", "output_contract",
-        "acceptance_criteria"}
-    def _scan_evidence_contract(node, where):
-        stack = [(node, where)]; seen_nodes = set()
-        while stack:
-            cur, path = stack.pop()
-            if isinstance(cur, (dict, list)):
-                if id(cur) in seen_nodes:
-                    continue
-                seen_nodes.add(id(cur))
-            if isinstance(cur, dict):
-                for k, val in cur.items():
-                    ck = _canon_key(k)
-                    if ck in _contract_decl_keys:
-                        v.append(("REV025-001",
-                                  f"{path}.{k} declares a "
-                                  "contract inside evidence; an "
-                                  "evidence pseudo-contract is "
-                                  "not pre-declared, satisfies no "
-                                  "contract requirement and fails "
-                                  "closed (REV025-001)"))
-                    elif ck == "measurement" and isinstance(
-                            val, dict) and (
-                            {_canon_key(x) for x in val} & {
-                                "metric", "source_path",
-                                "source_task", "dependency_task",
-                                "source_sha256"}):
-                        v.append(("REV025-001",
-                                  f"{path}.{k} declares a "
-                                  "measurement spec inside "
-                                  "evidence; an evidence "
-                                  "pseudo-contract satisfies no "
-                                  "contract requirement and fails "
-                                  "closed (REV025-001)"))
-                    stack.append((val, f"{path}.{k}"))
-            elif isinstance(cur, list):
-                for i, item in enumerate(cur):
-                    stack.append((item, f"{path}[{i}]"))
-    for i, e in enumerate(evidence):
-        _scan_evidence_contract(e, f"evidence[{i}]")
-    # nested "evidence" subtrees anywhere else in the manifest
-    _stack = [(m, "manifest")]; _seen_nodes = set()
-    while _stack:
-        _node, _path = _stack.pop()
+    # Adjacent probe: the same declaration under criteria
+    # aliases (criteria/acceptance/criteria_list/...), spec
+    # aliases (measurement_spec/contract_spec/...), or in
+    # non-evidence locations (review/approvals/execution/
+    # metrics/output/evidence_records/findings) was silently
+    # accepted. Declaration keys are therefore recognised by
+    # class -- any *_contract key, every criteria alias the
+    # gate/engine recognise elsewhere, output-requirement and
+    # measurement-spec aliases -- and scanned manifest-wide.
+    # Legitimate locations stay legitimate: contract keys and
+    # criteria/output/measurement mirrors at the top level of
+    # the manifest/claim/task containers, the inside of a
+    # legitimate container contract, and negative-probe
+    # snapshots (exact state records, own lossless rules).
+    _contract_keys = {"task_contract", "pre_execution_contract",
+                      "execution_contract", "outcome_contract",
+                      "deliverable_contract", "contract"}
+    _criteria_decl_keys = {
+        "acceptance_criteria", "criteria", "acceptance",
+        "criteria_list", "acceptance_criteria_list",
+        "acceptance_requirements",
+        "acceptance_criteria_requirements"}
+    _output_decl_keys = {"required_outputs", "required_output",
+                         "output_contract", "output_requirements",
+                         "deliverable_requirements"}
+    _spec_decl_keys = {"measurement_spec",
+                       "measurement_specification",
+                       "contract_spec", "contract_specification",
+                       "task_specification", "output_spec"}
+    def _is_contract_decl(ck, val, in_evidence):
+        if ck is None:
+            return False
+        if ck in _contract_keys or ck in _criteria_decl_keys \
+                or ck in _output_decl_keys \
+                or ck in _spec_decl_keys:
+            return True
+        _tokens = ck.split("_")
+        if "contract" in _tokens and not ck.endswith(
+                ("_hash", "_digest", "_id")):
+            return True
+        if ck == "measurement":
+            # a measurement spec (object/list/text declaration),
+            # not a scalar measured result
+            return isinstance(val, (dict, list, str))
+        if in_evidence and ck in ("requirements", "deliverables",
+                                  "spec"):
+            return True
+        return False
+    _containers = {id(m)} | {id(c) for c in claims
+                             if isinstance(c, dict)} \
+        | {id(t) for t in (m.get("tasks") or [])
+           if isinstance(t, dict)}
+    _pseudo_stack = [(m, "manifest", False)]
+    _pseudo_seen = set()
+    while _pseudo_stack:
+        _node, _path, _in_ev = _pseudo_stack.pop()
         if isinstance(_node, (dict, list)):
-            if id(_node) in _seen_nodes:
+            if id(_node) in _pseudo_seen:
                 continue
-            _seen_nodes.add(id(_node))
+            _pseudo_seen.add(id(_node))
         if isinstance(_node, dict):
+            _is_container = id(_node) in _containers
             for _k, _val in _node.items():
-                if _path == "manifest" and _canon_key(_k) == \
-                        "evidence":
-                    continue  # top-level list scanned above
-                if _canon_key(_k) == "evidence":
-                    _scan_evidence_contract(
-                        _val, f"{_path}.{_k}")
-                else:
-                    _stack.append((_val, f"{_path}.{_k}"))
+                _ck = _canon_key(_k)
+                if _path == "manifest" and _ck == "negative_probes":
+                    continue
+                _child_ev = _in_ev or _ck in (
+                    "evidence", "evidence_records", "output")
+                if _is_container and _ck in _contract_keys:
+                    continue  # legitimate pre-declared contract
+                if _is_container and _is_contract_decl(
+                        _ck, _val, False):
+                    # container mirror (criteria/output/
+                    # measurement): judged by REV019-002/
+                    # REV021-003/REV022-004 below, not pseudo;
+                    # still scan inside for nested declarations
+                    _pseudo_stack.append(
+                        (_val, f"{_path}.{_k}", _child_ev))
+                    continue
+                if _is_contract_decl(_ck, _val, _in_ev):
+                    v.append(("REV025-001",
+                              f"{_path}.{_k} declares a contract "
+                              "outside the pre-declared "
+                              "manifest/claim/task contract; a "
+                              "pseudo-contract is not "
+                              "pre-declared, satisfies no contract "
+                              "requirement and fails closed "
+                              "(REV025-001)"))
+                _pseudo_stack.append(
+                    (_val, f"{_path}.{_k}", _child_ev))
         elif isinstance(_node, list):
             for _i, _item in enumerate(_node):
-                _stack.append((_item, f"{_path}[{_i}]"))
+                _pseudo_stack.append(
+                    (_item, f"{_path}[{_i}]", _in_ev))
 
     # ---- REV018-002 / REV020-003 mandatory independent review
     # cannot be neutralised, including adjacent bypasses:

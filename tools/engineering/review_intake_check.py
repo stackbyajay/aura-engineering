@@ -84,8 +84,13 @@ shape-checked, so superseded-history fields beyond the definition
 are bound too.
 
 REV024-002 malformed IDs: duplicate superseded_history ids fail
-explicitly (they previously collapsed in set comparison);
-registry/intake canonical-id rules above are unchanged.
+explicitly (they previously collapsed in set comparison), as
+does an id live in both findings and superseded_history
+without self-canonical supersession (adjacent probe);
+registry/intake canonical-id rules above are unchanged. Label-registered severity/source/regression/
+fixture_refs are not yet pin-bound (only definition+status);
+expanding LABEL_REGISTERED_PENDING_INTAKE to a full-record
+digest is a coordinator pin change, reported not done here.
 
 REV026-003 registry sync: exact findings registered from a label
 only (exact reviewer definition unavailable, not invented) are
@@ -706,6 +711,25 @@ def _check(root):
         failures.append(
             "registry superseded_history contains duplicate "
             "finding ids (REV024-002 malformed IDs)")
+    # Adjacent probe: an id live in BOTH findings and
+    # superseded_history is an ambiguous duplicate identity,
+    # even with regenerated baseline/anchor and a pin update --
+    # except the established self-canonical supersession
+    # pattern (REV010-*: superseded_by "<id> (canonical)"),
+    # where the superseded record is the prior definition of
+    # the same finding.
+    _cross_list = sorted(
+        x["id"] for x in registry["superseded_history"]
+        if isinstance(x, dict) and x.get("id") in registry_set
+        and x.get("superseded_by")
+        != f"{x.get('id')} (canonical)")
+    if _cross_list:
+        failures.append(
+            f"registry finding ids {_cross_list} appear in both "
+            "findings and superseded_history without "
+            "self-canonical supersession; duplicate identity "
+            "across registry lists is rejected (REV024-002 "
+            "malformed IDs)")
     # REV024-001: baseline record hashes bind the FULL canonical
     # record (every field), for findings and superseded history
     # alike; missing/garbage/partial maps fail closed.

@@ -3636,6 +3636,10 @@ def accept_task(state, task_id, verifier_id, approve, reason="",
     if not isinstance(approve, bool):
         raise InvariantError("I01", "approve must be boolean, not "
                                     + repr(approve))
+    if not isinstance(task_id, str) or not task_id:
+        raise InvariantError(
+            "I03", f"malformed task id {task_id!r}: task ids are "
+                   "non-empty strings (REV024-002 adjacent)")
     task = state.get("tasks", {}).get(task_id)
     if task is None:
         raise InvariantError("I03", f"unknown task {task_id}")
@@ -4117,6 +4121,10 @@ class InvariantMachine:
 
     # -- helpers ------------------------------------------------------------
     def _task(self, task_id):
+        if not isinstance(task_id, str) or not task_id:
+            raise InvariantError(
+                "I03", f"malformed task id {task_id!r}: task ids "
+                       "are non-empty strings (REV024-002 adjacent)")
         t = self.state["tasks"].get(task_id)
         if t is None:
             raise InvariantError("I03", f"unknown task {task_id}")
@@ -4315,6 +4323,13 @@ class InvariantMachine:
         t["contract_id"] = t.get("contract_id") or task_id
         t["criteria_hash"] = self.state.get("criteria_hash")
         t["criteria_version"] = self.state.get("criteria_version", 1)
+        # A fresh attempt claimed under the current criteria is not
+        # haunted by the previous attempt's criteria invalidation
+        # (lease-expired/rejected stale task reclaimed after its
+        # dependency re-verified); a later change_criteria while
+        # running re-marks it stale.
+        t["stale_criteria"] = False
+        t["stale_evidence_hashes"] = []
         t["lease_expires"] = now + lease_seconds
         return copy.deepcopy(t)
 
@@ -4386,10 +4401,16 @@ class InvariantMachine:
         t["evidence"] = stamped
         t["evidence_generation"] = t.get("evidence_generation", 0) + 1
         t["compatibility_review"] = None
-        if t.get("criteria_hash") != self.state.get("criteria_hash") \
+        if t.get("stale_criteria") \
+                or t.get("criteria_hash") != self.state.get("criteria_hash") \
                 or t.get("criteria_version") != \
                 self.state.get("criteria_version", 1):
-            # REV010-001/REV009-005: produced under superseded criteria
+            # REV010-001/REV009-005: produced under superseded criteria.
+            # Adjacent probe: a running task invalidated by
+            # change_criteria carries stale_criteria with no stale
+            # evidence snapshot yet; evidence stamped at complete
+            # under the new criteria must not qualify by itself --
+            # fresh evidence or a compatibility review is required.
             t["stale_criteria"] = True
             t["stale_evidence_hashes"] = [
                 _evidence_core_hash(e) for e in stamped]

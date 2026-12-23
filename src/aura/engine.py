@@ -26,6 +26,7 @@ from .invariants import (InvariantError, InvariantMachine, accept_task, _identit
                          _build_task_contract,
                          _source_snapshot, _source_change_failure,
                          _task_is_compilation, _is_inspection_command,
+                         _evidence_core_hash,
                          _record_commands as _engine_record_commands,
                          observe_artifact_invalidations)
 
@@ -537,6 +538,16 @@ class Engine:
 
     def _canonical(self,agent_id):
         return _canon(self.state,agent_id)
+    @staticmethod
+    def _require_task_id(task_id,operation):
+        # REV024-002 adjacent: a malformed (non-string/unhashable)
+        # task id fails closed as EngineError, never a TypeError
+        # crash from a dict lookup (cancel wrapper probe).
+        if not isinstance(task_id,str) or not task_id:
+            raise EngineError(
+                f"malformed task id {task_id!r}: task ids are "
+                "non-empty strings",code="I03",operation=operation)
+        return task_id
     def register_agent(self,agent_id,aliases=(),role=None,authority=None):
         """Ordinary registration for non-privileged roles. Privileged
         roles (verifier/reviewer/approver/human) require
@@ -732,6 +743,7 @@ class Engine:
             return newly
         return self._locked(fn)
     def claim(self,task_id,agent_id,role,lease_seconds=300,reassessment=None):
+        self._require_task_id(task_id,"claim")
         self._observe_invalidations()
         def fn():
             t=self.state["tasks"].get(task_id)
@@ -773,6 +785,11 @@ class Engine:
             t["source_snapshot"]=None; t["invalidated_source_snapshot"]=None
             t["criteria_hash"]=self.state.get("criteria_hash")
             t["criteria_version"]=self.state.get("criteria_version",1)
+            # Fresh attempt under current criteria: previous
+            # attempt's criteria invalidation does not haunt it
+            # (lease-expired/rejected stale reclaim); a later
+            # change_criteria while running re-marks stale.
+            t["stale_criteria"]=False; t["stale_evidence_hashes"]=[]
             t["lease_expires"]=time.time()+lease_seconds
             self._append("claimed",canon,task_id,{"attempt":t["attempts"],"lease_seconds":lease_seconds,"lease_generation":t["lease_generation"]})
             return copy.deepcopy(t)
@@ -787,6 +804,7 @@ class Engine:
         _info=self.state.get("agents",{}).get(_canon(self.state,t.get("assignee") or ""))
         if isinstance(_info,dict) and _info.get("revoked"): raise EngineError("revoked maker cannot act")
     def heartbeat(self,task_id,agent_id,lease_generation=None,extend_seconds=300):
+        self._require_task_id(task_id,"heartbeat")
         if isinstance(extend_seconds,bool) or not isinstance(extend_seconds,(int,float)) or not math.isfinite(extend_seconds) or extend_seconds<=0:
             raise EngineError("extend_seconds must be finite positive")
         def fn():
@@ -799,6 +817,7 @@ class Engine:
             return copy.deepcopy(t)
         return self._locked(fn)
     def complete(self,task_id,agent_id,output,evidence=(),lease_generation=None):
+        self._require_task_id(task_id,"complete")
         self._observe_invalidations()
         def fn():
             t=self.state["tasks"].get(task_id)
@@ -823,6 +842,17 @@ class Engine:
             t["completed_lease_generation"]=t.get("lease_generation")
             t["evidence"]=stamped; t["evidence_generation"]=t.get("evidence_generation",0)+1
             t["compatibility_review"]=None
+            if t.get("stale_criteria") or t.get("criteria_hash")!=self.state.get("criteria_hash") or t.get("criteria_version")!=self.state.get("criteria_version",1):
+                # Adjacent REV026-001/I09: work claimed under
+                # superseded criteria cannot borrow the new
+                # criteria by completing after the change (even
+                # after restart + dependency re-verification).
+                # Mirror InvariantMachine.complete: completion
+                # evidence is stale; verify needs fresh evidence
+                # or a compatibility review.
+                t["stale_criteria"]=True
+                t["stale_evidence_hashes"]=[_evidence_core_hash(e) for e in stamped]
+                t["verdict"]=None
             t["chain_evidence"]=True
             t["status"]="done"; t["lease_expires"]=None
             self._append("completed",t["assignee"],task_id,{"output_hash":t["output_hash"],"attempt":t["attempts"],"lease_generation":t["completed_lease_generation"],"evidence_hashes":[_hash(e) for e in t["evidence"]]})
@@ -833,6 +863,7 @@ class Engine:
         the engine lock, with the anchored evidence chain required.
         Binding (expected_output_hash, expected_attempt,
         expected_lease_generation) is always required (REV008-002)."""
+        self._require_task_id(task_id,"verify")
         self._observe_invalidations()
         if not isinstance(approve,bool): raise EngineError('approve must be boolean, not '+repr(approve))
         def fn():
@@ -882,6 +913,7 @@ class Engine:
             return version
         return self._locked(fn)
     def add_evidence(self,task_id,agent_id,evidence):
+        self._require_task_id(task_id,"add_evidence")
         self._observe_invalidations()
         def fn():
             before=len(self.state["tasks"].get(task_id,{}).get("evidence") or [])
@@ -894,6 +926,7 @@ class Engine:
             return copy.deepcopy(t)
         return self._locked(fn)
     def compatibility_review(self,task_id,reviewer_id,reason=""):
+        self._require_task_id(task_id,"compatibility_review")
         def fn():
             t=InvariantMachine(self.state,artifact_base=self.artifact_base).compatibility_review(
                 task_id,reviewer_id,reason=reason)
@@ -915,6 +948,7 @@ class Engine:
         cancelled (I05). The cancellation is chain-appended in the
         same transaction; superseding a task is cancel + submit a
         new workflow, never an in-place rewrite."""
+        self._require_task_id(task_id,"cancel")
         def fn():
             if not _identity_ok(agent_id) or \
                     _canon(self.state,agent_id)!=self.state.get("admin_id"):
