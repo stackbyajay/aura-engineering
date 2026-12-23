@@ -1,3 +1,6 @@
+## Unreleased — Framework v1.1.0
+- Invariants I01-I10 state machine + property tests; dependency check + negative fixture; mutation check 8/8; quality gate F16-F30; architecture map; GOV closure matrix; concurrent-claim race fix (lease-expiry-only recovery). 49 engineering tests OK, full suite 91 tests (pre-existing perf gate intermittent on this VM). NOT merged/deployed; independent review pending.
+
 ## v0.5.0
 - Explicit MOCK/REAL/FAULT_INJECTION modes, no silent downgrade; adversarial tests; CI workflow; qualification report.
 

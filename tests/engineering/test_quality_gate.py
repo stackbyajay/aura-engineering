@@ -55,4 +55,62 @@ class TestGate(unittest.TestCase):
     def test_not_tested_is_honest(self):
         m=good(); m["claims"]=[{"id":"C9","status":"NOT_TESTED","evidence_ids":[]}]; m["verdict"]="CONDITIONAL GO"
         self.assertEqual(validate(m),[])
+
+
+class TestGateV11(unittest.TestCase):
+    def test_f16_duplicate_ids(self):
+        m=good(); m["evidence"].append(dict(m["evidence"][0])); self.assertIn("F16",codes(m))
+        m=good(); m["claims"].append(dict(m["claims"][0])); self.assertIn("F16",codes(m))
+    def test_f17_completed_before_started(self):
+        m=good(); m["evidence"][0].update(started=200,completed=100); self.assertIn("F17",codes(m))
+    def test_f18_mock_satisfies_requires_real(self):
+        m=good(); m["claims"][0]["requires_real"]=True
+        for e in m["evidence"]: e["dependency_mode"]="mock"
+        self.assertIn("F18",codes(m))
+    def test_f19_go_with_mandatory_not_tested(self):
+        m=good(); m["claims"].append({"id":"C2","status":"NOT_TESTED","mandatory":True,"evidence_ids":[]})
+        self.assertIn("F19",codes(m))
+    def test_f20_closed_finding_no_resolution_evidence(self):
+        m=good(); m["findings"]=[{"id":"AURA-REV-0001","severity":"P1","status":"VERIFIED_CLOSED"}]
+        self.assertIn("F20",codes(m))
+        m["findings"][0]["resolution_evidence_ids"]=["E1"]; self.assertNotIn("F20",codes(m))
+    def test_f21_review_anonymous_or_stale_commit(self):
+        m=good(); m["review"]={"status":"COMPLETED"}; self.assertIn("F21",codes(m))
+        m=good(); m["review"]["commit"]="old999"; self.assertIn("F21",codes(m))
+    def test_f22_metrics_arithmetic(self):
+        m=good(); m["metrics"]={"executed":10,"passed":8,"failed":1,"success_rate_percent":100}
+        self.assertIn("F22",codes(m))
+        m=good(); m["metrics"]={"executed":10,"passed":9,"failed":1,"success_rate_percent":90.0}
+        self.assertNotIn("F22",codes(m))
+    def test_f23_budget_reset_across_restart(self):
+        m=good(); m["execution"].update(budget_used=1,previous_budget_used=9)
+        self.assertIn("F23",codes(m))
+        m["execution"]["budget_reset_approved_by"]="ajay"; self.assertNotIn("F23",codes(m))
+    def test_f24_cancelled_claimed_complete(self):
+        m=good(); m["execution"]["state"]="CANCELLED"; self.assertIn("F24",codes(m))
+        m=good(); m["tasks"]=[{"id":"t1","status":"cancelled","claimed_status":"verified"}]
+        self.assertIn("F24",codes(m))
+    def test_f25_criteria_hash_changed_unreviewed(self):
+        m=good(); m["acceptance_criteria"]={"baseline_hash":"aaa","current_hash":"bbb"}
+        self.assertIn("F25",codes(m))
+    def test_f26_idempotency_key_conflict(self):
+        m=good(); m["submissions"]=[{"idempotency_key":"k","payload_hash":"h1"},
+                                    {"idempotency_key":"k","payload_hash":"h2"}]
+        self.assertIn("F26",codes(m))
+    def test_f27_expired_lease_running(self):
+        m=good(); m["generated_at"]=2000
+        m["tasks"]=[{"id":"t1","status":"running","lease_expires":1000,"deps":[]}]
+        self.assertIn("F27",codes(m))
+    def test_f28_dep_not_verified(self):
+        m=good(); m["tasks"]=[{"id":"t1","status":"pending","deps":[]},
+                              {"id":"t2","status":"verified","deps":["t1"]}]
+        self.assertIn("F28",codes(m))
+    def test_f29_secret_in_manifest(self):
+        m=good(); m["evidence"][0]["api_key"]="live-value"; self.assertIn("F29",codes(m))
+        m=good(); m["notes"]="sk-"+"x"*20; self.assertIn("F29",codes(m))
+        m=good(); m["evidence"][0]["api_key"]="REDACTED"; self.assertNotIn("F29",codes(m))
+    def test_f30_score_overrides_mandatory_fail(self):
+        m=good(); m["overall_score"]=95
+        m["claims"].append({"id":"C2","status":"FAIL","mandatory":True,"evidence_ids":[]})
+        self.assertIn("F30",codes(m))
 if __name__=="__main__": unittest.main()

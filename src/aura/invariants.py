@@ -1,0 +1,298 @@
+"""AURA invariants I01-I10: enforceable state machine (Framework v1.1).
+
+Pure module: no aura imports, stdlib only (enforced by
+tools/engineering/dependency_check.py). State is a plain JSON-serialisable
+dict so budget/criteria/idempotency survive restart via to_dict/from_dict.
+
+I01 no self-approval (alias-resolved maker != verifier)
+I02 verified/PASS requires evidence bound to the output hash
+I03 dependencies verified before claim/complete/verify
+I04 lease: only assignee acts; expired lease cannot complete
+I05 cancelled is terminal; stale completion/verify rejected
+I06 rejected requires reassessment + changed output before re-verify
+I07 budget is monotonic and survives restart; overspend blocked
+I08 idempotency: same key+payload = no-op, same key+other payload = error
+I09 acceptance criteria frozen by hash; change needs independent review
+I10 mock evidence never satisfies a real-integration requirement
+"""
+import copy
+import hashlib
+import json
+import time
+
+TERMINAL = {"verified", "cancelled"}
+CLAIMABLE = {"pending", "ready", "rejected"}
+
+
+class InvariantError(Exception):
+    """Raised when a transition would violate I01-I10; .code is the invariant."""
+
+    def __init__(self, code, message):
+        super().__init__(f"{code}: {message}")
+        self.code = code
+
+
+def _hash(obj):
+    return hashlib.sha256(json.dumps(obj, sort_keys=True).encode()).hexdigest()
+
+
+def _canon(state, agent_id):
+    a = str(agent_id).strip().lower()
+    for canon, info in state.get("agents", {}).items():
+        if a == canon or a in info.get("aliases", []):
+            return canon
+    return a
+
+
+def new_state(budget_limit=0, criteria=None):
+    criteria = list(criteria or [])
+    return {
+        "tasks": {}, "agents": {}, "idempotency": {},
+        "budget_limit": budget_limit, "budget_used": 0,
+        "criteria": criteria, "criteria_hash": _hash(criteria),
+        "criteria_version": 1,
+    }
+
+
+class InvariantMachine:
+    def __init__(self, state=None, clock=time.time):
+        self.state = state if state is not None else new_state()
+        self.clock = clock
+
+    # -- persistence (I07/I08/I09 survive restart) -------------------------
+    def to_dict(self):
+        return copy.deepcopy(self.state)
+
+    @classmethod
+    def from_dict(cls, data, clock=time.time):
+        state = copy.deepcopy(data)
+        for key, default in new_state().items():
+            state.setdefault(key, default)
+        return cls(state, clock=clock)
+
+    # -- helpers ------------------------------------------------------------
+    def _task(self, task_id):
+        t = self.state["tasks"].get(task_id)
+        if t is None:
+            raise InvariantError("I03", f"unknown task {task_id}")
+        return t
+
+    def _check_deps(self, t):
+        for d in t["deps"]:
+            dep = self.state["tasks"].get(d)
+            if dep is None or dep["status"] != "verified":
+                raise InvariantError("I03", f"dependency not verified: {d}")
+
+    def _check_not_cancelled(self, t):
+        if t["status"] == "cancelled":
+            raise InvariantError("I05", f"task {t['id']} is cancelled (terminal)")
+
+    # -- transitions ----------------------------------------------------------
+    def register_agent(self, agent_id, aliases=()):
+        canon = str(agent_id).strip().lower()
+        self.state["agents"][canon] = {
+            "aliases": [str(a).strip().lower() for a in aliases]}
+        return canon
+
+    def submit(self, task_id, role, deps=(), idempotency_key=None,
+               requires_real=False):
+        payload = {"task_id": task_id, "role": role, "deps": list(deps),
+                   "requires_real": bool(requires_real)}
+        if idempotency_key is not None:
+            seen = self.state["idempotency"].get(idempotency_key)
+            if seen is not None:
+                if seen["payload_hash"] != _hash(payload):
+                    raise InvariantError(
+                        "I08", f"idempotency key {idempotency_key} reused "
+                               "with a different payload")
+                return copy.deepcopy(self.state["tasks"][seen["task_id"]])
+        if task_id in self.state["tasks"]:
+            raise InvariantError("I08", f"duplicate task {task_id}")
+        for d in deps:
+            if d not in self.state["tasks"]:
+                raise InvariantError("I03", f"unknown dependency {d}")
+        t = {"id": task_id, "role": role, "deps": list(deps),
+             "status": "pending", "assignee": None, "output": None,
+             "output_hash": None, "evidence": [], "attempts": 0,
+             "lease_expires": None, "requires_real": bool(requires_real),
+             "rejected_output_hash": None, "reassessment": None,
+             "verdict": None}
+        self.state["tasks"][task_id] = t
+        if idempotency_key is not None:
+            self.state["idempotency"][idempotency_key] = {
+                "payload_hash": _hash(payload), "task_id": task_id}
+        return copy.deepcopy(t)
+
+    def claim(self, task_id, agent_id, role, lease_seconds=300,
+              reassessment=None):
+        t = self._task(task_id)
+        self._check_not_cancelled(t)
+        if t["role"] != role:
+            raise InvariantError("I04", f"role mismatch: need {t['role']}")
+        self._check_deps(t)
+        now = self.clock()
+        if t["status"] == "running" and t["lease_expires"] is not None \
+                and t["lease_expires"] < now:
+            t["status"] = "ready"
+            t["assignee"] = None
+            t["lease_expires"] = None
+        if t["status"] == "rejected":
+            if not reassessment or reassessment == t.get("reassessment"):
+                raise InvariantError(
+                    "I06", "rejected task requires a new reassessment "
+                           "before re-claim")
+            t["reassessment"] = reassessment
+        if t["status"] not in CLAIMABLE:
+            raise InvariantError("I04", f"task not claimable: {t['status']}")
+        t["status"] = "running"
+        t["assignee"] = _canon(self.state, agent_id)
+        t["attempts"] += 1
+        t["lease_expires"] = now + lease_seconds
+        return copy.deepcopy(t)
+
+    def complete(self, task_id, agent_id, output, evidence=()):
+        t = self._task(task_id)
+        self._check_not_cancelled(t)
+        if t["status"] != "running":
+            raise InvariantError("I05", f"stale completion: task is {t['status']}")
+        if t["assignee"] != _canon(self.state, agent_id):
+            raise InvariantError("I04", "only assignee may complete")
+        if t["lease_expires"] is not None and t["lease_expires"] < self.clock():
+            raise InvariantError("I04", "lease expired")
+        self._check_deps(t)
+        if t["rejected_output_hash"] is not None \
+                and _hash(output) == t["rejected_output_hash"]:
+            raise InvariantError(
+                "I06", "resubmitted output is identical to rejected output")
+        t["output"] = copy.deepcopy(output)
+        t["output_hash"] = _hash(output)
+        t["evidence"] = copy.deepcopy(list(evidence))
+        t["status"] = "done"
+        t["lease_expires"] = None
+        return copy.deepcopy(t)
+
+    def verify(self, task_id, verifier_id, approve, reason=""):
+        t = self._task(task_id)
+        self._check_not_cancelled(t)
+        if t["status"] != "done":
+            raise InvariantError("I02", f"task not awaiting verification: {t['status']}")
+        verifier = _canon(self.state, verifier_id)
+        if verifier == t["assignee"]:
+            raise InvariantError("I01", "self-approval forbidden (alias-resolved)")
+        self._check_deps(t)
+        if approve:
+            if not t["evidence"]:
+                raise InvariantError("I02", "verified requires evidence")
+            for e in t["evidence"]:
+                if e.get("output_hash") not in (None, t["output_hash"]):
+                    raise InvariantError("I02", "evidence bound to another output")
+                if e.get("result") != "PASS":
+                    raise InvariantError("I02", "evidence result is not PASS")
+            if t["requires_real"] and not any(
+                    e.get("dependency_mode") == "real" for e in t["evidence"]):
+                raise InvariantError(
+                    "I10", "mock evidence cannot satisfy real requirement")
+            if _hash(t["output"]) != t["output_hash"]:
+                raise InvariantError("I02", "output hash tampered")
+        t["status"] = "verified" if approve else "rejected"
+        if not approve:
+            t["rejected_output_hash"] = t["output_hash"]
+        t["verdict"] = {"by": verifier, "approve": bool(approve),
+                        "reason": reason}
+        return copy.deepcopy(t)
+
+    def cancel(self, task_id, agent_id="orchestrator"):
+        t = self._task(task_id)
+        if t["status"] in TERMINAL:
+            raise InvariantError("I05", f"cannot cancel terminal task: {t['status']}")
+        t["status"] = "cancelled"
+        t["lease_expires"] = None
+        t["verdict"] = {"by": _canon(self.state, agent_id),
+                        "approve": False, "reason": "cancelled"}
+        return copy.deepcopy(t)
+
+    def spend(self, amount):
+        if amount < 0:
+            raise InvariantError("I07", "budget spend cannot be negative")
+        if self.state["budget_used"] + amount > self.state["budget_limit"]:
+            raise InvariantError("I07", "budget exceeded; stop/escalate")
+        self.state["budget_used"] += amount
+        return self.state["budget_used"]
+
+    def change_criteria(self, new_criteria, reviewed_by=None, weakened=False):
+        new_criteria = list(new_criteria)
+        if _hash(new_criteria) == self.state["criteria_hash"]:
+            return self.state["criteria_version"]  # no-op, not a change
+        reviewer = _canon(self.state, reviewed_by) if reviewed_by else None
+        if not reviewer:
+            raise InvariantError(
+                "I09", "criteria change requires independent review")
+        self.state["criteria"] = new_criteria
+        self.state["criteria_hash"] = _hash(new_criteria)
+        self.state["criteria_version"] += 1
+        self.state["criteria_weakened"] = bool(weakened)
+        self.state["criteria_reviewed_by"] = reviewer
+        return self.state["criteria_version"]
+
+    def check(self, now=None):
+        return check_state(self.state, now=self.clock() if now is None else now)
+
+
+def check_state(state, now=None):
+    """Pure invariant audit over a state dict; returns [(code, message)]."""
+    now = time.time() if now is None else now
+    v = []
+    tasks = state.get("tasks", {})
+    for t in tasks.values():
+        tid = t.get("id")
+        status = t.get("status")
+        # I01
+        verdict = t.get("verdict") or {}
+        if status == "verified" and verdict.get("by") is not None \
+                and _canon(state, verdict["by"]) == t.get("assignee"):
+            v.append(("I01", f"{tid} verified by its maker"))
+        # I02
+        if status == "verified" and not t.get("evidence"):
+            v.append(("I02", f"{tid} verified with no evidence"))
+        if status in ("done", "verified") and t.get("output") is not None \
+                and _hash(t["output"]) != t.get("output_hash"):
+            v.append(("I02", f"{tid} output hash mismatch"))
+        # I03
+        if status in ("running", "done", "verified"):
+            for d in t.get("deps", []):
+                dep = tasks.get(d)
+                if dep is None or dep.get("status") != "verified":
+                    v.append(("I03", f"{tid} active but dep {d} not verified"))
+        # I04
+        if status == "running":
+            if not t.get("assignee"):
+                v.append(("I04", f"{tid} running with no assignee"))
+            if t.get("lease_expires") is not None and t["lease_expires"] < now:
+                v.append(("I04", f"{tid} running with expired lease"))
+        # I05
+        if status == "cancelled" and verdict.get("approve"):
+            v.append(("I05", f"{tid} cancelled but approved"))
+        # I06
+        if status == "verified" and t.get("rejected_output_hash") is not None \
+                and t.get("output_hash") == t["rejected_output_hash"]:
+            v.append(("I06", f"{tid} verified with previously rejected output"))
+        # I10
+        if status == "verified" and t.get("requires_real") and not any(
+                e.get("dependency_mode") == "real"
+                for e in t.get("evidence", [])):
+            v.append(("I10", f"{tid} real requirement met only by mock"))
+    # I07
+    if state.get("budget_used", 0) > state.get("budget_limit", 0):
+        v.append(("I07", "budget_used exceeds budget_limit"))
+    if state.get("budget_used", 0) < 0:
+        v.append(("I07", "budget_used is negative"))
+    # I08
+    seen = {}
+    for key, rec in state.get("idempotency", {}).items():
+        other = seen.setdefault(rec.get("task_id"), key)
+        if other != key:
+            v.append(("I08", f"task {rec.get('task_id')} bound to two keys"))
+    # I09
+    if "criteria" in state and state.get("criteria_hash") != _hash(state["criteria"]):
+        v.append(("I09", "criteria hash does not match criteria (unreviewed change)"))
+    return v

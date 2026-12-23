@@ -1,4 +1,4 @@
-# AI Engineering Operating Framework v1.0.0
+# AI Engineering Operating Framework v1.1.0
 Owner: Ajay Kumar Nandam. Lead: Muse. Independent adversarial reviewer: ChatGPT.
 Canonical spec shared by KRI and AURA; project adaptations in STATUS.md. KRI stays independently usable.
 
@@ -56,3 +56,29 @@ regression/learning 10, KRI qualification 7.5, AURA qualification 7.5. Documente
 
 ## Commands
 `make engineering-check` (gate self-tests), `make quality-gate MANIFEST=path`, `make evidence-check MANIFEST=path`.
+
+## v1.1 additions (architecture-first)
+Architecture map: docs/engineering/ARCHITECTURE_MAP.md, enforced by
+tools/engineering/dependency_check.py (stdlib-only, no cycles, layering,
+gate independence) with negative fixture tests/engineering/fixtures/bad_deps.
+Invariants I01-I10 executable in src/aura/invariants.py (pure state machine +
+check_state audit): I01 self-approval, I02 evidence-bound verified, I03 deps
+verified, I04 lease/assignee, I05 cancelled terminal, I06 rejected
+reassessment+changed output, I07 budget monotonic/restart, I08 idempotency
+payload binding, I09 criteria hash/review, I10 mock!=real. Property tests:
+seeded random legal+illegal sequences.
+Mutation check tools/engineering/mutation_check.py: >=5 mutants (8 shipped),
+probe passes on original, must fail on mutant; survivor = FAIL.
+Gate extended F16-F30: duplicate ids, impossible evidence timing,
+mock-as-real claim, GO with mandatory NOT_TESTED, closed finding without
+resolution evidence, anonymous/stale review, metric arithmetic, budget reset
+across restart, cancelled-as-complete, criteria-hash drift, idempotency
+conflict, expired lease, unverified deps, embedded secrets, score/verdict
+overriding mandatory FAIL. Manifest additions: claims[].requires_real/
+mandatory, findings[].resolution_evidence_ids, review.commit,
+metrics.passed/failed, execution.previous_budget_used,
+acceptance_criteria.baseline_hash/current_hash, submissions[], tasks[],
+generated_at, overall_score.
+Baseline/GOV evidence: docs/engineering/BASELINE_V1_1.md,
+GOV_CLOSURE_MATRIX.md. Commands: make engineering-check (dependency +
+mutation + engineering tests), make dependency-check, make mutation-check.

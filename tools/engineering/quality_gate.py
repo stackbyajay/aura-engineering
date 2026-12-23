@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""AI Engineering Operating Framework v1.0.0 - executable quality gate.
-Validates an evidence manifest; rejects false completion (F01-F15).
+"""AI Engineering Operating Framework v1.1.0 - executable quality gate.
+Validates an evidence manifest; rejects false completion (F01-F30).
 Manifest schema: see docs/engineering/ENGINEERING_FRAMEWORK.md
 Exit 0 = PASS, 1 = FAIL (gate violations), 2 = ERROR (malformed input).
 """
@@ -8,7 +8,8 @@ import argparse, json, sys
 from pathlib import Path
 
 STATUSES = {"PASS","FAIL","ERROR","BLOCKED","SKIPPED","NOT_TESTED","TIMED_OUT","CANCELLED","UNVERIFIED","NOT_APPLICABLE"}
-FRAMEWORK_VERSION = "1.0.0"
+FRAMEWORK_VERSION = "1.1.0"
+GO_VERDICTS = ("GO", "PASS", "COMPLETE")
 
 def validate(m):
     """Return list of (code, message) violations."""
@@ -97,6 +98,133 @@ def validate(m):
     ac = m.get("acceptance_criteria") or {}
     if ac.get("weakened_during_implementation") and not ac.get("change_reviewed_by"):
         v.append(("F14", "acceptance criteria weakened without independent review"))
+
+    # ---- v1.1: F16-F30 ----
+    # F16 duplicate claim/evidence ids (ambiguous evidence binding)
+    for label, items in (("claim", claims), ("evidence", evidence)):
+        seen = set()
+        for it in items:
+            if isinstance(it, dict) and it.get("id") in seen:
+                v.append(("F16", f"duplicate {label} id {it.get('id')}"))
+            if isinstance(it, dict):
+                seen.add(it.get("id"))
+    # F17 evidence completed before it started (fabricated/impossible timing)
+    for e in evidence:
+        if e.get("started") is not None and e.get("completed") is not None \
+                and e["completed"] < e["started"]:
+            v.append(("F17", f"evidence {e.get('id')} completed before started"))
+    # F18 mock evidence satisfying a requires_real PASS claim (I10)
+    for c in claims:
+        if c.get("status") == "PASS" and c.get("requires_real"):
+            modes = {ev_by_id[e].get("dependency_mode")
+                     for e in (c.get("evidence_ids") or []) if e in ev_by_id}
+            if "real" not in modes:
+                v.append(("F18", f"claim {c.get('id')} requires real but "
+                                 f"evidence modes are {sorted(str(x) for x in modes)}"))
+    # F19 GO verdict with mandatory claim NOT_TESTED/UNVERIFIED/SKIPPED
+    if m.get("verdict") in GO_VERDICTS:
+        for c in claims:
+            if c.get("mandatory") and c.get("status") in (
+                    "NOT_TESTED", "UNVERIFIED", "SKIPPED", "BLOCKED"):
+                v.append(("F19", f"mandatory claim {c.get('id')} is "
+                                 f"{c.get('status')} but verdict {m.get('verdict')}"))
+    # F20 finding VERIFIED_CLOSED without resolution evidence
+    for f in findings:
+        if f.get("status") == "VERIFIED_CLOSED" and not (
+                f.get("resolution_evidence_ids") or f.get("regression_test_id")):
+            v.append(("F20", f"finding {f.get('id')} VERIFIED_CLOSED without "
+                             "resolution evidence/regression test"))
+    # F21 review COMPLETED but anonymous or for a different commit
+    if review.get("status") == "COMPLETED":
+        if not review.get("reviewer"):
+            v.append(("F21", "review COMPLETED without named reviewer"))
+        if review.get("commit") and commit and review["commit"] != commit:
+            v.append(("F21", f"review is for {review['commit']}, not {commit}"))
+    # F22 metrics arithmetic inconsistent (passed+failed != executed, rate wrong)
+    passed, failed = metrics.get("passed"), metrics.get("failed")
+    if None not in (passed, failed, executed) and passed + failed != executed:
+        v.append(("F22", f"passed({passed})+failed({failed}) != executed({executed})"))
+    if passed is not None and failed is not None and (passed + failed) > 0 \
+            and isinstance(rate, (int, float)):
+        expected = round(100.0 * passed / (passed + failed), 1)
+        if abs(rate - expected) > 0.15:
+            v.append(("F22", f"success_rate_percent {rate} != {expected} "
+                             "from passed/failed"))
+    # F23 budget reset across restart (used went backwards, I07)
+    prev_used = execution.get("previous_budget_used")
+    if prev_used is not None and execution.get("budget_used") is not None \
+            and execution["budget_used"] < prev_used \
+            and not execution.get("budget_reset_approved_by"):
+        v.append(("F23", "budget_used decreased across restart without "
+                         "approved reset"))
+    # F24 cancelled execution/task claimed as GO/complete (I05)
+    if execution.get("state") == "CANCELLED" and m.get("verdict") in GO_VERDICTS:
+        v.append(("F24", "cancelled execution with GO verdict"))
+    for t in m.get("tasks") or []:
+        if t.get("status") == "cancelled" and t.get("claimed_status") in (
+                "verified", "done", "PASS", "COMPLETE"):
+            v.append(("F24", f"task {t.get('id')} cancelled but claimed "
+                             f"{t.get('claimed_status')}"))
+    # F25 criteria hash changed from baseline without review (I09, cf. F14)
+    if ac.get("baseline_hash") and ac.get("current_hash") \
+            and ac["baseline_hash"] != ac["current_hash"] \
+            and not ac.get("change_reviewed_by"):
+        v.append(("F25", "acceptance criteria hash changed without review"))
+    # F26 idempotency key reused with different payload (I08)
+    seen_keys = {}
+    for s in m.get("submissions") or []:
+        key, payload = s.get("idempotency_key"), s.get("payload_hash")
+        if key is None:
+            continue
+        if key in seen_keys and seen_keys[key] != payload:
+            v.append(("F26", f"idempotency key {key} reused with "
+                             "different payload"))
+        seen_keys[key] = payload
+    # F27 running task with expired lease at manifest generation (I04)
+    generated = m.get("generated_at")
+    for t in m.get("tasks") or []:
+        if t.get("status") == "running" and generated is not None \
+                and t.get("lease_expires") is not None \
+                and t["lease_expires"] < generated:
+            v.append(("F27", f"task {t.get('id')} running with expired lease"))
+    # F28 active task whose dependency is not verified (I03)
+    tasks_by_id = {t.get("id"): t for t in (m.get("tasks") or [])}
+    for t in m.get("tasks") or []:
+        if t.get("status") in ("running", "done", "verified"):
+            for d in t.get("deps") or []:
+                dep = tasks_by_id.get(d)
+                if dep is None or dep.get("status") != "verified":
+                    v.append(("F28", f"task {t.get('id')} {t.get('status')} "
+                                     f"but dep {d} not verified"))
+    # F29 secret material embedded in manifest (must be redacted)
+    def _scan_secret(obj, path=""):
+        if isinstance(obj, dict):
+            for k, val in obj.items():
+                lk = str(k).lower()
+                if any(s in lk for s in ("api_key", "apikey", "password",
+                                         "secret", "token")) \
+                        and isinstance(val, str) and val \
+                        and val not in ("REDACTED", "***"):
+                    v.append(("F29", f"secret-like value at {path}{k} "
+                                     "must be redacted"))
+                _scan_secret(val, path + str(k) + ".")
+        elif isinstance(obj, list):
+            for i, val in enumerate(obj):
+                _scan_secret(val, f"{path}[{i}].")
+        elif isinstance(obj, str) and obj.startswith(("sk-", "ghp_")) \
+                and len(obj) > 12:
+            v.append(("F29", f"secret-like token at {path} must be redacted"))
+    _scan_secret(m)
+    # F30 score/verdict overrides a failing mandatory claim
+    if m.get("verdict") in GO_VERDICTS or (
+            isinstance(m.get("overall_score"), (int, float))
+            and m["overall_score"] >= 80):
+        for c in claims:
+            if c.get("mandatory") and c.get("status") in (
+                    "FAIL", "ERROR", "TIMED_OUT"):
+                v.append(("F30", f"mandatory claim {c.get('id')} "
+                                 f"{c.get('status')} overridden by "
+                                 f"verdict/score"))
     return v
 
 def main(argv=None):

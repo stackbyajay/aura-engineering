@@ -1,0 +1,222 @@
+import copy
+import random
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "src"))
+from aura.invariants import (InvariantError, InvariantMachine, check_state,
+                             new_state)
+
+PASS_EV = [{"result": "PASS", "dependency_mode": "real"}]
+MOCK_EV = [{"result": "PASS", "dependency_mode": "mock"}]
+
+
+def machine(budget=100, criteria=("tests pass",)):
+    now = [1000.0]
+    m = InvariantMachine(new_state(budget_limit=budget, criteria=list(criteria)),
+                         clock=lambda: now[0])
+    return m, now
+
+
+def done_task(m, tid="a", maker="eng1", evidence=PASS_EV, **kw):
+    m.submit(tid, "eng", **kw)
+    m.claim(tid, maker, "eng")
+    m.complete(tid, maker, {"x": 1}, evidence=evidence)
+
+
+class TestInvariants(unittest.TestCase):
+    def test_i01_self_approval_and_alias(self):
+        m, _ = machine()
+        m.register_agent("eng1", aliases=["e-one"])
+        done_task(m, maker="e-one")
+        with self.assertRaises(InvariantError) as cm:
+            m.verify("a", "ENG1", True)
+        self.assertEqual(cm.exception.code, "I01")
+        m.verify("a", "ver1", True)
+        self.assertEqual(m.check(), [])
+
+    def test_i02_verified_requires_passing_evidence(self):
+        m, _ = machine()
+        done_task(m, evidence=[])
+        with self.assertRaises(InvariantError) as cm:
+            m.verify("a", "ver1", True)
+        self.assertEqual(cm.exception.code, "I02")
+        # rejection without evidence is allowed (honest FAIL path)
+        m.verify("a", "ver1", False, "no evidence")
+
+    def test_i02_tampered_output_detected_by_audit(self):
+        m, _ = machine()
+        done_task(m)
+        m.verify("a", "ver1", True)
+        state = m.to_dict()
+        state["tasks"]["a"]["output"] = {"x": 999}
+        self.assertIn("I02", {c for c, _ in check_state(state, now=1000)})
+
+    def test_i03_dependency_gate(self):
+        m, _ = machine()
+        m.submit("a", "eng")
+        m.submit("b", "eng", deps=["a"])
+        with self.assertRaises(InvariantError) as cm:
+            m.claim("b", "eng1", "eng")
+        self.assertEqual(cm.exception.code, "I03")
+        m.claim("a", "eng1", "eng")
+        m.complete("a", "eng1", {"x": 1}, evidence=PASS_EV)
+        m.verify("a", "ver1", True)
+        m.claim("b", "eng1", "eng")
+
+    def test_i04_lease_expiry_and_reclaim(self):
+        m, now = machine()
+        m.submit("a", "eng")
+        m.claim("a", "eng1", "eng", lease_seconds=10)
+        now[0] += 11
+        with self.assertRaises(InvariantError) as cm:
+            m.complete("a", "eng1", {"x": 1}, evidence=PASS_EV)
+        self.assertEqual(cm.exception.code, "I04")
+        self.assertIn("I04", {c for c, _ in m.check()})
+        m.claim("a", "eng2", "eng")  # reclaim expired lease
+        with self.assertRaises(InvariantError):
+            m.complete("a", "eng1", {"x": 1}, evidence=PASS_EV)  # not assignee
+        m.complete("a", "eng2", {"x": 2}, evidence=PASS_EV)
+
+    def test_i05_cancelled_terminal_stale_rejected(self):
+        m, _ = machine()
+        m.submit("a", "eng")
+        m.claim("a", "eng1", "eng")
+        m.cancel("a")
+        for op in (lambda: m.claim("a", "eng1", "eng"),
+                   lambda: m.complete("a", "eng1", {"x": 1}),
+                   lambda: m.verify("a", "ver1", True),
+                   lambda: m.cancel("a")):
+            with self.assertRaises(InvariantError):
+                op()
+        self.assertEqual(m.check(), [])
+
+    def test_i06_rejected_requires_reassessment_and_new_output(self):
+        m, _ = machine()
+        done_task(m)
+        m.verify("a", "ver1", False, "bad")
+        with self.assertRaises(InvariantError) as cm:
+            m.claim("a", "eng1", "eng")
+        self.assertEqual(cm.exception.code, "I06")
+        m.claim("a", "eng1", "eng", reassessment="root cause: missing field")
+        with self.assertRaises(InvariantError) as cm:
+            m.complete("a", "eng1", {"x": 1}, evidence=PASS_EV)  # same output
+        self.assertEqual(cm.exception.code, "I06")
+        m.complete("a", "eng1", {"x": 2}, evidence=PASS_EV)
+        m.verify("a", "ver1", True)
+
+    def test_i07_budget_monotonic_survives_restart(self):
+        m, _ = machine(budget=10)
+        m.spend(4)
+        m2 = InvariantMachine.from_dict(m.to_dict())  # restart
+        self.assertEqual(m2.state["budget_used"], 4)
+        with self.assertRaises(InvariantError) as cm:
+            m2.spend(7)
+        self.assertEqual(cm.exception.code, "I07")
+        m2.spend(6)
+        with self.assertRaises(InvariantError):
+            m2.spend(-1)
+
+    def test_i08_idempotency_noop_and_conflict(self):
+        m, _ = machine()
+        first = m.submit("a", "eng", idempotency_key="k1")
+        again = m.submit("a", "eng", idempotency_key="k1")
+        self.assertEqual(first["id"], again["id"])
+        self.assertEqual(len(m.state["tasks"]), 1)
+        with self.assertRaises(InvariantError) as cm:
+            m.submit("b", "eng", idempotency_key="k1")
+        self.assertEqual(cm.exception.code, "I08")
+        # survives restart
+        m2 = InvariantMachine.from_dict(m.to_dict())
+        m2.submit("a", "eng", idempotency_key="k1")
+        self.assertEqual(len(m2.state["tasks"]), 1)
+
+    def test_i09_criteria_change_requires_review(self):
+        m, _ = machine()
+        self.assertEqual(m.change_criteria(["tests pass"]), 1)  # no-op
+        with self.assertRaises(InvariantError) as cm:
+            m.change_criteria(["tests pass or skipped"])
+        self.assertEqual(cm.exception.code, "I09")
+        self.assertEqual(
+            m.change_criteria(["tests pass", "docs"], reviewed_by="chatgpt"), 2)
+        # unreviewed tamper caught by audit
+        state = m.to_dict()
+        state["criteria"] = ["anything goes"]
+        self.assertIn("I09", {c for c, _ in check_state(state, now=1000)})
+
+    def test_i10_mock_never_real(self):
+        m, _ = machine()
+        done_task(m, evidence=MOCK_EV, requires_real=True)
+        with self.assertRaises(InvariantError) as cm:
+            m.verify("a", "ver1", True)
+        self.assertEqual(cm.exception.code, "I10")
+        m2, _ = machine()
+        done_task(m2, evidence=MOCK_EV)  # mock fine when real not required
+        m2.verify("a", "ver1", True)
+
+
+class TestPropertySequences(unittest.TestCase):
+    def test_random_legal_and_illegal_ops_preserve_invariants(self):
+        rng = random.Random(20261223)
+        for trial in range(30):
+            m, now = machine(budget=50)
+            m.register_agent("eng1", aliases=["e-one"])
+            ids = []
+            budget_seen = 0
+            cancelled = set()
+            for step in range(60):
+                op = rng.randrange(8)
+                try:
+                    if op == 0 or not ids:
+                        tid = f"t{len(ids)}"
+                        deps = [rng.choice(ids)] if ids and rng.random() < 0.4 else []
+                        m.submit(tid, "eng", deps=deps,
+                                 requires_real=rng.random() < 0.3)
+                        ids.append(tid)
+                    elif op == 1:
+                        m.claim(rng.choice(ids), rng.choice(["eng1", "e-one", "eng2"]),
+                                "eng", lease_seconds=rng.choice([5, 500]),
+                                reassessment=f"reassess-{trial}-{step}")
+                    elif op == 2:
+                        tid = rng.choice(ids)
+                        maker = m.state["tasks"][tid]["assignee"] or "eng1"
+                        m.complete(tid, maker, {"step": step},
+                                   evidence=rng.choice([PASS_EV, MOCK_EV, []]))
+                    elif op == 3:
+                        m.verify(rng.choice(ids),
+                                 rng.choice(["ver1", "eng1", "e-one"]),
+                                 rng.random() < 0.7)
+                    elif op == 4:
+                        tid = rng.choice(ids)
+                        m.cancel(tid)
+                        cancelled.add(tid)
+                    elif op == 5:
+                        m.spend(rng.randrange(0, 8))
+                    elif op == 6:
+                        now[0] += rng.choice([1, 100])
+                        # expired running leases are the one audit-visible
+                        # transient; reclaim-or-cancel resolves them, so
+                        # only assert the rest here
+                        codes = {c for c, _ in m.check()}
+                        self.assertLessEqual(codes, {"I04"})
+                        continue
+                    else:
+                        m = InvariantMachine.from_dict(
+                            m.to_dict(), clock=lambda: now[0])
+                except InvariantError:
+                    pass
+                # invariants hold after every accepted/rejected transition
+                # (except possibly an expired-lease transient, I04)
+                codes = {c for c, _ in m.check()}
+                self.assertLessEqual(codes, {"I04"},
+                                     f"trial {trial} step {step}: {m.check()}")
+                self.assertGreaterEqual(m.state["budget_used"], budget_seen)
+                budget_seen = m.state["budget_used"]
+                for tid in cancelled:
+                    self.assertEqual(m.state["tasks"][tid]["status"], "cancelled")
+
+
+if __name__ == "__main__":
+    unittest.main()

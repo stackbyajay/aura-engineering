@@ -60,12 +60,20 @@ class Engine:
             self.state=self._load() if self.state_path.exists() else self.state
             r=fn(); self._save(); return r
     def _recover(self):
-        changed=False
-        for t in self.state["tasks"].values():
-            if t["status"]=="running":
-                t["status"]="ready"; t["assignee"]=None; t["lease_expires"]=None; changed=True
-                self.log.append("recovered","engine",t["id"],{"reason":"running at load"})
-        if changed: self._save()
+        # Recover only running tasks whose lease has expired (crashed
+        # worker). Resetting every running task on load un-claimed live
+        # workers when concurrent Engines were constructed -- a real race
+        # producing two claim winners (v1.1 GOV-11). Lease is liveness.
+        with open(self._lock_path,"w") as lf:
+            fcntl.flock(lf,fcntl.LOCK_EX)
+            if self.state_path.exists(): self.state=self._load()
+            changed=False
+            for t in self.state["tasks"].values():
+                if t["status"]=="running" and t.get("lease_expires") is not None \
+                        and t["lease_expires"]<time.time():
+                    t["status"]="ready"; t["assignee"]=None; t["lease_expires"]=None; changed=True
+                    self.log.append("recovered","engine",t["id"],{"reason":"lease expired at load"})
+            if changed: self._save()
 
     def _canonical(self,agent_id):
         a=str(agent_id).strip().lower()

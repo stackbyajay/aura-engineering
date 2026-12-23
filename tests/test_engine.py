@@ -34,9 +34,14 @@ class EngineTests(unittest.TestCase):
   self.e.state["tasks"]["w:a"]["output"]={"x":999}; self.e._save()
   with self.assertRaises(EngineError): self.e.verify("w:a","ver1",True)
  def test_recovery_running_reset(self):
+  # v1.1 GOV-11: recovery only after lease expiry (crashed worker);
+  # a live running task must NOT be un-claimed by a new Engine.
   self.e.claim("w:a","eng1","engineering")
   e2=Engine(pathlib.Path(self.d.name)/"s.json",pathlib.Path(self.d.name)/"ev.jsonl")
-  assert e2.status()["tasks"]["w:a"]["status"]=="ready"
+  assert e2.status()["tasks"]["w:a"]["status"]=="running"
+  e2.state["tasks"]["w:a"]["lease_expires"]=0; e2._save()  # lease lapses
+  e3=Engine(pathlib.Path(self.d.name)/"s.json",pathlib.Path(self.d.name)/"ev.jsonl")
+  assert e3.status()["tasks"]["w:a"]["status"]=="ready"
  def test_corrupt_state_quarantined(self):
   p=pathlib.Path(self.d.name)/"bad.json"; p.write_text("{bad")
   with self.assertRaises(EngineError): Engine(p,pathlib.Path(self.d.name)/"ev2.jsonl")
