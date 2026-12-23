@@ -1,0 +1,55 @@
+{
+ "findings": [
+  {
+   "definition": "canonical registry definitions and closure authority remain unbound \u2014 replacing a registry definition with arbitrary text or changing status to CLOSED was accepted by both intake checkers (severity downgrade correctly rejected); implementation agent can still promote its own findings at checker level.",
+   "id": "REV020-001",
+   "severity": "P0"
+  },
+  {
+   "definition": "manifest intake reference does not establish durable receipt \u2014 with the actual report removed, supplying the correct publicly available pinned reference still granted coverage in the isolated KRI manifest block.",
+   "id": "REV020-002",
+   "severity": "P0"
+  },
+  {
+   "definition": "AURA manifest review-policy validation permits adjacent bypasses \u2014 omitted mandatory-requirements list, empty camelCase variant, deeply nested disabling field and waived=true on a mandatory requirement were accepted by the isolated policy block.",
+   "id": "REV020-003",
+   "severity": "P1"
+  },
+  {
+   "definition": "registry containment and malformed-record validation incomplete \u2014 AURA accepted missing/invalid severity and noncanonical finding ID; KRI accepted non-finite 1e999; both accepted registry ancestor-directory symlink outside the repository.",
+   "id": "REV020-004",
+   "severity": "P1"
+  }
+ ],
+ "mandatory_independent_review_requirements": [
+  {
+   "enabled": true,
+   "id": "MIR-001",
+   "mandatory": true
+  },
+  {
+   "enabled": true,
+   "id": "MIR-002",
+   "mandatory": true
+  },
+  {
+   "enabled": true,
+   "id": "MIR-003",
+   "mandatory": true
+  },
+  {
+   "enabled": true,
+   "id": "MIR-004",
+   "mandatory": true
+  },
+  {
+   "enabled": true,
+   "id": "MIR-005",
+   "mandatory": true
+  }
+ ],
+ "report": "report.md",
+ "report_sha256": "9d5125702af5b5ee6bd286709531ad403d4d74096439f5f0b34d22227e4d3e20",
+ "review_id": "GOV-REV-020",
+ "score": 81
+}

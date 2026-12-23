@@ -1,0 +1,55 @@
+{
+ "findings": [
+  {
+   "definition": "protected-state normalisation hides nested mutations \u2014 evidence-anchor generation change with same digest, and secondary task-status change, returned no violations in both KRI snapshot helper and AURA validation block.",
+   "id": "REV021-001",
+   "severity": "P1"
+  },
+  {
+   "definition": "rejection reason and result aliases remain ambiguous \u2014 result=REJECTED with status=PASS and arbitrary non-blank reason without expected reason produced no violation; KRI helper defaults rejected=True.",
+   "id": "REV021-002",
+   "severity": "P1"
+  },
+  {
+   "definition": "acceptance criteria can exist outside the immutable contract \u2014 criteria placed exclusively outside the contract returned no violations in both quality-gate blocks; AURA contract builder accepted no substantive contract, unrecognised \"quickcheck\" task type, and contract-declared dependencies despite empty execution dependency list.",
+   "id": "REV021-003",
+   "severity": "P0"
+  },
+  {
+   "definition": "dependency-specific checks permit cross-task digest contamination \u2014 correct A digest plus incorrect B digest in pooled producer declarations, same short task ID across workflows, and unrelated digest inside dependency output were incorrectly accepted; KRI block accepted mixed producer declarations.",
+   "id": "REV021-004",
+   "severity": "P0"
+  }
+ ],
+ "mandatory_independent_review_requirements": [
+  {
+   "enabled": true,
+   "id": "MIR-001",
+   "mandatory": true
+  },
+  {
+   "enabled": true,
+   "id": "MIR-002",
+   "mandatory": true
+  },
+  {
+   "enabled": true,
+   "id": "MIR-003",
+   "mandatory": true
+  },
+  {
+   "enabled": true,
+   "id": "MIR-004",
+   "mandatory": true
+  },
+  {
+   "enabled": true,
+   "id": "MIR-005",
+   "mandatory": true
+  }
+ ],
+ "report": "report.md",
+ "report_sha256": "72c22168b29f491715b813872b7763fb490c08fda6ba856d01d3d648a5e3d986",
+ "review_id": "GOV-REV-021",
+ "score": 82
+}

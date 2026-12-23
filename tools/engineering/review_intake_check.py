@@ -146,6 +146,22 @@ CANONICAL_INTAKE_PINS = {
             "REV019-002": ("P0", "74a52d898d1ba057a6b00a56b0f52cb0d2c533cde4db0616f39f82838e7fd218"),
             "REV019-003": ("P0", "478afa1eeaf9ecde30fc9e75e86cb9380c1a77f624328a7f5685aaec7382be13"),
         }},
+    "GOV-REV-020": {"score": 81,
+        "report_sha256": "9d5125702af5b5ee6bd286709531ad403d4d74096439f5f0b34d22227e4d3e20",
+        "findings": {
+            "REV020-001": ("P0", "fe5f05676b91a88b246814d9b9a2df52e1e3ff084b99748a3edf4c53f85885ce"),
+            "REV020-002": ("P0", "4a59bb0d6504207d12d1d1c8f8bb566216d71e83845862dd6ba433c2c528692a"),
+            "REV020-003": ("P1", "35c0ce0cf61e0ca8445fa27a4cc630bf5a220cb2c9580c2368f13379b63bd816"),
+            "REV020-004": ("P1", "df078616a3360f403043b71056b9bdf0f7df95f64f65119a9811506f2a0a7134"),
+        }},
+    "GOV-REV-021": {"score": 82,
+        "report_sha256": "72c22168b29f491715b813872b7763fb490c08fda6ba856d01d3d648a5e3d986",
+        "findings": {
+            "REV021-001": ("P1", "e9dfef25f371001afe5a54d3dd2af9e09e8f2f3f03719f437dea636c0aa756ad"),
+            "REV021-002": ("P1", "1751258a8836ff6e6d42a84f112c4a1334cbc1d4166437a5305f467bbabb0b42"),
+            "REV021-003": ("P0", "63515845032da5ee4d2d03e0d7da784ff657d789a1a1a0e0eae935a5d0860a4a"),
+            "REV021-004": ("P0", "648813b0d87d10de18b3e5146876ca84a0bc7ad9ccaf0d59346ef4dd08d13ac8"),
+        }},
 }
 
 _INTAKE_KEYS = {"review_id", "score", "report", "report_sha256",

@@ -1396,14 +1396,158 @@
    "source": "GOV-REV-019 exact"
   },
   {
-   "id": "REV020",
-   "definition": "DEFINITION_PENDING: no GOV-REV-020 report/definitions exist yet (packet019 re-score pending) at packet019 build; not invented",
+   "id": "REV020-001",
+   "definition": "canonical registry definitions and closure authority remain unbound \u2014 replacing a registry definition with arbitrary text or changing status to CLOSED was accepted by both intake checkers (severity downgrade correctly rejected); implementation agent can still promote its own findings at checker level.",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_gov_evidence_020_021.py (KRI) + test_gov_evidence_020.py (AURA), REV020/021",
+   "fixture_refs": [
+    {
+     "repo": "KRI",
+     "path": "tests/engineering/test_gov_evidence_020_021.py"
+    },
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_020.py"
+    }
+   ],
+   "source": "GOV-REV-020 exact"
+  },
+  {
+   "id": "REV020-002",
+   "definition": "manifest intake reference does not establish durable receipt \u2014 with the actual report removed, supplying the correct publicly available pinned reference still granted coverage in the isolated KRI manifest block.",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_gov_evidence_020_021.py (KRI) + test_gov_evidence_020.py (AURA), REV020/021",
+   "fixture_refs": [
+    {
+     "repo": "KRI",
+     "path": "tests/engineering/test_gov_evidence_020_021.py"
+    },
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_020.py"
+    }
+   ],
+   "source": "GOV-REV-020 exact"
+  },
+  {
+   "id": "REV020-003",
+   "definition": "AURA manifest review-policy validation permits adjacent bypasses \u2014 omitted mandatory-requirements list, empty camelCase variant, deeply nested disabling field and waived=true on a mandatory requirement were accepted by the isolated policy block.",
+   "severity": "P1",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_gov_evidence_020_021.py (KRI) + test_gov_evidence_020.py (AURA), REV020/021",
+   "fixture_refs": [
+    {
+     "repo": "KRI",
+     "path": "tests/engineering/test_gov_evidence_020_021.py"
+    },
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_020.py"
+    }
+   ],
+   "source": "GOV-REV-020 exact"
+  },
+  {
+   "id": "REV020-004",
+   "definition": "registry containment and malformed-record validation incomplete \u2014 AURA accepted missing/invalid severity and noncanonical finding ID; KRI accepted non-finite 1e999; both accepted registry ancestor-directory symlink outside the repository.",
+   "severity": "P1",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_gov_evidence_020_021.py (KRI) + test_gov_evidence_020.py (AURA), REV020/021",
+   "fixture_refs": [
+    {
+     "repo": "KRI",
+     "path": "tests/engineering/test_gov_evidence_020_021.py"
+    },
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_020.py"
+    }
+   ],
+   "source": "GOV-REV-020 exact"
+  },
+  {
+   "id": "REV021-001",
+   "definition": "protected-state normalisation hides nested mutations \u2014 evidence-anchor generation change with same digest, and secondary task-status change, returned no violations in both KRI snapshot helper and AURA validation block.",
+   "severity": "P1",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_gov_evidence_020_021.py (KRI) + test_gov_evidence_020.py (AURA), REV020/021",
+   "fixture_refs": [
+    {
+     "repo": "KRI",
+     "path": "tests/engineering/test_gov_evidence_020_021.py"
+    },
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_020.py"
+    }
+   ],
+   "source": "GOV-REV-021 exact"
+  },
+  {
+   "id": "REV021-002",
+   "definition": "rejection reason and result aliases remain ambiguous \u2014 result=REJECTED with status=PASS and arbitrary non-blank reason without expected reason produced no violation; KRI helper defaults rejected=True.",
+   "severity": "P1",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_gov_evidence_020_021.py (KRI) + test_gov_evidence_020.py (AURA), REV020/021",
+   "fixture_refs": [
+    {
+     "repo": "KRI",
+     "path": "tests/engineering/test_gov_evidence_020_021.py"
+    },
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_020.py"
+    }
+   ],
+   "source": "GOV-REV-021 exact"
+  },
+  {
+   "id": "REV021-003",
+   "definition": "acceptance criteria can exist outside the immutable contract \u2014 criteria placed exclusively outside the contract returned no violations in both quality-gate blocks; AURA contract builder accepted no substantive contract, unrecognised \"quickcheck\" task type, and contract-declared dependencies despite empty execution dependency list.",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_gov_evidence_020_021.py (KRI) + test_gov_evidence_020.py (AURA), REV020/021",
+   "fixture_refs": [
+    {
+     "repo": "KRI",
+     "path": "tests/engineering/test_gov_evidence_020_021.py"
+    },
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_020.py"
+    }
+   ],
+   "source": "GOV-REV-021 exact"
+  },
+  {
+   "id": "REV021-004",
+   "definition": "dependency-specific checks permit cross-task digest contamination \u2014 correct A digest plus incorrect B digest in pooled producer declarations, same short task ID across workflows, and unrelated digest inside dependency output were incorrectly accepted; KRI block accepted mixed producer declarations.",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_gov_evidence_020_021.py (KRI) + test_gov_evidence_020.py (AURA), REV020/021",
+   "fixture_refs": [
+    {
+     "repo": "KRI",
+     "path": "tests/engineering/test_gov_evidence_020_021.py"
+    },
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_020.py"
+    }
+   ],
+   "source": "GOV-REV-021 exact"
+  },
+  {
+   "id": "REV022",
+   "definition": "DEFINITION_PENDING: no GOV-REV-022 report/definitions exist yet (packet020 re-score pending) at packet020 build; not invented",
    "severity": "P0",
    "status": "OPEN",
    "regression": "none - definition pending",
    "fixture_refs": [],
-   "source": "GOV-REV-020 (definition pending)",
-   "disposition_reason": "OPEN: exact REV020 definitions must be supplied/retrieved via reviews/intake before closure can be claimed"
+   "source": "GOV-REV-022 (definition pending)",
+   "disposition_reason": "OPEN: exact REV022 definitions must be supplied/retrieved via reviews/intake before closure can be claimed"
   }
  ],
  "superseded_history": [
@@ -1555,6 +1699,18 @@
    "disposition_reason": "OPEN: exact REV019 definitions must be supplied/retrieved via reviews/intake before closure can be claimed",
    "superseded_reason": "aggregate DEFINITION_PENDING placeholder replaced by exact REV019-001..003 in GOV-EVIDENCE-019 (definitions retrieved from GOV-REV-019, score 79/100; durable intake stored reviews/intake/GOV-REV-019 both repos)",
    "superseded_by": "REV019-001..003"
+  },
+  {
+   "id": "REV020",
+   "definition": "DEFINITION_PENDING: no GOV-REV-020 report/definitions exist yet (packet019 re-score pending) at packet019 build; not invented",
+   "severity": "P0",
+   "status": "OPEN",
+   "regression": "none - definition pending",
+   "fixture_refs": [],
+   "source": "GOV-REV-020 (definition pending)",
+   "disposition_reason": "OPEN: exact REV020 definitions must be supplied/retrieved via reviews/intake before closure can be claimed",
+   "superseded_reason": "aggregate DEFINITION_PENDING placeholder replaced by exact REV020-001..004 in GOV-EVIDENCE-020 (definitions retrieved from GOV-REV-020, score 81/100; durable intake stored reviews/intake/GOV-REV-020 both repos)",
+   "superseded_by": "REV020-001..004"
   }
  ],
  "history_notes": [
@@ -1568,6 +1724,7 @@
   "GOV-EVIDENCE-016: exact REV016-001..004 registered individually (aggregate REV016 placeholder preserved in superseded_history; durable intake reviews/intake/GOV-REV-016 both repos); REV017 recorded DEFINITION_PENDING/OPEN (no definitions exist yet, not invented).",
   "GOV-EVIDENCE-017: exact REV017-001..003 registered individually (aggregate REV017 placeholder preserved in superseded_history; durable intake reviews/intake/GOV-REV-017 both repos); REV018 recorded DEFINITION_PENDING/OPEN (no definitions exist yet, not invented).",
   "GOV-EVIDENCE-018: exact REV018-001..003 registered individually (aggregate REV018 placeholder preserved in superseded_history; durable intake reviews/intake/GOV-REV-018 both repos, pins in checker code); REV019 recorded DEFINITION_PENDING/OPEN (no definitions exist yet, not invented).",
-  "GOV-EVIDENCE-019: exact REV019-001..003 registered individually (aggregate REV019 placeholder preserved in superseded_history; durable intake reviews/intake/GOV-REV-019 both repos, pins in checker code); REV020 recorded DEFINITION_PENDING/OPEN (no definitions exist yet, not invented)."
+  "GOV-EVIDENCE-019: exact REV019-001..003 registered individually (aggregate REV019 placeholder preserved in superseded_history; durable intake reviews/intake/GOV-REV-019 both repos, pins in checker code); REV020 recorded DEFINITION_PENDING/OPEN (no definitions exist yet, not invented).",
+  "GOV-EVIDENCE-020: exact REV020-001..004 + REV021-001..004 registered individually (aggregate REV020 placeholder preserved in superseded_history; durable intake reviews/intake/GOV-REV-020 + GOV-REV-021 both repos, pins in checker code); REV022 recorded DEFINITION_PENDING/OPEN (no definitions exist yet, not invented). Benchmark expanded BENCHMARK-002 (8 real + 3 injected)."
  ]
 }

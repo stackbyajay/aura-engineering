@@ -404,7 +404,9 @@ class Rev016004ReviewIntake(unittest.TestCase):
     _EXACT = (["REV016-00%d" % i for i in range(1, 5)]
               + ["REV017-00%d" % i for i in range(1, 4)]
               + ["REV018-00%d" % i for i in range(1, 4)]
-              + ["REV019-00%d" % i for i in range(1, 4)])
+              + ["REV019-00%d" % i for i in range(1, 4)]
+              + ["REV020-00%d" % i for i in range(1, 5)]
+              + ["REV021-00%d" % i for i in range(1, 5)])
 
     def _root(self, d, registry_ids, intake_findings=None,
               report_text=None, digest=None, drop=()):
@@ -513,7 +515,9 @@ class Rev016004ReviewIntake(unittest.TestCase):
             root = self._root(d, self._EXACT + ["REV015-001"])
             self.assertEqual(intake_check(root), [])
         with tempfile.TemporaryDirectory() as d:
-            root = self._root(d, ["REV016", "REV017", "REV018", "REV019"])
+            root = self._root(d, ["REV016", "REV017", "REV018", "REV019"]
+                              + ["REV020-00%d" % i for i in range(1, 5)]
+                              + ["REV021-00%d" % i for i in range(1, 5)])
             self.assertEqual(intake_check(root), [])
         # CLI exit codes
         r = subprocess.run(
