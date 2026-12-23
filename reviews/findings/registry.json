@@ -1072,14 +1072,104 @@
    "source": "GOV-EVIDENCE-014 independent probes"
   },
   {
-   "id": "REV015",
-   "definition": "DEFINITION_PENDING: GOV-REV-015 reviewer definitions (78/100) unavailable in parent brief, repos and runtime record at packet014 build; not invented; adjacent IV-024..IV-032 bypasses fixed pending exact definitions",
+   "id": "REV015-001",
+   "definition": "plausible but incorrect measurement passes: source with one function, artifact {\"functions\":42} matching digest verified PASS; also 9999999 and {\"x\":1}; trusted verifier must independently recompute from source",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_gov_evidence_015.py (both repos, REV015-001..005)",
+   "fixture_refs": [
+    {
+     "repo": "KRI",
+     "path": "tests/engineering/test_gov_evidence_015.py"
+    },
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_015.py"
+    }
+   ],
+   "source": "GOV-REV-015 exact"
+  },
+  {
+   "id": "REV015-002",
+   "definition": "kernel-build dry run make -n vmlinux qualifies as completed compilation; command-string relevance is not trusted execution provenance (kernel revision/config/arch/toolchain/argv/output artifact required)",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_gov_evidence_015.py (both repos, REV015-001..005)",
+   "fixture_refs": [
+    {
+     "repo": "KRI",
+     "path": "tests/engineering/test_gov_evidence_015.py"
+    },
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_015.py"
+    }
+   ],
+   "source": "GOV-REV-015 exact"
+  },
+  {
+   "id": "REV015-003",
+   "definition": "summary output contract can be omitted: upstream digest only as artifact_sha256, generic {\"v\":1} no declaration, {\"x\":1} no lineage all PASS; mandatory pre-declared required outputs distinct from inputs with lineage",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_gov_evidence_015.py (both repos, REV015-001..005)",
+   "fixture_refs": [
+    {
+     "repo": "KRI",
+     "path": "tests/engineering/test_gov_evidence_015.py"
+    },
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_015.py"
+    }
+   ],
+   "source": "GOV-REV-015 exact"
+  },
+  {
+   "id": "REV015-004",
+   "definition": "artifact invalidation is temporary presentation state: modifying upstream invalidates, restoring original bytes without fresh review restores verified/PASS; persisted invalidation event/generation requiring fresh review",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_gov_evidence_015.py (both repos, REV015-001..005)",
+   "fixture_refs": [
+    {
+     "repo": "KRI",
+     "path": "tests/engineering/test_gov_evidence_015.py"
+    },
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_015.py"
+    }
+   ],
+   "source": "GOV-REV-015 exact"
+  },
+  {
+   "id": "REV015-005",
+   "definition": "matching invariant family conceals unrelated rejection reason; exact reason-code/operation/exception/state-transition attribution required",
+   "severity": "P1",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_gov_evidence_015.py (both repos, REV015-001..005)",
+   "fixture_refs": [
+    {
+     "repo": "KRI",
+     "path": "tests/engineering/test_gov_evidence_015.py"
+    },
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_015.py"
+    }
+   ],
+   "source": "GOV-REV-015 exact"
+  },
+  {
+   "id": "REV016",
+   "definition": "DEFINITION_PENDING: GOV-REV-016 reviewer definitions unavailable in parent brief, repos and runtime record at packet015 build; not invented",
    "severity": "P0",
    "status": "OPEN",
    "regression": "none - definition pending",
    "fixture_refs": [],
-   "source": "GOV-REV-015 (definition pending)",
-   "disposition_reason": "OPEN: exact REV015 definitions must be supplied/retrieved before closure can be claimed; packet014 fixes adjacent probed bypasses only"
+   "source": "GOV-REV-016 (definition pending)",
+   "disposition_reason": "OPEN: exact REV016 definitions must be supplied/retrieved before closure can be claimed"
   }
  ],
  "superseded_history": [
@@ -1171,6 +1261,18 @@
    "source": "GOV-REV-013 (definition pending)",
    "superseded_reason": "aggregate DEFINITION_PENDING placeholder from GOV-EVIDENCE-012; exact individual REV013-001..005 definitions retrieved from GOV-REV-013/014 report and registered in GOV-EVIDENCE-013; preserved verbatim",
    "superseded_by": "REV013-001..005 (exact)"
+  },
+  {
+   "id": "REV015",
+   "definition": "DEFINITION_PENDING: GOV-REV-015 reviewer definitions (78/100) unavailable in parent brief, repos and runtime record at packet014 build; not invented; adjacent IV-024..IV-032 bypasses fixed pending exact definitions",
+   "severity": "P0",
+   "status": "OPEN",
+   "regression": "none - definition pending",
+   "fixture_refs": [],
+   "source": "GOV-REV-015 (definition pending)",
+   "disposition_reason": "OPEN: exact REV015 definitions must be supplied/retrieved before closure can be claimed; packet014 fixes adjacent probed bypasses only",
+   "superseded_reason": "aggregate DEFINITION_PENDING placeholder replaced by exact REV015-001..005 in GOV-EVIDENCE-015",
+   "superseded_by": "REV015-001..005"
   }
  ],
  "history_notes": [
@@ -1179,6 +1281,7 @@
   "GOV-EVIDENCE-011 AURA Engine fixes landed (7071491); REV010-003/004/005/007 and REV012-001/002 moved OPEN -> FIXED_PENDING_VERIFICATION.",
   "GOV-EVIDENCE-012: IV-017..IV-023 appended from independent adversarial probes of packet011 fixes in both repos (same IDs, merged definitions noting AURA/KRI variants); REV013 recorded DEFINITION_PENDING/OPEN - definitions unavailable in-repo, not invented.",
   "GOV-EVIDENCE-013: exact REV013-001..005 + REV014-001..003 registered individually from GOV-REV-013/014 report (75/100 NO-GO), aggregate REV013 placeholder moved to superseded_history; fixes in both repos FIXED_PENDING_VERIFICATION.",
-  "GOV-EVIDENCE-014: IV-024..IV-032 appended from independent adversarial probes of packet013 fixes in both repos; REV015 recorded DEFINITION_PENDING/OPEN (78/100, definitions unavailable, not invented)."
+  "GOV-EVIDENCE-014: IV-024..IV-032 appended from independent adversarial probes of packet013 fixes in both repos; REV015 recorded DEFINITION_PENDING/OPEN (78/100, definitions unavailable, not invented).",
+  "GOV-EVIDENCE-015: exact REV015-001..005 registered individually (aggregate REV015 placeholder preserved in superseded_history); REV016 recorded DEFINITION_PENDING/OPEN (definitions unavailable, not invented)."
  ]
 }
