@@ -908,6 +908,178 @@
     }
    ],
    "source": "GOV-REV-014"
+  },
+  {
+   "id": "IV-024",
+   "definition": "provider identity key variants/synonyms (Provider, provider_name, providerName, llm_provider, model/engine/backend/vendor) evaded single-provider agreement in both repos",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_gov_evidence_014.py (both repos, IV-024..IV-032)",
+   "fixture_refs": [
+    {
+     "repo": "KRI",
+     "path": "tests/engineering/test_gov_evidence_014.py"
+    },
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_014.py"
+    }
+   ],
+   "source": "GOV-EVIDENCE-014 independent probes"
+  },
+  {
+   "id": "IV-025",
+   "definition": "command relevance substring evasion: echo/comment kernel mentions, make test/help/defconfig/clean, cmake/gcc single-file, noop/inspection chains qualified as kernel-build/build/deployment/real execution",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_gov_evidence_014.py (both repos, IV-024..IV-032)",
+   "fixture_refs": [
+    {
+     "repo": "KRI",
+     "path": "tests/engineering/test_gov_evidence_014.py"
+    },
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_014.py"
+    }
+   ],
+   "source": "GOV-EVIDENCE-014 independent probes"
+  },
+  {
+   "id": "IV-026",
+   "definition": "artifact contract evasion: extension/camelCase declarations, count-schema synonyms, vacuous/FAIL/empty-status artifacts, un-rehashed synonym artifact files, missing declared artifacts passed",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_gov_evidence_014.py (both repos, IV-024..IV-032)",
+   "fixture_refs": [
+    {
+     "repo": "KRI",
+     "path": "tests/engineering/test_gov_evidence_014.py"
+    },
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_014.py"
+    }
+   ],
+   "source": "GOV-EVIDENCE-014 independent probes"
+  },
+  {
+   "id": "IV-027",
+   "definition": "embedded source/self digest prefix synonyms and nested source records, path-alias/copy summary reuse, trivial summary content evaded distinct-output linkage",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_gov_evidence_014.py (both repos, IV-024..IV-032)",
+   "fixture_refs": [
+    {
+     "repo": "KRI",
+     "path": "tests/engineering/test_gov_evidence_014.py"
+    },
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_014.py"
+    }
+   ],
+   "source": "GOV-EVIDENCE-014 independent probes"
+  },
+  {
+   "id": "IV-028",
+   "definition": "registry regeneration strictness/idempotence: multiline/whitespace-variant notes re-appended, MD-only row rewrite/invented/duplicate rows passed, corrupt history_notes/duplicate keys/NaN/duplicate IDs silently regenerated",
+   "severity": "P1",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_gov_evidence_014.py (both repos, IV-024..IV-032)",
+   "fixture_refs": [
+    {
+     "repo": "KRI",
+     "path": "tests/engineering/test_gov_evidence_014.py"
+    },
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_014.py"
+    }
+   ],
+   "source": "GOV-EVIDENCE-014 independent probes"
+  },
+  {
+   "id": "IV-029",
+   "definition": "mutation origin: copied/renamed genuine probe failure (KRI) and mutant invoking probe helper (AURA) credited KILLED",
+   "severity": "P1",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_gov_evidence_014.py (both repos, IV-024..IV-032)",
+   "fixture_refs": [
+    {
+     "repo": "KRI",
+     "path": "tests/engineering/test_gov_evidence_014.py"
+    },
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_014.py"
+    }
+   ],
+   "source": "GOV-EVIDENCE-014 independent probes"
+  },
+  {
+   "id": "IV-030",
+   "definition": "reason-code forgery: mention-only/PASS invariant, generic/unknown BLOCKED codes, forged EngineError message text, SystemExit/empty trial set produced blocked-as-expected",
+   "severity": "P1",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_gov_evidence_014.py (both repos, IV-024..IV-032)",
+   "fixture_refs": [
+    {
+     "repo": "KRI",
+     "path": "tests/engineering/test_gov_evidence_014.py"
+    },
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_014.py"
+    }
+   ],
+   "source": "GOV-EVIDENCE-014 independent probes"
+  },
+  {
+   "id": "IV-031",
+   "definition": "criteria binding evasion: stale binding below walk depth, synonym/zero-width keys, nested stale revision/contract; stale evidence relabelled restored verified, caller criteria stamp trusted",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_gov_evidence_014.py (both repos, IV-024..IV-032)",
+   "fixture_refs": [
+    {
+     "repo": "KRI",
+     "path": "tests/engineering/test_gov_evidence_014.py"
+    },
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_014.py"
+    }
+   ],
+   "source": "GOV-EVIDENCE-014 independent probes"
+  },
+  {
+   "id": "IV-032",
+   "definition": "status revalidation: external criteria change or contradictory provider tampered into persisted state still showed verified on stale instance",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_gov_evidence_014.py (both repos, IV-024..IV-032)",
+   "fixture_refs": [
+    {
+     "repo": "KRI",
+     "path": "tests/engineering/test_gov_evidence_014.py"
+    },
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_014.py"
+    }
+   ],
+   "source": "GOV-EVIDENCE-014 independent probes"
+  },
+  {
+   "id": "REV015",
+   "definition": "DEFINITION_PENDING: GOV-REV-015 reviewer definitions (78/100) unavailable in parent brief, repos and runtime record at packet014 build; not invented; adjacent IV-024..IV-032 bypasses fixed pending exact definitions",
+   "severity": "P0",
+   "status": "OPEN",
+   "regression": "none - definition pending",
+   "fixture_refs": [],
+   "source": "GOV-REV-015 (definition pending)",
+   "disposition_reason": "OPEN: exact REV015 definitions must be supplied/retrieved before closure can be claimed; packet014 fixes adjacent probed bypasses only"
   }
  ],
  "superseded_history": [
@@ -1006,6 +1178,7 @@
   "IV-010/IV-015 remain OPEN_DESIGN: canonical definitions unavailable in-repo and not invented.",
   "GOV-EVIDENCE-011 AURA Engine fixes landed (7071491); REV010-003/004/005/007 and REV012-001/002 moved OPEN -> FIXED_PENDING_VERIFICATION.",
   "GOV-EVIDENCE-012: IV-017..IV-023 appended from independent adversarial probes of packet011 fixes in both repos (same IDs, merged definitions noting AURA/KRI variants); REV013 recorded DEFINITION_PENDING/OPEN - definitions unavailable in-repo, not invented.",
-  "GOV-EVIDENCE-013: exact REV013-001..005 + REV014-001..003 registered individually from GOV-REV-013/014 report (75/100 NO-GO), aggregate REV013 placeholder moved to superseded_history; fixes in both repos FIXED_PENDING_VERIFICATION."
+  "GOV-EVIDENCE-013: exact REV013-001..005 + REV014-001..003 registered individually from GOV-REV-013/014 report (75/100 NO-GO), aggregate REV013 placeholder moved to superseded_history; fixes in both repos FIXED_PENDING_VERIFICATION.",
+  "GOV-EVIDENCE-014: IV-024..IV-032 appended from independent adversarial probes of packet013 fixes in both repos; REV015 recorded DEFINITION_PENDING/OPEN (78/100, definitions unavailable, not invented)."
  ]
 }
