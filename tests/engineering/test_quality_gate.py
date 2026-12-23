@@ -5,7 +5,7 @@ from quality_gate import validate
 
 def base():
     return {"project":"KRI" if False else "PROJ","task_id":"T1","commit":"abc123","verdict":"GO","implementer":"muse","review_required":True,
-      "review":{"status":"COMPLETED","decision":"GO","reviewer":"chatgpt","commit":"abc123","project":"PROJ","task_id":"T1","criteria_hash":"crit1"},
+      "review":{"id":"R1","status":"COMPLETED","decision":"GO","reviewer":"chatgpt","commit":"abc123","project":"PROJ","task_id":"T1","criteria_hash":"crit1"},
       "approvals":{"verifier":"ci","approver":"ajay"},
       "claims":[{"id":"C1","status":"PASS","evidence_ids":["E1"],"required_levels":["L2","L4"]}],
       "evidence":[{"id":"E1","project":"PROJ","task_id":"T1","command":"make test","commit":"abc123","criteria_hash":"crit1","result":"PASS","exit_code":0,"level":"L2","dependency_mode":"real"},
@@ -271,3 +271,87 @@ class TestGOVREV005RemainingHoles(unittest.TestCase):
               lambda m:m.update(overall_score="95")]
         for i,mut in enumerate(muts):
             m=good(); mut(m); self.assertTrue(codes(m),i)
+
+class TestREV008(unittest.TestCase):
+    # Failing-before (KRI 50092e6 / AURA f032fa5): each mutated manifest
+    # below returned [] (GO qualified) unless noted.
+    def test_contradictory_human_approval_flags(self):
+        m=good(); m["human_approval_required"]=False
+        m["review"]["human_approval_required"]=True
+        m["approvals"].update(human="ajay",human_approved=True)
+        self.assertIn("NEW004",codes(m))
+        m=good(); m["human_approval_required"]=True
+        m["approvals"].update(human_approval_required=False,human="ajay",human_approved=True)
+        self.assertIn("NEW004",codes(m))
+        for a,b in ((False,True),(True,False)):
+            m=good(); m["human_approval_required"]=True
+            m["approvals"].update(human="ajay",human_approved=a)
+            m["review"]["human_approved"]=b
+            self.assertIn("NEW004",codes(m),(a,b))
+        # consistent declarations remain legitimate
+        m=good(); m["human_approval_required"]=True
+        m["approvals"].update(human="ajay",human_approved=True)
+        self.assertEqual(validate(m),[])
+        m=good(); m["approvals"].update(human_approval_required=False,human_approved=False)
+        self.assertEqual(validate(m),[])
+    def test_top_level_criteria_version_binding(self):
+        m=good(); m["criteria_version"]=2
+        m["acceptance_criteria"]["criteria_version"]=1
+        for e in m["evidence"]: e["criteria_version"]=1
+        m["review"]["criteria_version"]=1
+        self.assertIn("DEF003",codes(m))
+        m=good(); m["criteria_version"]=2  # evidence/review unbound
+        self.assertIn("DEF003",codes(m))
+        m=good(); m["acceptance_criteria"].update(version=1,criteria_version=2)
+        for e in m["evidence"]: e["criteria_version"]=2
+        m["review"]["criteria_version"]=2
+        self.assertIn("DEF003",codes(m))
+        m=good()  # evidence vs review disagree, no manifest declaration
+        for e in m["evidence"]: e["criteria_version"]=1
+        m["review"]["criteria_version"]=2
+        self.assertIn("DEF003",codes(m))
+        m=good(); m["criteria_version"]=2  # all agree: legitimate
+        m["acceptance_criteria"]["criteria_version"]=2
+        for e in m["evidence"]: e["criteria_version"]=2
+        m["review"]["criteria_version"]=2
+        self.assertEqual(validate(m),[])
+    def test_missing_review_id(self):
+        m=good(); del m["review"]["id"]; self.assertIn("NEW002",codes(m))
+        for bad in ("","   ",123,["R1"],None):
+            m=good(); m["review"]["id"]=bad; self.assertIn("NEW002",codes(m),repr(bad))
+        self.assertEqual(validate(good()),[])  # id R1 present
+    def test_decision_complete_is_not_approval(self):
+        m=good(); m["review"]["decision"]="COMPLETE"
+        self.assertTrue(codes(m) & {"NEW004","NEW006"})
+        m=good(); del m["review"]["decision"]; m["review"]["verdict"]="COMPLETE"
+        self.assertTrue(codes(m) & {"NEW004","NEW006"})
+        m=good(); m["review"].update(decision="COMPLETE",verdict="COMPLETE")
+        self.assertTrue(codes(m) & {"NEW004","NEW006"})
+        # status COMPLETED + approving decision stays legitimate (fixture)
+        self.assertEqual(validate(good()),[])
+    def test_emptied_evidence_chain(self):
+        m=good(); m["evidence"]=[]; self.assertIn("DEF001",codes(m))
+        m=good()  # evidence present but none PASS
+        for e in m["evidence"]: e.update(result="FAIL",exit_code=1)
+        self.assertIn("DEF001",codes(m))
+        m=good(); m["claims"][0]["evidence_ids"]=[]; self.assertIn("F01",codes(m))
+        m=good(); m["findings"]=[{"id":"X","severity":"P0","status":"VERIFIED_CLOSED",
+            "closed_by":"chatgpt","verification_evidence_id":"E1",
+            "resolution_evidence_ids":[]}]
+        self.assertIn("ALT004",codes(m))
+    def test_alias_collision_maker_independence(self):
+        m=good(); m["implementer_aliases"]=["muse-dev"]
+        m["approvals"]["reviewer"]="ci"; m["review"]["reviewer"]="muse-dev"
+        self.assertIn("F08",codes(m))  # independent name must not mask alias
+        m=good(); m["approvals"]["verifier"]="ci"; m["review"]["verifier"]="muse"
+        self.assertIn("F08",codes(m))
+        m=good(); m["implementer_aliases"]=["muse-dev"]
+        m["findings"]=[{"id":"X","severity":"P0","status":"ACCEPTED_RISK",
+                        "accepted_by":"muse-dev"}]
+        self.assertIn("F08",codes(m))
+        m=good(); m["human_approval_required"]=True
+        m["approvals"].update(human="ajay",human_approved=True)
+        m["review"]["human_approver"]="muse"
+        self.assertIn("F08",codes(m))
+        m=good(); m["implementer_aliases"]=["chatgpt"]  # reviewer is an alias
+        self.assertIn("F08",codes(m))

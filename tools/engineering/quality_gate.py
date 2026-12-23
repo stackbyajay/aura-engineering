@@ -261,7 +261,7 @@ def validate(m):
     _raw_dec=review["decision"] if "decision" in review else review.get("verdict")
     _dec=" ".join(str(_raw_dec).upper().replace("_"," ").replace("-"," ").replace("."," ").split()) if isinstance(_raw_dec,str) else ""
     if GO and "decision" in review or GO and "verdict" in review:
-        if not isinstance(_raw_dec,str) or _dec not in ("GO","APPROVED","APPROVE","PASS","ACCEPTED","COMPLETE"):
+        if not isinstance(_raw_dec,str) or _dec not in ("GO","APPROVED","APPROVE","PASS","ACCEPTED"):
             v.append(("NEW004", f"review decision {_raw_dec!r} does not approve GO verdict"))
     if GO and review.get("status") in ("REJECTED",):
         v.append(("NEW004", "review status REJECTED blocks GO verdict"))
@@ -503,7 +503,20 @@ def validate(m):
                                  f"verdict/score"))
 
     # REV007 remaining: criteria_version binding, human approval, malformed ids, missing decision
-    _cv = ac0.get("criteria_version") or ac0.get("version")
+    # REV008: top-level criteria_version binds like the acceptance-criteria
+    # one; every declaration (manifest/criteria/review/evidence) must agree.
+    def _cv_norm(x):
+        return str(x).strip() if isinstance(x,(str,int)) and not isinstance(x,bool) else None
+    _cv_decls=[s[k] for s,k in ((m,"criteria_version"),(ac0,"criteria_version"),
+               (ac0,"version"),(review,"criteria_version")) if k in s and s[k] is not None]
+    _cv_decls += [e["criteria_version"] for e in evidence
+                  if "criteria_version" in e and e["criteria_version"] is not None]
+    if any(not _cv_norm(x) for x in _cv_decls):
+        v.append(("DEF003","criteria_version must be a non-blank string/integer"))
+    _cv_set={_cv_norm(x) for x in _cv_decls if _cv_norm(x)}
+    if len(_cv_set)>1:
+        v.append(("DEF003", f"contradictory criteria_version declarations {sorted(_cv_set)}"))
+    _cv = next(iter(_cv_set)) if len(_cv_set)==1 else None
     for e in evidence:
         if "criteria_version" in e and _cv is not None and str(e.get("criteria_version")) != str(_cv):
             v.append(("DEF003", f"evidence {e.get('id')} criteria_version {e.get('criteria_version')!r} != {_cv!r}"))
@@ -513,7 +526,11 @@ def validate(m):
         for it in items:
             if not isinstance(it.get("id"),str) or not it["id"].strip():
                 v.append(("NEW002", f"{label} id missing/malformed"))
-    if review and ("id" in review) and (not isinstance(review.get("id"),str) or not review["id"].strip()):
+    # REV008: a completed review / GO verdict must name its review id.
+    if GO or review.get("status")=="COMPLETED":
+        if not (isinstance(review.get("id"),str) and review["id"].strip()):
+            v.append(("NEW002","completed/GO review missing review id"))
+    elif review and ("id" in review) and (not isinstance(review.get("id"),str) or not review["id"].strip()):
         v.append(("NEW002","review id malformed"))
     if GO:
         if review.get("status")=="COMPLETED" and "decision" not in review and "verdict" not in review:
@@ -548,8 +565,47 @@ def validate(m):
     if GO and "decision" in review and "verdict" in review:
         for _k in ("decision","verdict"):
             _d=" ".join(str(review[_k]).upper().replace("_"," ").replace("-"," ").split()) if isinstance(review[_k],str) else ""
-            if _d not in ("GO","APPROVED","APPROVE","PASS","ACCEPTED","COMPLETE"):
+            if _d not in ("GO","APPROVED","APPROVE","PASS","ACCEPTED"):
                 v.append(("NEW004",f"review {_k} {review[_k]!r} does not approve GO"))
+
+    # REV008 validator gaps (existing registry IDs only)
+    # Contradictory human-approval declarations cannot support GO: every
+    # declaration must agree and be boolean; human_approved=False in one
+    # place is not masked by True in another.
+    _req_vals=[s["human_approval_required"] for s in (m,review,approvals)
+               if "human_approval_required" in s]
+    if any(not isinstance(x,bool) for x in _req_vals) or len(set(_req_vals))>1:
+        v.append(("NEW004","contradictory/malformed human_approval_required declarations"))
+    _ha_vals=[s["human_approved"] for s in (m,review,approvals)
+              if "human_approved" in s]
+    if _ha_vals and (any(not isinstance(x,bool) for x in _ha_vals)
+                     or len(set(_ha_vals))>1):
+        v.append(("NEW004","contradictory/malformed human_approved declarations"))
+    # GO requires a non-empty evidence chain incl. at least one PASS item;
+    # an explicitly emptied resolution chain verifies nothing.
+    if GO and not any(e.get("result")=="PASS" for e in evidence):
+        v.append(("DEF001","GO manifest has no PASS evidence"))
+    for f in findings:
+        if "resolution_evidence_ids" in f and not f.get("resolution_evidence_ids"):
+            v.append(("ALT004", f"finding {f.get('id')} resolution_evidence_ids emptied"))
+    # Maker independence: every named verifier/reviewer/approver/human
+    # identity in every source is checked against implementer aliases;
+    # an independent name in one source does not mask an alias in another.
+    _f08_msgs={msg for c,msg in v if c=="F08"}
+    for src in (m,approvals,review):
+        for role in ("verifier","reviewer","approver","human","human_approver"):
+            who=src.get(role)
+            if isinstance(who,str) and who.strip() and who.strip().lower() in alias_set:
+                msg=f"{role} {who} is the implementer (self-approval)"
+                if msg not in _f08_msgs:
+                    v.append(("F08",msg)); _f08_msgs.add(msg)
+    for f in findings:
+        for k in ("accepted_by","closed_by"):
+            who=f.get(k)
+            if isinstance(who,str) and who.strip() and who.strip().lower() in alias_set:
+                msg=f"finding {f.get('id')} {k} {who} is the implementer (self-approval)"
+                if msg not in _f08_msgs:
+                    v.append(("F08",msg)); _f08_msgs.add(msg)
     return v
 
 def main(argv=None):
