@@ -152,10 +152,39 @@ class TestExactDEFNEW(unittest.TestCase):
     def test_def004_mandatory_default(self):
         m=good(); m["claims"].append({"id":"C2","status":"FAIL","evidence_ids":[]}); self.assertIn("DEF004",codes(m))
     def test_new001_review_unbound(self):
-        m=good(); del m["review"]["criteria_hash"]; self.assertIn("NEW001",codes(m))
+        m=good(); del m["review"]["criteria_hash"]; self.assertIn("ALT001",codes(m))
     def test_new002_pass_no_command(self):
-        m=good(); del m["evidence"][0]["command"]; self.assertIn("NEW002",codes(m))
+        m=good(); del m["evidence"][0]["command"]; self.assertIn("ALT002",codes(m))
     def test_new003_criteria_self_review(self):
-        m=good(); m["acceptance_criteria"]["change_reviewed_by"]="Muse"; self.assertIn("NEW003",codes(m))
+        m=good(); m["acceptance_criteria"]["change_reviewed_by"]="Muse"; self.assertIn("ALT003",codes(m))
     def test_new004_closed_without_evidence(self):
-        m=good(); m["findings"]=[{"id":"X1","severity":"P0","status":"VERIFIED_CLOSED","closed_by":"chatgpt"}]; self.assertIn("NEW004",codes(m))
+        m=good(); m["findings"]=[{"id":"X1","severity":"P0","status":"VERIFIED_CLOSED","closed_by":"chatgpt"}]; self.assertIn("ALT004",codes(m))
+
+class TestGOVREV004Exact(unittest.TestCase):
+    def test_new001_mock_l4_any_case(self):
+        for lvl in ("L4","l4"," L5 ","real"):
+            m=good(); m["evidence"][1]["dependency_mode"]="mock"; m["evidence"][1]["integration_level"]=lvl
+            self.assertIn("NEW001",codes(m),lvl)
+    def test_new002_malformed_nested_ids_no_crash(self):
+        for bad in ([["E1"]],[{"x":1}],"E1",[123],[None],["  "]):
+            m=good(); m["claims"][0]["evidence_ids"]=bad; self.assertIn("NEW002",codes(m),repr(bad))
+        m=good(); m["evidence"][0]["id"]=["E1"]; self.assertIn("NEW002",codes(m))
+    def test_new003_whitespace_reviewer(self):
+        m=good(); m["review"]["reviewer"]="   "; self.assertIn("NEW003",codes(m))
+    def test_new004_review_nogo_blocks_go(self):
+        m=good(); m["review"]["decision"]="NO-GO"; self.assertIn("NEW004",codes(m))
+        m=good(); m["review"]["decision"]="GO"; self.assertNotIn("NEW004",codes(m))
+    def test_def001_all_na_go(self):
+        m=good(); m["claims"]=[{"id":"C1","status":"NOT_APPLICABLE","evidence_ids":[]}]
+        self.assertIn("DEF001",codes(m))
+        m=good(); m["claims"].append({"id":"C2","status":"NOT_APPLICABLE","evidence_ids":[],"na_justification":"no hardware in scope"})
+        self.assertNotIn("DEF001",codes(m))
+    def test_def003_wrong_contract_criteria(self):
+        m=good(); m["contract_id"]="K1"; m["evidence"][0]["contract_id"]="K9"; self.assertIn("DEF003",codes(m))
+        m=good(); m["evidence"][0]["criteria_hash"]="crit9"; self.assertIn("DEF003",codes(m))
+        m=good(); m["contract_id"]="K1"
+        for e in m["evidence"]: e["contract_id"]="K1"; e["criteria_hash"]="crit1"
+        self.assertNotIn("DEF003",codes(m))
+    def test_def005_stale_verified_and_maker_reviewer(self):
+        m=good(); m["tasks"]=[{"id":"t1","status":"verified","criteria_hash":"old"}]; self.assertIn("DEF005",codes(m))
+        m=good(); m["acceptance_criteria"]["change_reviewed_by"]="Muse"; self.assertIn("DEF005",codes(m))

@@ -1,13 +1,17 @@
-# Finding Registry (GOV-REV-003)
-| ID | Severity | Status | Regression |
-|---|---|---|---|
-| DEF001 verdict-only GO | P0 | FIXED_PENDING_VERIFICATION | TestExactDEFNEW.test_def001 |
-| DEF002 evidence commit/exit_code stripped | P0 | FIXED_PENDING_VERIFICATION | test_def002 |
-| DEF003 wrong project/task evidence | P0 | FIXED_PENDING_VERIFICATION | test_def003 |
-| DEF004 mandatory-default drift KRI/AURA | P0 | FIXED_PENDING_VERIFICATION | test_def004 (both repos) |
-| DEF005 AURA I09 stale verified + maker reviewer | P0 | FIXED_PENDING_VERIFICATION | TestDEF005I09 (AURA) |
-| NEW001 review not bound project/task/criteria | P1 | FIXED_PENDING_VERIFICATION | test_new001 |
-| NEW002 PASS evidence without command | P1 | FIXED_PENDING_VERIFICATION | test_new002 |
-| NEW003 criteria change self-review | P1 | FIXED_PENDING_VERIFICATION | test_new003 |
-| NEW004 VERIFIED_CLOSED without bound PASS evidence | P1 | FIXED_PENDING_VERIFICATION | test_new004 |
-NEW001-004 were not defined in-repo; defined here as next bypass class, pending reviewer confirmation.
+# Finding Registry — canonical (identical in KRI and AURA; IDs never redefined)
+Source: GOV-REV-003/004. Status FIXED_PENDING_VERIFICATION until independent re-score.
+| ID | Definition (exact) | Severity | Status | Regression |
+|---|---|---|---|---|
+| DEF001 | verdict-only/empty GO; all-N/A GO, unjustified mandatory N/A | P0 | FIXED_PENDING_VERIFICATION | test_def001* |
+| DEF002 | evidence commit/exit_code stripped | P0 | FIXED_PENDING_VERIFICATION | test_def002* |
+| DEF003 | wrong project/task/contract/criteria-version evidence | P0 | FIXED_PENDING_VERIFICATION | test_def003* |
+| DEF004 | mandatory-default drift KRI/AURA | P0 | FIXED_PENDING_VERIFICATION | test_def004* |
+| DEF005 | AURA I09 stale verified + maker criteria reviewer | P0 | FIXED_PENDING_VERIFICATION | test_def005*, TestDEF005I09 (AURA) |
+| NEW001 | integration_level case regression: mock L4/L5/L7 accepted | P0 | FIXED_PENDING_VERIFICATION | test_new001_mock_l4_any_case |
+| NEW002 | malformed nested evidence ids crash validator | P1 | FIXED_PENDING_VERIFICATION | test_new002_malformed_nested_ids_no_crash |
+| NEW003 | whitespace-only reviewer accepted | P1 | FIXED_PENDING_VERIFICATION | test_new003_whitespace_reviewer |
+| NEW004 | completed review NO-GO not blocking GO | P1 | FIXED_PENDING_VERIFICATION | test_new004_review_nogo_blocks_go |
+| ALT001 | review not bound project/task/criteria (was mislabelled NEW001 in packet003) | P1 | FIXED_PENDING_VERIFICATION | test_new001_review_unbound |
+| ALT002 | PASS evidence without command (was NEW002) | P1 | FIXED_PENDING_VERIFICATION | test_new002_pass_no_command |
+| ALT003 | criteria change self-review (was NEW003) | P1 | FIXED_PENDING_VERIFICATION | test_new003_criteria_self_review |
+| ALT004 | VERIFIED_CLOSED without bound PASS evidence (was NEW004) | P1 | FIXED_PENDING_VERIFICATION | test_new004_closed_without_evidence |

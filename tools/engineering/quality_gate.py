@@ -46,7 +46,7 @@ def validate(m):
             c["required_levels"]=[_norm(x) for x in c["required_levels"]]
     for e in evidence:
         for k in ("result","level","integration_level"):
-            if isinstance(e.get(k),str): e[k]=_norm(e[k]) if k!="integration_level" else _low(e[k])
+            if isinstance(e.get(k),str): e[k]=_norm(e[k])
         if isinstance(e.get("dependency_mode"),str): e["dependency_mode"]=_low(e["dependency_mode"])
     for f in findings:
         if isinstance(f.get("severity"),str): f["severity"]=_norm(f["severity"])
@@ -83,7 +83,16 @@ def validate(m):
     if review.get("status")=="COMPLETED" and commit and review.get("commit")!=commit:
         v.append(("DEF005","completed review not bound to this commit"))
 
-    # ---- Exact DEF001-005 + NEW001-004 (GOV-REV-003) ----
+    # NEW002 sanitize nested ids before any dict-key use
+    for c in claims:
+        ids=c.get("evidence_ids")
+        if ids is not None and (not isinstance(ids,list) or any(not isinstance(i,str) or not i.strip() for i in ids)):
+            v.append(("NEW002", f"claim {c.get('id')} evidence_ids must be list of non-empty strings")); c["evidence_ids"]=[]
+    for label,items in (("claim",claims),("evidence",evidence),("finding",findings)):
+        for it in items:
+            if it.get("id") is not None and not isinstance(it.get("id"),str):
+                v.append(("NEW002", f"{label} id must be a string")); it["id"]=repr(it["id"])
+    # ---- Exact DEF001-005 + ALT001-004 (GOV-REV-003) ----
     GO = m.get("verdict") in ("GO","PASS","COMPLETE")
     ac0 = m.get("acceptance_criteria") or {}
     if GO:
@@ -95,13 +104,13 @@ def validate(m):
         if not evidence: v.append(("DEF001","GO manifest has no evidence"))
         if review.get("status")!="COMPLETED":
             v.append(("DEF001","GO manifest without completed independent review"))
-        # NEW001 review bound to project/task/criteria, not just commit
+        # ALT001 review bound to project/task/criteria, not just commit
         for k in ("project","task_id"):
             if review.get(k)!=m.get(k):
-                v.append(("NEW001", f"review {k} {review.get(k)!r} != manifest {m.get(k)!r}"))
+                v.append(("ALT001", f"review {k} {review.get(k)!r} != manifest {m.get(k)!r}"))
         crit = ac0.get("hash") or ac0.get("current_hash") or ac0.get("revision")
         if review.get("criteria_hash") not in (crit,) and review.get("criteria_revision") not in (crit,):
-            v.append(("NEW001","review not bound to acceptance criteria"))
+            v.append(("ALT001","review not bound to acceptance criteria"))
     for e in evidence:
         # DEF002 evidence stripped of commit/exit_code is not evidence
         if not e.get("commit"): v.append(("DEF002", f"evidence {e.get('id')} missing commit"))
@@ -111,31 +120,76 @@ def validate(m):
         for k in ("project","task_id"):
             if e.get(k)!=m.get(k):
                 v.append(("DEF003", f"evidence {e.get('id')} {k} {e.get(k)!r} != manifest {m.get(k)!r}"))
-        # NEW002 PASS evidence must record how it was produced
+        # ALT002 PASS evidence must record how it was produced
         if e.get("result")=="PASS" and not e.get("command"):
-            v.append(("NEW002", f"PASS evidence {e.get('id')} missing command"))
+            v.append(("ALT002", f"PASS evidence {e.get('id')} missing command"))
     # DEF004 mandatory defaults True in BOTH repos (no policy drift)
     if GO:
         for c in claims:
             if c.get("mandatory", True) and c.get("status") not in ("PASS","NOT_APPLICABLE"):
                 v.append(("DEF004", f"mandatory(default) claim {c.get('id')} is {c.get('status')} but verdict {m.get('verdict')}"))
-    # NEW003 criteria change reviewed by implementer/alias is self-review
+    # ALT003 criteria change reviewed by implementer/alias is self-review
     impl = (m.get("implementer") or "").strip().lower()
     alias_set = {a.strip().lower() for a in (m.get("implementer_aliases") or []) if isinstance(a,str)} | {impl}
     cr = ac0.get("change_reviewed_by")
     if cr and isinstance(cr,str) and cr.strip().lower() in alias_set:
-        v.append(("NEW003","acceptance criteria change reviewed by implementer"))
-    # NEW004 verified-closed finding needs PASS evidence on this commit, closer != implementer
+        v.append(("ALT003","acceptance criteria change reviewed by implementer"))
+    # ALT004 verified-closed finding needs PASS evidence on this commit, closer != implementer
     _ev = {e.get("id"): e for e in evidence}
     for f in findings:
         if f.get("status")=="VERIFIED_CLOSED":
             vid = f.get("verification_evidence_id")
             ev = _ev.get(vid) if vid else None
             if ev is None or ev.get("result")!="PASS" or ev.get("commit")!=commit:
-                v.append(("NEW004", f"finding {f.get('id')} VERIFIED_CLOSED without PASS evidence bound to commit"))
+                v.append(("ALT004", f"finding {f.get('id')} VERIFIED_CLOSED without PASS evidence bound to commit"))
             cb = f.get("closed_by")
             if cb and isinstance(cb,str) and cb.strip().lower() in alias_set:
-                v.append(("NEW004", f"finding {f.get('id')} closed by implementer"))
+                v.append(("ALT004", f"finding {f.get('id')} closed by implementer"))
+
+    # ---- GOV-REV-004 exact NEW001-004 + DEF001/003/005 remaining ----
+    # NEW002 malformed nested ids: violation, never crash (unhashable/non-str)
+    for c in claims:
+        ids=c.get("evidence_ids")
+        if ids is not None and (not isinstance(ids,list) or any(not isinstance(i,str) or not i.strip() for i in ids)):
+            v.append(("NEW002", f"claim {c.get('id')} evidence_ids must be list of non-empty strings")); c["evidence_ids"]=[]
+    for label,items in (("claim",claims),("evidence",evidence),("finding",findings)):
+        for it in items:
+            if it.get("id") is not None and not isinstance(it.get("id"),str):
+                v.append(("NEW002", f"{label} id must be a string")); it["id"]=repr(it["id"])
+    # NEW001 mock integration_level case regression is handled by _norm above;
+    # explicit check so L4/L5/L7/REAL mock can never pass in any case
+    for e in evidence:
+        if e.get("dependency_mode")=="mock" and str(e.get("integration_level") or "").strip().upper() in ("REAL","L4","L5","L7"):
+            if not any(c=="NEW001" for c,_ in v): v.append(("NEW001", f"evidence {e.get('id')} mock labelled {e.get('integration_level')}"))
+    # NEW003 whitespace-only reviewer identity is anonymous
+    if review.get("status")=="COMPLETED" and not (isinstance(review.get("reviewer"),str) and review["reviewer"].strip()):
+        v.append(("NEW003","completed review reviewer is blank/whitespace"))
+    # NEW004 completed review decision NO-GO/rejected blocks GO
+    _dec=_norm(review.get("decision") or review.get("verdict") or "")
+    if GO and (_dec in ("NO-GO","NO GO","REJECTED","REJECT","FAIL") or review.get("status") in ("REJECTED",)):
+        v.append(("NEW004", f"review decision {_dec or review.get('status')} blocks GO verdict"))
+    # DEF001 all-N/A GO / unjustified N/A mandatory claim
+    if GO and claims and all(c.get("status")=="NOT_APPLICABLE" for c in claims):
+        v.append(("DEF001","GO with all claims NOT_APPLICABLE (no PASS claim)"))
+    if GO:
+        for c in claims:
+            if c.get("mandatory",True) and c.get("status")=="NOT_APPLICABLE" and not str(c.get("na_justification") or c.get("not_applicable_reason") or "").strip():
+                v.append(("DEF001", f"mandatory N/A claim {c.get('id')} without justification"))
+    # DEF003 wrong contract / criteria-version evidence
+    _crit=ac0.get("hash") or ac0.get("current_hash") or ac0.get("revision")
+    for e in evidence:
+        if "contract_id" in e and e.get("contract_id")!=m.get("contract_id"):
+            v.append(("DEF003", f"evidence {e.get('id')} contract_id {e.get('contract_id')!r} != manifest {m.get('contract_id')!r}"))
+        for k in ("criteria_hash","criteria_revision"):
+            if k in e and e.get(k)!=_crit:
+                v.append(("DEF003", f"evidence {e.get('id')} {k} {e.get(k)!r} != manifest criteria {_crit!r}"))
+    # DEF005 stale-criteria verified task / maker criteria reviewer (manifest level;
+    # AURA invariants.py enforces state-machine level)
+    for t in (m.get("tasks") or []):
+        if isinstance(t,dict) and t.get("status")=="verified" and t.get("criteria_hash") not in (None,_crit):
+            v.append(("DEF005", f"task {t.get('id')} verified under stale criteria"))
+    if cr and isinstance(cr,str) and cr.strip().lower() in alias_set:
+        v.append(("DEF005","criteria change reviewed by implementer (I09)"))
     ev_by_id = {e.get("id"): e for e in evidence if isinstance(e, dict)}
     # F09 stale evidence / malformed evidence
     for e in evidence:
@@ -147,7 +201,7 @@ def validate(m):
         if e.get("exit_code") not in (None, 0) and e.get("result") == "PASS":
             v.append(("F05", f"evidence {e.get('id')} exit_code={e['exit_code']} but result PASS"))
         # F03 mock labelled real
-        if e.get("dependency_mode") == "mock" and e.get("integration_level") in ("real","L4","L5","L7"):
+        if e.get("dependency_mode") == "mock" and e.get("integration_level") in ("REAL","L4","L5","L7"):
             v.append(("F03", f"evidence {e.get('id')} mock labelled {e.get('integration_level')}"))
     for c in claims:
         st = c.get("status"); ev_ids = c.get("evidence_ids") or []
