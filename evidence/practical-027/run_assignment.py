@@ -26,6 +26,11 @@ Phases:
               maker self-verify must be rejected, distinct
               verifier verifies implement and completes
               independent-verify (verified by criteria reviewer)
+REV031-001: crash-claim/finish first revalidate the current
+02-contract.md digest + criteria against the recorded
+confirmation (before Engine construction, so a blocked restart
+advances no state), and again before claim/complete/verify;
+contract modified/deleted after confirmation exits 3 BLOCKED.
 Agent identities are operated by one operator: simulated
 distinct agents, not independent human/LLM review. No Ollama
 call is made (unreachable, BLOCKED; no mock substituted).
@@ -41,7 +46,8 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "src"))
 from aura.confirmation_file import (  # noqa: E402
-    ConfirmationBlocked, load_confirmation, record_from_file)
+    ConfirmationBlocked, load_confirmation, record_from_file,
+    revalidate_recorded_confirmation)
 from aura.engine import Engine, EngineError, acceptance_binding  # noqa: E402
 
 STATE = HERE / "state" / "state.json"
@@ -83,6 +89,23 @@ def engine():
     return Engine(STATE, EVID)
 
 
+def _confirm_kwargs():
+    return dict(task_id="practical027:implement",
+                contract_path=HERE / "02-contract.md",
+                criteria=CRITERIA,
+                decision_id="practical027-confirmation-1",
+                maker_ids=("agent-engineer", "agent-product"),
+                verifier_ids=("agent-verifier",))
+
+
+def revalidate():
+    """REV031-001 freeze check; raises ConfirmationBlocked."""
+    return revalidate_recorded_confirmation(
+        STATE, HERE / "confirmation.txt",
+        confirm_task_id="practical027:confirm",
+        evidence_path=EVID, **_confirm_kwargs())
+
+
 def digest(name):
     return hashlib.sha256((HERE / name).read_bytes()).hexdigest()
 
@@ -97,10 +120,18 @@ def show(eng, label="status"):
     return st
 
 
-def complete_verify(eng, tid, maker, role, output, verifier="agent-verifier"):
+def complete_verify(eng, tid, maker, role, output,
+                    verifier="agent-verifier", gate=None):
+    # gate (REV031-001) runs before claim, complete and verify
+    if gate is not None:
+        gate()
     claim = eng.claim(tid, maker, role)
+    if gate is not None:
+        gate()
     done = eng.complete(tid, maker, output,
                         lease_generation=claim["lease_generation"])
+    if gate is not None:
+        gate()
     eng.verify(tid, verifier, True,
                "checked against recorded criteria and logs",
                **acceptance_binding(done))
@@ -164,12 +195,8 @@ def phase_init():
 def phase_confirm():
     # Validate the file before touching engine state at all.
     try:
-        load_confirmation(
-            HERE / "confirmation.txt", task_id="practical027:implement",
-            contract_path=HERE / "02-contract.md",
-            criteria=CRITERIA, decision_id="practical027-confirmation-1",
-            maker_ids=("agent-engineer", "agent-product"),
-            verifier_ids=("agent-verifier",))
+        load_confirmation(HERE / "confirmation.txt",
+                          **_confirm_kwargs())
     except ConfirmationBlocked as e:
         print(e)
         return 3
@@ -179,21 +206,19 @@ def phase_confirm():
         # any empty/REJECTED/stale/unauthorised/malformed file
         # blocks here, before the confirm task advances.
         data, record = record_from_file(
-            eng, HERE / "confirmation.txt",
-            task_id="practical027:implement",
-            contract_path=HERE / "02-contract.md",
-            criteria=CRITERIA,
-            decision_id="practical027-confirmation-1",
-            maker_ids=("agent-engineer", "agent-product"),
-            verifier_ids=("agent-verifier",))
+            eng, HERE / "confirmation.txt", **_confirm_kwargs())
     except ConfirmationBlocked as e:
         print(e)
         return 3
     print(f"confirmation recorded in engine gate: "
           f"{record['decision_id']} approver={record['approver']} "
           "(SIMULATED, not Ajay)")
-    complete_verify(eng, "practical027:confirm", "agent-product",
-                    "product", {
+    try:
+        # REV031-001: contract frozen while the confirm task
+        # anchoring the approved digests is claimed/completed/
+        # verified.
+        complete_verify(eng, "practical027:confirm",
+                        "agent-product", "product", {
                         "confirmation": data["statement"],
                         "decision": data["decision"],
                         "approver": data["approver"],
@@ -203,13 +228,29 @@ def phase_confirm():
                         "contract_digest": data["contract_digest"],
                         "criteria_digest": data["criteria_digest"],
                         "decision_id": data["decision_id"],
-                    })
+                    },
+                        gate=lambda: load_confirmation(
+                            HERE / "confirmation.txt",
+                            **_confirm_kwargs()))
+    except ConfirmationBlocked as e:
+        print(e)
+        return 3
     show(eng)
     return 0
 
 
 def phase_crash_claim():
+    try:
+        revalidate()  # before Engine: blocked claim, no advance
+    except ConfirmationBlocked as e:
+        print(e)
+        return 3
     eng = engine()
+    try:
+        revalidate()
+    except ConfirmationBlocked as e:
+        print(e)
+        return 3
     claim = eng.claim("practical027:implement", "agent-engineer",
                       "engineering", lease_seconds=2)
     print(f"implement claimed attempt={claim['attempts']} "
@@ -224,6 +265,11 @@ def phase_crash_claim():
 
 
 def phase_finish():
+    try:
+        revalidate()  # before restart/recovery: no state advance
+    except ConfirmationBlocked as e:
+        print(e)
+        return 3
     eng = engine()  # fresh process: lease-expiry recovery at load
     st = show(eng, "status_after_restart")
     task = st["tasks"]["practical027:implement"]
@@ -235,10 +281,20 @@ def phase_finish():
                        "maker-tests.log")
     if tests.returncode != 0:
         return 1
+    try:
+        revalidate()
+    except ConfirmationBlocked as e:
+        print(e)
+        return 3
     claim = eng.claim("practical027:implement", "agent-engineer",
                       "engineering")
     print(f"implement reclaimed attempt={claim['attempts']} "
           f"lease_generation={claim['lease_generation']}")
+    try:
+        revalidate()  # contract frozen through completion
+    except ConfirmationBlocked as e:
+        print(e)
+        return 3
     done = eng.complete("practical027:implement", "agent-engineer", {
         "source_digest": digest("src/logparse.py"),
         "maker_tests": "logs/maker-tests.log exit 0",
@@ -256,16 +312,26 @@ def phase_finish():
         "verifier-acceptance.log")
     if acceptance.returncode != 0:
         return 1
+    try:
+        revalidate()  # contract frozen through verification
+    except ConfirmationBlocked as e:
+        print(e)
+        return 3
     eng.verify("practical027:implement", "agent-verifier", True,
                "held-out acceptance PASS, logs/verifier-acceptance.log",
                **acceptance_binding(done))
     print("practical027:implement verified by agent-verifier")
-    complete_verify(
-        eng, "practical027:independent-verify", "agent-verifier",
-        "verifier", {
-            "acceptance": "logs/verifier-acceptance.log exit 0",
-            "rubric_contract_fidelity": "30/30 (verifier-scored)",
-        }, verifier="agent-criteria-reviewer")
+    try:
+        complete_verify(
+            eng, "practical027:independent-verify",
+            "agent-verifier", "verifier", {
+                "acceptance": "logs/verifier-acceptance.log exit 0",
+                "rubric_contract_fidelity":
+                    "30/30 (verifier-scored)",
+            }, verifier="agent-criteria-reviewer", gate=revalidate)
+    except ConfirmationBlocked as e:
+        print(e)
+        return 3
     show(eng, "final_status")
     return 0 if eng.chain_valid() else 1
 

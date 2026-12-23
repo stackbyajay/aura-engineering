@@ -1,0 +1,60 @@
+REV031-001 exact failing-before: referenced external contract document
+modified/deleted AFTER a valid structured confirmation still allowed
+implementation claim (PRACTICAL-021/027 crash-claim), restart+reclaim+
+complete+verify (021/027 finish), v2 claim/complete/verify + restart
+(PRACTICAL-024 finish/restart), and v1 contract mutation before change.
+Reproduced in temp copies only (tracked evidence state untouched) at
+HEAD 2679b4e branch engineering-framework-v1.1. Approver SIMULATED
+(simulated-approver, not Ajay); human authentication NOT established.
+
+== PRACTICAL-021: mutate 01-clarification.md after confirm, crash-claim
+  $ init exit=0
+  $ confirm exit=0
+  mutated 01-clarification.md after valid confirmation
+  $ crash-claim exit=-9
+  statuses {'practical021:clarify': 'verified', 'practical021:confirm': 'verified', 'practical021:implement': 'running'}
+  BYPASS
+== PRACTICAL-021: mutate after crash-claim, finish (restart+reclaim+complete+verify)
+  $ init exit=0
+  $ confirm exit=0
+  $ crash-claim exit=-9
+  mutated 01-clarification.md after valid confirmation
+  $ finish exit=0
+  statuses {'practical021:clarify': 'verified', 'practical021:confirm': 'verified', 'practical021:implement': 'verified'}
+  BYPASS
+== PRACTICAL-027: mutate 02-contract.md after confirm, crash-claim
+  $ init exit=0
+  $ confirm exit=0
+  mutated 02-contract.md after valid confirmation
+  claim marker written: True statuses {'practical027:clarify': 'verified', 'practical027:confirm': 'verified', 'practical027:implement': 'running', 'practical027:independent-verify': 'pending'}
+  BYPASS
+== PRACTICAL-027: mutate after crash-claim, finish
+  $ init exit=0
+  $ confirm exit=0
+  mutated 02-contract.md after valid confirmation
+  $ finish exit=0
+  statuses {'practical027:clarify': 'verified', 'practical027:confirm': 'verified', 'practical027:implement': 'verified', 'practical027:independent-verify': 'verified'}
+  BYPASS
+== PRACTICAL-024: mutate 03-contract-v2.md after reconfirm, finish+restart
+  $ init exit=0
+  $ change exit=0
+  $ reconfirm exit=0
+  mutated 03-contract-v2.md after valid confirmation
+  $ finish exit=0
+  statuses {'practical024:clarify': 'verified', 'practical024:confirm-v1': 'verified', 'practical024:implement': 'running', 'practical024v2:implement-v2': 'verified', 'practical024v2:reconfirm-v2': 'verified', 'practical024v2:restate-v2': 'verified'}
+  BYPASS
+  $ restart exit=0
+  restart-after-mutation BYPASS
+== PRACTICAL-024: mutate 01-contract-v1.md after init, change
+  $ init exit=0
+  mutated 01-contract-v1.md after valid confirmation
+  $ change exit=0
+  statuses {'practical024:clarify': 'verified', 'practical024:confirm-v1': 'verified', 'practical024:implement': 'running', 'practical024v2:implement-v2': 'pending', 'practical024v2:reconfirm-v2': 'pending', 'practical024v2:restate-v2': 'verified'}
+  BYPASS
+== PRACTICAL-021: DELETE contract after confirm, crash-claim
+  $ init exit=0
+  $ confirm exit=0
+  deleted 01-clarification.md
+  $ crash-claim exit=-9
+  statuses {'practical021:clarify': 'verified', 'practical021:confirm': 'verified', 'practical021:implement': 'running'}
+  BYPASS

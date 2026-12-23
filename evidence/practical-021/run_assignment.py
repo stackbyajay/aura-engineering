@@ -16,6 +16,11 @@ Phases (each a fresh process, state persisted under state/):
   crash-claim claim implement with 2s lease, then SIGKILL self
   finish      restart Engine (recovery), reclaim, gcc+tests for real,
               complete, distinct verifier verifies, print final status
+REV031-001: crash-claim/finish first revalidate the current
+01-clarification.md digest + criteria against the recorded
+confirmation (before Engine construction, so a blocked restart
+advances no state), and again before reclaim/complete/verify;
+contract modified/deleted after confirmation exits 3 BLOCKED.
 Agent identities are operated by this one operator: simulated distinct
 agents, not independent LLM/human review. No Ollama call is made here.
 """
@@ -26,7 +31,8 @@ HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "src"))
 from aura.confirmation_file import (ConfirmationBlocked,
                                     load_confirmation,
-                                    record_from_file)
+                                    record_from_file,
+                                    revalidate_recorded_confirmation)
 from aura.engine import Engine, EngineError, acceptance_binding
 
 STATE = HERE / "state" / "state.json"
@@ -50,6 +56,21 @@ SPECS = [
 
 def engine():
     return Engine(STATE, EVID)
+
+def _confirm_kwargs():
+    return dict(task_id=f"{WF}:implement",
+                contract_path=HERE / "01-clarification.md",
+                criteria=SPECS[2]["acceptance_criteria"],
+                decision_id="practical021-confirmation-1",
+                maker_ids=("agent-engineer", "agent-product"),
+                verifier_ids=("agent-verifier",))
+
+def revalidate():
+    """REV031-001 freeze check; raises ConfirmationBlocked."""
+    return revalidate_recorded_confirmation(
+        STATE, HERE / "confirmation.txt",
+        confirm_task_id=f"{WF}:confirm", evidence_path=EVID,
+        **_confirm_kwargs())
 
 def show(label, obj):
     print(label, json.dumps(obj, indent=2, sort_keys=True, default=str))
@@ -96,12 +117,8 @@ def phase_init():
 def phase_confirm():
     # Validate the file before touching engine state at all.
     try:
-        load_confirmation(
-            HERE / "confirmation.txt", task_id=f"{WF}:implement",
-            contract_path=HERE / "01-clarification.md",
-            criteria=SPECS[2]["acceptance_criteria"], decision_id="practical021-confirmation-1",
-            maker_ids=("agent-engineer", "agent-product"),
-            verifier_ids=("agent-verifier",))
+        load_confirmation(HERE / "confirmation.txt",
+                          **_confirm_kwargs())
     except ConfirmationBlocked as e:
         print(e)
         return 3
@@ -111,19 +128,24 @@ def phase_confirm():
         # any empty/REJECTED/stale/unauthorised/malformed file
         # blocks here, before the confirm task advances.
         data, record = record_from_file(
-            eng, HERE / "confirmation.txt",
-            task_id=f"{WF}:implement",
-            contract_path=HERE / "01-clarification.md",
-            criteria=SPECS[2]["acceptance_criteria"],
-            decision_id="practical021-confirmation-1",
-            maker_ids=("agent-engineer", "agent-product"),
-            verifier_ids=("agent-verifier",))
+            eng, HERE / "confirmation.txt", **_confirm_kwargs())
     except ConfirmationBlocked as e:
         print(e)
         return 3
     print(f"confirmation recorded in engine gate: {record['decision_id']} "
           f"approver={record['approver']} (SIMULATED, not Ajay)")
-    c = eng.claim(f"{WF}:confirm", "agent-product", "product")
+    try:
+        # REV031-001: contract must not change between recording
+        # the confirmation and claiming/completing/verifying the
+        # confirm task that anchors its approved digests.
+        load_confirmation(HERE / "confirmation.txt",
+                          **_confirm_kwargs())
+        c = eng.claim(f"{WF}:confirm", "agent-product", "product")
+        load_confirmation(HERE / "confirmation.txt",
+                          **_confirm_kwargs())
+    except ConfirmationBlocked as e:
+        print(e)
+        return 3
     done = eng.complete(f"{WF}:confirm", "agent-product", {
         "confirmation": data["statement"],
         "decision": data["decision"],
@@ -134,6 +156,12 @@ def phase_confirm():
         "decision_id": data["decision_id"],
         "confirmation_origin": "SIMULATED approver file, not Ajay",
     }, lease_generation=c["lease_generation"])
+    try:
+        load_confirmation(HERE / "confirmation.txt",
+                          **_confirm_kwargs())
+    except ConfirmationBlocked as e:
+        print(e)
+        return 3
     eng.verify(f"{WF}:confirm", "agent-verifier", True,
                "confirmation present before implement claim",
                **acceptance_binding(done))
@@ -142,7 +170,17 @@ def phase_confirm():
     return 0
 
 def phase_crash_claim():
+    try:
+        revalidate()  # before Engine: blocked claim, no advance
+    except ConfirmationBlocked as e:
+        print(e)
+        return 3
     eng = engine()
+    try:
+        revalidate()
+    except ConfirmationBlocked as e:
+        print(e)
+        return 3
     c = eng.claim(f"{WF}:implement", "agent-engineer", "engineering",
                   lease_seconds=2)
     print(f"claimed implement lease_generation={c['lease_generation']} "
@@ -161,6 +199,11 @@ def run_logged(argv, logname):
     return r
 
 def phase_finish():
+    try:
+        revalidate()  # before restart/recovery: no state advance
+    except ConfirmationBlocked as e:
+        print(e)
+        return 3
     eng = engine()  # restart: expired-lease recovery happens on load
     st = eng.status()["tasks"][f"{WF}:implement"]
     print(f"after restart implement status={st['status']} "
@@ -169,6 +212,11 @@ def phase_finish():
         print("RECOVERY FAIL: expected ready after lease expiry")
         return 1
     print("RECOVERY PASS: interrupted task returned to ready")
+    try:
+        revalidate()
+    except ConfirmationBlocked as e:
+        print(e)
+        return 3
     c = eng.claim(f"{WF}:implement", "agent-engineer", "engineering")
     print(f"reclaimed lease_generation={c['lease_generation']} "
           f"attempt={c['attempts']}")
@@ -183,6 +231,11 @@ def phase_finish():
         return 1
     digests = {n: hashlib.sha256((HERE / "src" / n).read_bytes()).hexdigest()
                for n in ("spsc_ring.h", "spsc_ring.c", "test_spsc_ring.c")}
+    try:
+        revalidate()  # contract frozen through completion
+    except ConfirmationBlocked as e:
+        print(e)
+        return 3
     done = eng.complete(f"{WF}:implement", "agent-engineer", {
         "gcc_exit": gcc.returncode, "test_exit": test.returncode,
         "test_stdout": test.stdout.strip().splitlines(),
@@ -206,6 +259,11 @@ def phase_finish():
         return 1
     except EngineError as e:
         print(f"SELF-APPROVAL PASS: maker verify rejected: {e}")
+    try:
+        revalidate()  # contract frozen through verification
+    except ConfirmationBlocked as e:
+        print(e)
+        return 3
     eng.verify(f"{WF}:implement", "agent-verifier", True,
                "gcc and unit-test exit 0 checked in logs; digests recorded",
                **acceptance_binding(done))

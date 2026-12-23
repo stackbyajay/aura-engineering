@@ -31,6 +31,13 @@ Phases (fresh process each, state under state/):
             v2 code must FAIL (old criteria superseded), maker
             self-verify rejected, distinct verifier verifies against
             v2 criteria only, print final statuses + chain validity
+REV031-001: every claim/complete/verify/restart phase first
+revalidates the current contract file digest + criteria against
+the recorded confirmation (v1: init implement claim + change
+entry; v2: finish + restart; before Engine construction so a
+blocked restart advances no state), and again before claim/
+complete/verify; contract modified/deleted after confirmation
+exits 3 BLOCKED with no state advance.
 Agent identities are operated by one operator: simulated distinct
 agents, not independent human/LLM review. No Ollama call is made.
 Old implement lease is 86400s so its superseded running/stale state
@@ -43,7 +50,8 @@ HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "src"))
 from aura.confirmation_file import (ConfirmationBlocked,
                                     load_confirmation,
-                                    record_from_file)
+                                    record_from_file,
+                                    revalidate_recorded_confirmation)
 from aura.engine import Engine, EngineError, acceptance_binding
 
 STATE = HERE / "state" / "state.json"
@@ -89,6 +97,36 @@ SPECS_V2 = [
 def engine():
     return Engine(STATE, EVID)
 
+def _v1_kwargs():
+    return dict(task_id="practical024:implement",
+                contract_path=HERE / "01-contract-v1.md",
+                criteria=V1_CRITERIA,
+                decision_id="practical024-confirmation-v1",
+                maker_ids=("agent-engineer", "agent-product"),
+                verifier_ids=("agent-verifier",))
+
+def _v2_kwargs():
+    return dict(task_id="practical024v2:implement-v2",
+                contract_path=HERE / "03-contract-v2.md",
+                criteria=V2_CRITERIA,
+                decision_id="practical024-confirmation-v2",
+                maker_ids=("agent-engineer", "agent-product"),
+                verifier_ids=("agent-verifier",))
+
+def revalidate_v1():
+    """REV031-001 freeze check (v1); raises ConfirmationBlocked."""
+    return revalidate_recorded_confirmation(
+        STATE, HERE / "confirmation-v1.txt",
+        confirm_task_id="practical024:confirm-v1",
+        evidence_path=EVID, **_v1_kwargs())
+
+def revalidate_v2():
+    """REV031-001 freeze check (v2); raises ConfirmationBlocked."""
+    return revalidate_recorded_confirmation(
+        STATE, HERE / "confirmation-v2.txt",
+        confirm_task_id="practical024v2:reconfirm-v2",
+        evidence_path=EVID, **_v2_kwargs())
+
 def digest(name):
     return hashlib.sha256((HERE / name).read_bytes()).hexdigest()
 
@@ -111,10 +149,18 @@ def run_logged(argv, logname):
     print(r.stdout, end=""); print(r.stderr, end="", file=sys.stderr)
     return r
 
-def complete_verify(eng, tid, maker, role, output, evidence=()):
+def complete_verify(eng, tid, maker, role, output, evidence=(),
+                    gate=None):
+    # gate (REV031-001) runs before claim, complete and verify
+    if gate is not None:
+        gate()
     c = eng.claim(tid, maker, role)
+    if gate is not None:
+        gate()
     done = eng.complete(tid, maker, output, evidence=list(evidence),
                         lease_generation=c["lease_generation"])
+    if gate is not None:
+        gate()
     eng.verify(tid, "agent-verifier", True,
                "checked against recorded criteria and logs",
                **acceptance_binding(done))
@@ -138,14 +184,8 @@ def phase_init():
     # creating/advancing any state; empty/REJECTED/stale/
     # unauthorised/malformed exits 3 with no state advance.
     try:
-        load_confirmation(
-            HERE / "confirmation-v1.txt",
-            task_id="practical024:implement",
-            contract_path=HERE / "01-contract-v1.md",
-            criteria=V1_CRITERIA,
-            decision_id="practical024-confirmation-v1",
-            maker_ids=("agent-engineer", "agent-product"),
-            verifier_ids=("agent-verifier",))
+        load_confirmation(HERE / "confirmation-v1.txt",
+                          **_v1_kwargs())
     except ConfirmationBlocked as e:
         print(e)
         return 3
@@ -179,21 +219,26 @@ def phase_init():
         # Record in the engine gate before confirm-v1 advances;
         # re-validates the file against current state.
         data, record = record_from_file(
-            eng, HERE / "confirmation-v1.txt",
-            task_id="practical024:implement",
-            contract_path=HERE / "01-contract-v1.md",
-            criteria=V1_CRITERIA,
-            decision_id="practical024-confirmation-v1",
-            maker_ids=("agent-engineer", "agent-product"),
-            verifier_ids=("agent-verifier",))
+            eng, HERE / "confirmation-v1.txt", **_v1_kwargs())
     except ConfirmationBlocked as e:
         print(e)
         return 3
     print(f"v1 confirmation recorded in engine gate: "
           f"{record['decision_id']} approver={record['approver']} "
           "(SIMULATED, not Ajay)")
-    complete_verify(eng, "practical024:confirm-v1", "agent-product",
-                    "product", confirmation_output(data))
+    try:
+        # REV031-001: v1 contract frozen while confirm-v1 anchors
+        # the approved digests, and revalidated against the
+        # recorded confirmation before the implement claim.
+        complete_verify(
+            eng, "practical024:confirm-v1", "agent-product",
+            "product", confirmation_output(data),
+            gate=lambda: load_confirmation(
+                HERE / "confirmation-v1.txt", **_v1_kwargs()))
+        revalidate_v1()
+    except ConfirmationBlocked as e:
+        print(e)
+        return 3
     c = eng.claim("practical024:implement", "agent-engineer", "engineering",
                   lease_seconds=86400)
     print(f"implement claimed lease_generation={c['lease_generation']} "
@@ -213,6 +258,15 @@ def phase_init():
     return 0
 
 def phase_change():
+    try:
+        # REV031-001: the v1 contract must be exactly the one
+        # confirmed before any state advance (criteria change);
+        # the legitimate change arrives as separate 02/03 files,
+        # never by silently rewriting 01-contract-v1.md.
+        revalidate_v1()
+    except ConfirmationBlocked as e:
+        print(e)
+        return 3
     change = (HERE / "02-change-request.md").read_text()
     print("change detected: digest", digest("02-change-request.md"),
           "!= contract v1 digest", digest("01-contract-v1.md"))
@@ -296,14 +350,8 @@ def phase_change():
 def phase_reconfirm():
     # Validate the file before touching engine state at all.
     try:
-        load_confirmation(
-            HERE / "confirmation-v2.txt",
-            task_id="practical024v2:implement-v2",
-            contract_path=HERE / "03-contract-v2.md",
-            criteria=V2_CRITERIA,
-            decision_id="practical024-confirmation-v2",
-            maker_ids=("agent-engineer", "agent-product"),
-            verifier_ids=("agent-verifier",))
+        load_confirmation(HERE / "confirmation-v2.txt",
+                          **_v2_kwargs())
     except ConfirmationBlocked as e:
         print(e)
         return 3
@@ -313,27 +361,40 @@ def phase_reconfirm():
         # empty/REJECTED/stale-v1/unauthorised/malformed blocks
         # here, before reconfirm-v2 advances.
         data, record = record_from_file(
-            eng, HERE / "confirmation-v2.txt",
-            task_id="practical024v2:implement-v2",
-            contract_path=HERE / "03-contract-v2.md",
-            criteria=V2_CRITERIA,
-            decision_id="practical024-confirmation-v2",
-            maker_ids=("agent-engineer", "agent-product"),
-            verifier_ids=("agent-verifier",))
+            eng, HERE / "confirmation-v2.txt", **_v2_kwargs())
     except ConfirmationBlocked as e:
         print(e)
         return 3
     print(f"v2 confirmation recorded in engine gate: "
           f"{record['decision_id']} approver={record['approver']} "
           "(SIMULATED, not Ajay)")
-    complete_verify(eng, "practical024v2:reconfirm-v2", "agent-product",
-                    "product", confirmation_output(data))
+    try:
+        # REV031-001: v2 contract frozen while reconfirm-v2
+        # anchors the approved digests.
+        complete_verify(
+            eng, "practical024v2:reconfirm-v2", "agent-product",
+            "product", confirmation_output(data),
+            gate=lambda: load_confirmation(
+                HERE / "confirmation-v2.txt", **_v2_kwargs()))
+    except ConfirmationBlocked as e:
+        print(e)
+        return 3
     print("reconfirm-v2 verified; implement-v2 now claimable")
     show_status(eng)
     return 0
 
 def phase_finish():
+    try:
+        revalidate_v2()  # before restart: no state advance
+    except ConfirmationBlocked as e:
+        print(e)
+        return 3
     eng = engine()
+    try:
+        revalidate_v2()
+    except ConfirmationBlocked as e:
+        print(e)
+        return 3
     c = eng.claim("practical024v2:implement-v2", "agent-engineer",
                   "engineering")
     print(f"implement-v2 claimed lease_generation={c['lease_generation']} "
@@ -360,6 +421,11 @@ def phase_finish():
         return 1
     digests = {n: digest(f"src/{n}") for n in
                ("audio_ring.h", "v2/audio_ring.c", "test_v2.c")}
+    try:
+        revalidate_v2()  # contract frozen through completion
+    except ConfirmationBlocked as e:
+        print(e)
+        return 3
     done = eng.complete("practical024v2:implement-v2", "agent-engineer", {
         "gcc_exit": gcc.returncode, "test_exit": test.returncode,
         "test_stdout": test.stdout.strip().splitlines(),
@@ -385,6 +451,11 @@ def phase_finish():
         return 1
     except EngineError as e:
         print(f"SELF-APPROVAL PASS: maker verify rejected: {e}")
+    try:
+        revalidate_v2()  # contract frozen through verification
+    except ConfirmationBlocked as e:
+        print(e)
+        return 3
     eng.verify("practical024v2:implement-v2", "agent-verifier", True,
                "v2 gcc/unit-test exit 0 in logs; v1 test fails on v2 code; "
                "verified against contract v2 criteria only",
@@ -396,6 +467,11 @@ def phase_finish():
     return 0 if eng.chain_valid() else 1
 
 def phase_restart():
+    try:
+        revalidate_v2()  # before restart: no state advance
+    except ConfirmationBlocked as e:
+        print(e)
+        return 3
     eng = engine()  # fresh process: persisted state must load
     show_status(eng, "restart_status")
     print("chain_valid", eng.chain_valid())
