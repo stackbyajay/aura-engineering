@@ -1234,14 +1234,68 @@
    "source": "GOV-REV-016 exact"
   },
   {
-   "id": "REV017",
-   "definition": "DEFINITION_PENDING: no GOV-REV-017 report/definitions exist in parent brief, repos, or runtime DB search (0 rows for REV017) at packet016 build; not invented",
+   "id": "REV017-001",
+   "definition": "correct measurement of a substituted source qualifies the wrong task: requested src.py (1 function), producer declared other.py (2 functions) with artifact reporting 2 PASSed; intended source identity, task type and required outputs must be bound in an immutable pre-execution contract so producer omission, substitution and vocabulary cannot change enforcement",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_gov_evidence_017.py (both repos, REV017-001..003)",
+   "fixture_refs": [
+    {
+     "repo": "KRI",
+     "path": "tests/engineering/test_gov_evidence_017.py"
+    },
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_017.py"
+    }
+   ],
+   "source": "GOV-REV-017 exact"
+  },
+  {
+   "id": "REV017-002",
+   "definition": "equivalent deliverable requirements receive different enforcement based on task vocabulary (summary vs synopsis); authoritative pre-declared task-type/outcome contract required, producer omission must not remove the required-output rule",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_gov_evidence_017.py (both repos, REV017-001..003)",
+   "fixture_refs": [
+    {
+     "repo": "KRI",
+     "path": "tests/engineering/test_gov_evidence_017.py"
+    },
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_017.py"
+    }
+   ],
+   "source": "GOV-REV-017 exact"
+  },
+  {
+   "id": "REV017-003",
+   "definition": "negative-probe snapshot omits protected global criteria state; injected criteria_version change during rejection survived qualification; complete protected-state snapshots with exact reason attribution required",
+   "severity": "P1",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_gov_evidence_017.py (both repos, REV017-001..003)",
+   "fixture_refs": [
+    {
+     "repo": "KRI",
+     "path": "tests/engineering/test_gov_evidence_017.py"
+    },
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_017.py"
+    }
+   ],
+   "source": "GOV-REV-017 exact"
+  },
+  {
+   "id": "REV018",
+   "definition": "DEFINITION_PENDING: no GOV-REV-018 report/definitions exist in parent brief, repos, or runtime DB search (0 rows for REV018) at packet017 build; not invented",
    "severity": "P0",
    "status": "OPEN",
    "regression": "none - definition pending",
    "fixture_refs": [],
-   "source": "GOV-REV-017 (definition pending)",
-   "disposition_reason": "OPEN: exact REV017 definitions must be supplied/retrieved via reviews/intake before closure can be claimed"
+   "source": "GOV-REV-018 (definition pending)",
+   "disposition_reason": "OPEN: exact REV018 definitions must be supplied/retrieved via reviews/intake before closure can be claimed"
   }
  ],
  "superseded_history": [
@@ -1357,6 +1411,18 @@
    "disposition_reason": "OPEN: exact REV016 definitions must be supplied/retrieved before closure can be claimed",
    "superseded_reason": "aggregate DEFINITION_PENDING placeholder replaced by exact REV016-001..004 in GOV-EVIDENCE-016 (definitions retrieved from GOV-REV-016 report in parent transcript; durable intake stored reviews/intake/)",
    "superseded_by": "REV016-001..004"
+  },
+  {
+   "id": "REV017",
+   "definition": "DEFINITION_PENDING: no GOV-REV-017 report/definitions exist in parent brief, repos, or runtime DB search (0 rows for REV017) at packet016 build; not invented",
+   "severity": "P0",
+   "status": "OPEN",
+   "regression": "none - definition pending",
+   "fixture_refs": [],
+   "source": "GOV-REV-017 (definition pending)",
+   "disposition_reason": "OPEN: exact REV017 definitions must be supplied/retrieved via reviews/intake before closure can be claimed",
+   "superseded_reason": "aggregate DEFINITION_PENDING placeholder replaced by exact REV017-001..003 in GOV-EVIDENCE-017 (definitions retrieved from GOV-REV-017 report, score 80/100; durable intake stored reviews/intake/GOV-REV-017)",
+   "superseded_by": "REV017-001..003"
   }
  ],
  "history_notes": [
@@ -1367,6 +1433,7 @@
   "GOV-EVIDENCE-013: exact REV013-001..005 + REV014-001..003 registered individually from GOV-REV-013/014 report (75/100 NO-GO), aggregate REV013 placeholder moved to superseded_history; fixes in both repos FIXED_PENDING_VERIFICATION.",
   "GOV-EVIDENCE-014: IV-024..IV-032 appended from independent adversarial probes of packet013 fixes in both repos; REV015 recorded DEFINITION_PENDING/OPEN (78/100, definitions unavailable, not invented).",
   "GOV-EVIDENCE-015: exact REV015-001..005 registered individually (aggregate REV015 placeholder preserved in superseded_history); REV016 recorded DEFINITION_PENDING/OPEN (definitions unavailable, not invented).",
-  "GOV-EVIDENCE-016: exact REV016-001..004 registered individually (aggregate REV016 placeholder preserved in superseded_history; durable intake reviews/intake/GOV-REV-016 both repos); REV017 recorded DEFINITION_PENDING/OPEN (no definitions exist yet, not invented)."
+  "GOV-EVIDENCE-016: exact REV016-001..004 registered individually (aggregate REV016 placeholder preserved in superseded_history; durable intake reviews/intake/GOV-REV-016 both repos); REV017 recorded DEFINITION_PENDING/OPEN (no definitions exist yet, not invented).",
+  "GOV-EVIDENCE-017: exact REV017-001..003 registered individually (aggregate REV017 placeholder preserved in superseded_history; durable intake reviews/intake/GOV-REV-017 both repos); REV018 recorded DEFINITION_PENDING/OPEN (no definitions exist yet, not invented)."
  ]
 }
