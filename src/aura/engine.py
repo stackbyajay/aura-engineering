@@ -14,7 +14,8 @@ from .invariants import (InvariantError, InvariantMachine, accept_task, _identit
                          identity_closure, register_principal,
                          revoke_principal, validate_task_artifacts,
                          _canon, _criteria_binding, _hash, _norm,
-                         _registered_role, _stamp_evidence)
+                         _registered_role, _stamp_evidence,
+                         strict_json_loads)
 
 class EngineError(Exception): pass
 
@@ -24,7 +25,12 @@ def acceptance_binding(task, decision_id=None):
     task/contract/output/attempt/lease/criteria hash+version/evidence
     generation AND a unique decision_id are always required; the
     legacy five-field binding fails). A fresh decision_id is minted
-    per call unless the reviewer supplies their own unique id."""
+    per call unless the reviewer supplies their own unique id.
+    REV013-001: after a criteria revision, fresh evidence (or a
+    compatibility review) rebinds the task snapshot to the current
+    criteria, so this ordinary helper on the fresh snapshot produces
+    the correct binding automatically; a snapshot/binding captured
+    before the revision remains stale and is rejected."""
     return {"expected_task_id":task["id"],
             "expected_contract_id":task["contract_id"],
             "expected_output_hash":task["output_hash"],
@@ -39,7 +45,7 @@ class EvidenceLog:
     def __init__(self,path): self.path=pathlib.Path(path); self.path.parent.mkdir(parents=True,exist_ok=True)
     def entries(self):
         if not self.path.exists(): return []
-        return [json.loads(l) for l in self.path.read_text().splitlines() if l.strip()]
+        return [strict_json_loads(l) for l in self.path.read_text().splitlines() if l.strip()]
     def append(self,event,agent_id,task_id,detail=None):
         prev=self.entries(); seq=len(prev)+1
         prev_hash=prev[-1]["hash"] if prev else "0"*64
@@ -52,7 +58,7 @@ class EvidenceLog:
         """Complete-chain check: non-empty (REV008-003), contiguous seq,
         intact hash links, and matching anchor count/head when given."""
         try: entries=self.entries()
-        except (json.JSONDecodeError,UnicodeDecodeError): return False
+        except (json.JSONDecodeError,UnicodeDecodeError,ValueError): return False
         if not entries: return False
         prev="0"*64
         for i,e in enumerate(entries,start=1):
@@ -108,8 +114,8 @@ class Engine:
     def _load(self):
         if not self.state_path.exists():
             return self._defaults({"workflows":{},"tasks":{},"agents":{}})
-        try: data=json.loads(self.state_path.read_text())
-        except (json.JSONDecodeError,UnicodeDecodeError) as e:
+        try: data=strict_json_loads(self.state_path.read_text())
+        except (json.JSONDecodeError,UnicodeDecodeError,ValueError) as e:
             q=self.state_path.with_suffix(f".corrupt-{int(time.time())}")
             self.state_path.replace(q)
             raise EngineError(f"corrupt state quarantined to {q}: {e}") from e
@@ -166,8 +172,8 @@ class Engine:
         initial empty pair with only the bootstrapped admin)."""
         if state_bytes is None:
             return ev_bytes is None or not ev_bytes.strip()
-        try: data=json.loads(state_bytes)
-        except (json.JSONDecodeError,UnicodeDecodeError): return False
+        try: data=strict_json_loads(state_bytes.decode("utf-8"))
+        except (json.JSONDecodeError,UnicodeDecodeError,ValueError): return False
         if not isinstance(data,dict) or "tasks" not in data: return False
         anchor=data.get("evidence_anchor")
         if anchor is None:
@@ -180,8 +186,8 @@ class Engine:
         if not isinstance(anchor,dict) or not isinstance(anchor.get("count"),int) or isinstance(anchor.get("count"),bool) or not isinstance(anchor.get("head_hash"),str):
             return False
         if ev_bytes is None: return False
-        try: entries=[json.loads(l) for l in ev_bytes.decode().splitlines() if l.strip()]
-        except (json.JSONDecodeError,UnicodeDecodeError): return False
+        try: entries=[strict_json_loads(l) for l in ev_bytes.decode().splitlines() if l.strip()]
+        except (json.JSONDecodeError,UnicodeDecodeError,ValueError): return False
         if len(entries)!=anchor["count"]: return False
         prev="0"*64
         for i,e in enumerate(entries,start=1):
@@ -224,8 +230,8 @@ class Engine:
             except OSError: pass
     def _recover_journal(self):
         if not self._journal_path.exists(): return
-        try: journal=json.loads(self._journal_path.read_text())
-        except (json.JSONDecodeError,UnicodeDecodeError,OSError) as e:
+        try: journal=strict_json_loads(self._journal_path.read_text())
+        except (json.JSONDecodeError,UnicodeDecodeError,ValueError,OSError) as e:
             raise EngineError(f"transaction journal unreadable, failing closed: {e}") from e
         # IV-022: journal shape is strict; malformed journal fails
         # closed as EngineError, never a crash or a blessed pair.
@@ -277,7 +283,7 @@ class Engine:
         if not isinstance(anchor,dict) or not isinstance(anchor.get("count"),int) or isinstance(anchor.get("count"),bool) or not isinstance(anchor.get("head_hash"),str):
             raise EngineError("evidence anchor malformed")
         try: entries=self.log.entries()
-        except (json.JSONDecodeError,UnicodeDecodeError) as e:
+        except (json.JSONDecodeError,UnicodeDecodeError,ValueError) as e:
             raise EngineError(f"evidence chain unreadable: {e}") from e
         if len(entries)<anchor["count"]:
             raise EngineError("evidence chain truncated/emptied: anchor mismatch")
@@ -303,7 +309,7 @@ class Engine:
         with recomputed hashes/anchor needs an external anchor and
         remains out of scope -- see NOT TESTED.)"""
         try: entries=self.log.entries()
-        except (json.JSONDecodeError,UnicodeDecodeError) as e:
+        except (json.JSONDecodeError,UnicodeDecodeError,ValueError) as e:
             raise EngineError(f"evidence chain unreadable: {e}") from e
         if not entries:
             agents=self.state.get("agents") or {}
@@ -670,7 +676,7 @@ class Engine:
         if not isinstance(approve,bool): raise EngineError('approve must be boolean, not '+repr(approve))
         def fn():
             try: chain=self.log.entries()
-            except (json.JSONDecodeError,UnicodeDecodeError) as e:
+            except (json.JSONDecodeError,UnicodeDecodeError,ValueError) as e:
                 raise EngineError(f"evidence chain unreadable: {e}") from e
             binding["artifact_base"]=self.artifact_base
             t=accept_task(self.state,task_id,verifier_id,approve,reason=reason,
@@ -737,4 +743,23 @@ class Engine:
                           "evidence_generation":t.get("evidence_generation",0)})
             return copy.deepcopy(t)
         return self._locked(fn)
-    def status(self): return json.loads(json.dumps(self.state))
+    def status(self):
+        """Read path revalidates artifact identity NOW (REV014-001/
+        REV012-001): a post-verification artifact modification is
+        reflected immediately on status(), not only on reload -- the
+        returned snapshot marks the task invalidated (with the
+        recorded status preserved) instead of still showing verified.
+        Persisted state is not mutated by a read."""
+        snapshot = json.loads(json.dumps(self.state))
+        for t in self.state.get("tasks", {}).values():
+            if t.get("status") in ("done", "verified"):
+                try:
+                    validate_task_artifacts(self.state, t,
+                                            artifact_base=self.artifact_base)
+                except InvariantError as e:
+                    shown = snapshot["tasks"][t["id"]]
+                    shown["recorded_status"] = shown["status"]
+                    shown["artifact_invalid"] = str(e)
+                    if shown["status"] == "verified":
+                        shown["status"] = "invalidated"
+        return snapshot

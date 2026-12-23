@@ -403,6 +403,111 @@ def _record_providers(record, _depth=0):
             yield from _record_providers(item, _depth + 1)
 
 
+def _provider_identity(provider):
+    """Canonical provider identity (REV013-005): NFKC, zero-width
+    stripped, case/punctuation folded; mocklike collapses to 'mock'."""
+    if not isinstance(provider, str) or not _identity_ok(provider):
+        return None
+    if _provider_is_mocklike(provider):
+        return "mock"
+    folded = unicodedata.normalize("NFKC", provider).translate(_ZERO_WIDTH)
+    return "-".join("".join(c if c.isalnum() else " "
+                            for c in folded).lower().split())
+
+
+def provider_agreement_failure(records):
+    """REV013-005: every provider identity anywhere in output/evidence
+    must agree and be real. Contradictory outer/inner identities
+    (ollama vs gemini) never verify, whatever dependency_mode claims."""
+    identities = set()
+    for record in records:
+        for prov in _record_providers(record):
+            ident = _provider_identity(prov)
+            if ident is None:
+                return f"provider {prov!r} is not a valid identity (REV013-005)"
+            identities.add(ident)
+    if len(identities) > 1:
+        return ("contradictory provider identities "
+                f"{sorted(identities)}: all provider identities must "
+                "agree (REV013-005)")
+    # A single honestly-labelled mock/synthetic provider may verify
+    # as mock work; it still never satisfies requires_real (I10
+    # below). Unknown/error/fault providers never qualify at all.
+    if identities & NON_QUALIFYING_PROVIDERS:
+        return (f"provider {sorted(identities)} is not a real qualifying "
+                "provider (REV013-005)")
+    return None
+
+
+_NOOP_COMMANDS = {"true", ":", "exit 0", "exit", "pwd", "whoami", "date"}
+
+
+def _is_noop_command(command):
+    """Generic no-op commands prove no execution (REV013-005)."""
+    if not isinstance(command, str):
+        return True
+    cmd = " ".join(command.strip().lower().split())
+    if cmd in _NOOP_COMMANDS:
+        return True
+    # bare echo/printf with no chaining/redirection produces nothing
+    if (cmd.startswith(("echo ", "echo\t", "printf ", "printf\t"))
+            or cmd in ("echo", "printf")) \
+            and not any(tok in cmd for tok in ("&&", ";", "|", ">", "$(")):
+        return True
+    return False
+
+
+def _record_commands(record, _depth=0):
+    if _depth > 50:
+        return
+    if isinstance(record, dict):
+        if isinstance(record.get("command"), str):
+            yield record["command"]
+        for val in record.values():
+            yield from _record_commands(val, _depth + 1)
+    elif isinstance(record, (list, tuple)):
+        for item in record:
+            yield from _record_commands(item, _depth + 1)
+
+
+def _task_is_kernel_build(task):
+    """Task-specific execution relevance (REV013-005): a kernel-build
+    task is identified by its id/title/role/contract or an explicit
+    kind/task_type declaration in the output."""
+    texts = [task.get(k) for k in ("id", "title", "role", "contract_id",
+                                   "kind", "task_type", "type")]
+    out = task.get("output")
+    if isinstance(out, dict):
+        texts += [out.get(k) for k in ("kind", "task_type", "type", "task")]
+    for text in texts:
+        if not isinstance(text, str):
+            continue
+        folded = unicodedata.normalize("NFKC", text).translate(_ZERO_WIDTH)
+        tokens = set("".join(c if c.isalnum() else " "
+                             for c in folded).lower().split())
+        if {"kernel", "build"} <= tokens or "kernelbuild" in tokens \
+                or "kbuild" in tokens:
+            return True
+    return False
+
+
+def _kernel_build_command(command):
+    """A relevant kernel-build command: a make/kbuild invocation with
+    kernel context (tree, defconfig, Image, ARCH=, modules...).
+    Generic 'true'/'make test'/'make -j8' never qualifies."""
+    if _is_noop_command(command):
+        return False
+    cmd = " " + " ".join(command.strip().lower().split()) + " "
+    if " kbuild" in cmd:
+        return True
+    if " make " not in cmd and not cmd.startswith(" make "):
+        return False
+    return any(tok in cmd for tok in (
+        "kernel", "linux", "defconfig", "oldconfig", " image", "vmlinux",
+        " modules", " dtbs", "arch=", "cross_compile", ".config",
+        " bzimage", " zimage"))
+
+
 def execution_failure(record, _depth=0):
     """REV009-002/REV010-001/002 + IV-020: reason string if a record
     (output or evidence item) is a failed / not-tested / incomplete
@@ -536,6 +641,86 @@ def _canon_key(key):
     folded = unicodedata.normalize("NFKC", key).translate(_ZERO_WIDTH)
     return "_".join("".join(c if c.isalnum() else " "
                             for c in folded).lower().split())
+
+
+def strict_json_loads(text):
+    """Trusted JSON load (REV014-001, KRI strict protections): duplicate
+    keys (exact or canonical), NaN/Infinity constants and non-finite
+    floats (1e999) are rejected, never silently collapsed/accepted."""
+    def _pairs(pairs):
+        out, seen = {}, set()
+        for key, val in pairs:
+            canon = _canon_key(key) if isinstance(key, str) else key
+            if key in out or canon in seen:
+                raise ValueError(f"duplicate JSON key {key!r} (REV014-001)")
+            seen.add(canon); out[key] = val
+        return out
+    def _constant(name):
+        raise ValueError(f"non-finite JSON constant {name} (REV014-001)")
+    def _float(raw):
+        val = float(raw)
+        if not math.isfinite(val):
+            raise ValueError(f"non-finite JSON number {raw} (REV014-001)")
+        return val
+    return json.loads(text, object_pairs_hook=_pairs,
+                      parse_constant=_constant, parse_float=_float)
+
+
+_COUNT_KEYS = {"functions", "function_count", "count", "total",
+               "executed", "passed", "failed", "findings_count",
+               "lines", "line_count", "size", "size_bytes", "bytes",
+               "errors", "error_count", "warnings", "warning_count",
+               "tests", "test_count", "files", "file_count"}
+
+
+def _artifact_content_failure(parsed, _depth=0):
+    """Trusted artifact schema (REV014-001/REV012-001): a JSON artifact
+    is a non-empty object; count-like fields (functions etc.) are
+    non-negative integers; no non-finite value anywhere. {}, [], null
+    and {"functions": -1} never qualify, matching digest or not."""
+    if _depth == 0 and (not isinstance(parsed, dict) or not parsed):
+        return ("artifact JSON must be a non-empty object, got "
+                f"{type(parsed).__name__} (REV014-001)")
+    if _depth > 100:
+        return "artifact JSON nesting too deep (REV014-001)"
+    if isinstance(parsed, float) and not math.isfinite(parsed):
+        return "artifact contains a non-finite value (REV014-001)"
+    if isinstance(parsed, dict):
+        for key, val in parsed.items():
+            if _canon_key(key) in _COUNT_KEYS and not (
+                    _is_int(val) and val >= 0):
+                return (f"artifact field {key!r}={val!r} must be a "
+                        "non-negative integer (REV014-001)")
+            failure = _artifact_content_failure(val, _depth + 1)
+            if failure:
+                return failure
+    elif isinstance(parsed, (list, tuple)):
+        for item in parsed:
+            failure = _artifact_content_failure(item, _depth + 1)
+            if failure:
+                return failure
+    return None
+
+
+def _nonfinite_failure(record, _depth=0):
+    """Non-finite floats in an output/evidence record never qualify
+    (REV014-001): NaN/Infinity cannot be bound, hashed or persisted
+    as trusted evidence."""
+    if _depth > 100:
+        return "record nesting too deep to audit (REV014-001)"
+    if isinstance(record, float) and not math.isfinite(record):
+        return "record contains a non-finite value (REV014-001)"
+    if isinstance(record, dict):
+        for val in record.values():
+            failure = _nonfinite_failure(val, _depth + 1)
+            if failure:
+                return failure
+    elif isinstance(record, (list, tuple)):
+        for item in record:
+            failure = _nonfinite_failure(item, _depth + 1)
+            if failure:
+                return failure
+    return None
 
 
 _DIGEST_SUFFIXES = ("_sha256", "_sha_256", "_hash", "_digest")
@@ -743,10 +928,14 @@ def artifact_failure(record, artifact_base=None, _depth=0):
                             f"{size!r} != actual size {len(data)}")
         if real.lower().endswith(".json"):
             try:
-                parsed = json.loads(data.decode("utf-8"))
-            except (UnicodeDecodeError, json.JSONDecodeError) as e:
-                return (f"declared artifact {path!r} is not valid JSON: "
-                        f"{e} (corrupt artifact, REV012-001)")
+                parsed = strict_json_loads(data.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError,
+                    ValueError) as e:
+                return (f"declared artifact {path!r} is not strict JSON: "
+                        f"{e} (corrupt artifact, REV012-001/REV014-001)")
+            schema = _artifact_content_failure(parsed)
+            if schema:
+                return f"declared artifact {path!r}: {schema}"
             inner = artifact_failure(parsed, artifact_base, _depth + 1) \
                 if _depth < 10 else 'artifact nesting too deep'
             if inner:
@@ -763,6 +952,40 @@ def _task_artifact_digests(task):
     return digests
 
 
+def _declared_artifact_contents(record, artifact_base=None):
+    """[(prefix, declared_digest, parsed_json_or_None)] for each
+    declared artifact file in record (already digest-validated by
+    artifact_failure); used for embedded-digest claims (REV014-002)."""
+    out = []
+    for prefix, path, declared, _container in _artifact_declarations(record):
+        if not isinstance(path, str) or not _is_sha256(declared):
+            continue
+        resolved = _resolve_artifact_path(path.strip(), artifact_base)
+        parsed = None
+        if resolved.lower().endswith(".json") and os.path.isfile(resolved):
+            try:
+                with open(resolved, "rb") as f:
+                    parsed = strict_json_loads(f.read().decode("utf-8"))
+            except (OSError, UnicodeDecodeError, ValueError):
+                parsed = None
+        out.append((prefix, declared.lower(), parsed))
+    return out
+
+
+def _embedded_digest_claims(parsed):
+    """[(prefix, digest, has_sibling_path)] digest claims embedded in
+    an artifact's own JSON content (REV014-002)."""
+    claims = []
+    for container in _walk_records(parsed):
+        if container is None:
+            continue
+        paths, digests = _container_decls(container)
+        for prefix, digest in digests.items():
+            if _is_sha256(digest):
+                claims.append((prefix, digest.lower(), prefix in paths))
+    return claims
+
+
 def validate_task_artifacts(state, task, output=None, evidence=None,
                             artifact_base=None):
     """REV012-001/002 + IV-017 atomic artifact-identity validation:
@@ -771,6 +994,10 @@ def validate_task_artifacts(state, task, output=None, evidence=None,
     evidence, and cross-record self-identity agreement."""
     out = task.get("output") if output is None else output
     ev = task.get("evidence") or [] if evidence is None else evidence
+    for record in [out] + list(ev):
+        failure = _nonfinite_failure(record)
+        if failure:
+            raise InvariantError("I02", failure)
     failure = artifact_failure(out, artifact_base)
     if failure:
         raise InvariantError("I02", failure)
@@ -830,16 +1057,68 @@ def validate_task_artifacts(state, task, output=None, evidence=None,
                     "I02", f"dependency {dep_id} evidence artifact "
                            f"invalidated: {failure}")
         dep_digests |= _task_artifact_digests(dep)
+    def _is_source(prefix):
+        return prefix in _SOURCE_PREFIXES or prefix.endswith("_source") \
+            or prefix.endswith("_analysis")
     for record in [out] + list(ev):
         for prefix, digest in _declared_digest_occurrences(record):
-            if prefix in _SOURCE_PREFIXES or prefix.endswith("_source") \
-                    or prefix.endswith("_analysis"):
+            if _is_source(prefix):
                 if digest.lower() not in dep_digests:
                     raise InvariantError(
                         "I02", f"summary linkage broken: declared "
                                f"{prefix}_sha256 {digest.lower()[:12]}... "
                                "does not match any dependency artifact "
                                "digest (REV012-002/IV-017)")
+    # REV014-002/REV012-002 remaining: a summary must have its OWN
+    # distinct output artifact. Reusing the upstream analysis file as
+    # the summary artifact, or supplying only the upstream digest
+    # with no output file, never qualifies.
+    out_source = {d.lower() for pre, d in _declared_digest_occurrences(out)
+                  if _is_source(pre)}
+    out_self_files = {(pre, d.lower()) for pre, _path, d, _c
+                      in _artifact_declarations(out) if pre in _SELF}
+    out_self = {d for _pre, d in out_self_files}
+    if task.get("deps") and out_self & dep_digests:
+        raise InvariantError(
+            "I02", "summary reuses the upstream artifact as its own "
+                   "output artifact: a distinct output artifact is "
+                   "required (REV014-002)")
+    if out_source:
+        if not out_self_files:
+            raise InvariantError(
+                "I02", "summary supplies only the upstream digest "
+                       "without its own output artifact file "
+                       "(REV014-002)")
+        if out_self & out_source:
+            raise InvariantError(
+                "I02", "summary output artifact digest equals the "
+                       "upstream source digest: distinct output "
+                       "artifact required (REV014-002)")
+    # Embedded claims: a digest embedded in the artifact file's own
+    # JSON content must equal the actual upstream artifact digest
+    # (source claims) or the artifact's own digest (bare self claims);
+    # a syntactically valid but incorrect embedded digest never
+    # supports qualification (REV014-002).
+    for record in [out] + list(ev):
+        for _pre, own_digest, parsed in _declared_artifact_contents(
+                record, artifact_base):
+            if parsed is None:
+                continue
+            for prefix, digest, has_path in _embedded_digest_claims(parsed):
+                if _is_source(prefix):
+                    if digest not in dep_digests:
+                        raise InvariantError(
+                            "I02", f"embedded {prefix}_sha256 "
+                                   f"{digest[:12]}... in artifact "
+                                   "content does not equal any actual "
+                                   "upstream artifact digest "
+                                   "(REV014-002)")
+                elif prefix in _SELF and not has_path \
+                        and digest != own_digest:
+                    raise InvariantError(
+                        "I02", f"embedded {prefix}_sha256 "
+                               f"{digest[:12]}... does not equal the "
+                               "artifact's actual digest (REV014-002)")
     return True
 
 
@@ -1215,6 +1494,18 @@ def accept_task(state, task_id, verifier_id, approve, reason="",
         # corrupted/swapped artifact or corrupted dependency blocks
         # final verification and invalidates dependents.
         validate_task_artifacts(state, task, artifact_base=artifact_base)
+        # REV013-005: all provider identities anywhere (output +
+        # evidence, outer and nested) must agree and be real.
+        _embedded = [parsed for record in
+                     [task.get("output")] + list(task.get("evidence") or [])
+                     for _pre, _own, parsed in
+                     _declared_artifact_contents(record, artifact_base)
+                     if parsed is not None]
+        _pf = provider_agreement_failure(
+            [task.get("output")] + list(task.get("evidence") or [])
+            + _embedded)
+        if _pf:
+            raise InvariantError("I10", _pf)
         # --- evidence completeness (002/003) ---
         evidence = task.get("evidence") or []
         if require_chain:
@@ -1299,6 +1590,22 @@ def accept_task(state, task_id, verifier_id, approve, reason="",
                             "I10", "mock/synthetic provider (nested or "
                                    "adjacent form) cannot satisfy real "
                                    "requirement (IV-020)")
+                # REV013-005 task-specific execution relevance: a
+                # generic no-op command proves nothing real, and a
+                # kernel-build task requires a relevant kernel-build
+                # command in its qualifying evidence.
+                _commands = [cmd for e in pool
+                             for cmd in _record_commands(e)]
+                if not any(not _is_noop_command(c) for c in _commands):
+                    raise InvariantError(
+                        "I10", "generic no-op command cannot satisfy "
+                               "real requirement (REV013-005)")
+                if _task_is_kernel_build(task) and not any(
+                        _kernel_build_command(c) for c in _commands):
+                    raise InvariantError(
+                        "I10", "kernel-build task requires a relevant "
+                               "kernel-build command, generic command "
+                               "does not qualify (REV013-005)")
         else:
             # Engine path: the complete hash-chained log is the evidence;
             # a real requirement still needs real task evidence.
@@ -1309,6 +1616,16 @@ def accept_task(state, task_id, verifier_id, approve, reason="",
             if task.get("stale_criteria"):
                 raise InvariantError("I09", "criteria-stale task cannot be "
                                              "verified on chain evidence alone")
+    if approve and _task_is_kernel_build(task) \
+            and not task.get("requires_real"):
+        _commands = [cmd for e in (task.get("evidence") or [])
+                     if isinstance(e, dict)
+                     for cmd in _record_commands(e)]
+        if not any(_kernel_build_command(c) for c in _commands):
+            raise InvariantError(
+                "I10", "kernel-build task requires a relevant "
+                       "kernel-build command, generic command does "
+                       "not qualify (REV013-005)")
     # --- all validation passed: mutate atomically ---
     # REV010-004/REV009-005: independently persisted unique decision
     # record bound to the full snapshot; when human approval is
@@ -1669,6 +1986,16 @@ class InvariantMachine:
                                 + stamped,
                                 artifact_base=self.artifact_base)
         t.setdefault("evidence", []).extend(stamped)
+        # REV013-001: fresh evidence stamped under the CURRENT
+        # criteria rebinds the task snapshot to that criteria, so the
+        # ordinary acceptance_binding(task) helper produces the
+        # correct binding automatically (a binding captured before
+        # the revision stays stale and is still rejected).
+        if any(e.get("criteria_hash") == self.state.get("criteria_hash")
+               and e.get("criteria_version")
+               == self.state.get("criteria_version", 1) for e in stamped):
+            t["criteria_hash"] = self.state.get("criteria_hash")
+            t["criteria_version"] = self.state.get("criteria_version", 1)
         t["evidence_generation"] = t.get("evidence_generation", 0) + 1
         # REV009-005: fresh evidence obsoletes any prior criteria decision.
         t["compatibility_review"] = None
@@ -1701,6 +2028,10 @@ class InvariantMachine:
             "contract_id": t.get("contract_id"),
             "evidence_generation": t.get("evidence_generation", 0),
             "evidence_hashes": [_hash(e) for e in (t.get("evidence") or [])]}
+        # REV013-001: compatibility review under current criteria
+        # rebinds the task snapshot for the ordinary helper.
+        t["criteria_hash"] = self.state.get("criteria_hash")
+        t["criteria_version"] = self.state.get("criteria_version", 1)
         return copy.deepcopy(t)
 
     def cancel(self, task_id, agent_id="orchestrator"):
@@ -1992,6 +2323,18 @@ def check_state(state, now=None, artifact_base=None):
                 e.get("dependency_mode") == "real" and not execution_failure(e)
                 for e in t.get("evidence", []) if isinstance(e, dict)):
             v.append(("I10", f"{tid} real requirement met only by mock"))
+        if status == "verified":
+            _pf = provider_agreement_failure(
+                [t.get("output")] + list(t.get("evidence") or []))
+            if _pf:
+                v.append(("I10", f"{tid} {_pf}"))
+            if _task_is_kernel_build(t) and not any(
+                    _kernel_build_command(c)
+                    for e in (t.get("evidence") or [])
+                    if isinstance(e, dict) for c in _record_commands(e)):
+                v.append(("I10", f"{tid} kernel-build verified without "
+                                 "a relevant kernel-build command "
+                                 "(REV013-005)"))
     seen_decisions = {}
     for t in tasks.values():
         did = (t.get("verdict") or {}).get("decision_id")

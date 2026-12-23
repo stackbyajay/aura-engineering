@@ -4,8 +4,69 @@ Validates an evidence manifest; rejects false completion (F01-F30).
 Manifest schema: see docs/engineering/ENGINEERING_FRAMEWORK.md
 Exit 0 = PASS, 1 = FAIL (gate violations), 2 = ERROR (malformed input).
 """
-import argparse, json, math, sys
+import argparse, json, math, sys, unicodedata
 from pathlib import Path
+
+def strict_json_loads(text):
+    """Trusted JSON load (REV014-001): duplicate keys (exact or
+    canonical), NaN/Infinity constants and non-finite floats are
+    rejected, never silently collapsed/accepted."""
+    _zw = dict.fromkeys(map(ord, "\u200b\u200c\u200d\u2060\ufeff\u00ad"), None)
+    def _canon(k):
+        f = unicodedata.normalize("NFKC", k).translate(_zw)
+        return "_".join("".join(c if c.isalnum() else " "
+                                for c in f).lower().split())
+    def _pairs(pairs):
+        out, seen = {}, set()
+        for key, val in pairs:
+            if key in out or _canon(key) in seen:
+                raise ValueError(f"duplicate JSON key {key!r} (REV014-001)")
+            seen.add(_canon(key)); out[key] = val
+        return out
+    def _constant(name):
+        raise ValueError(f"non-finite JSON constant {name} (REV014-001)")
+    def _float(raw):
+        val = float(raw)
+        if not math.isfinite(val):
+            raise ValueError(f"non-finite JSON number {raw} (REV014-001)")
+        return val
+    return json.loads(text, object_pairs_hook=_pairs,
+                      parse_constant=_constant, parse_float=_float)
+
+_COUNT_KEYS = {"functions","function_count","count","total","executed",
+               "passed","failed","findings_count","lines","line_count",
+               "size","size_bytes","bytes","errors","error_count",
+               "warnings","warning_count","tests","test_count","files",
+               "file_count"}
+
+def _artifact_content_failure(parsed, _depth=0):
+    """Trusted artifact schema (REV014-001): non-empty JSON object;
+    count-like fields are non-negative integers; no non-finite
+    values. {}, [], null, {"functions": -1} never qualify."""
+    if _depth == 0 and (not isinstance(parsed, dict) or not parsed):
+        return f"artifact JSON must be a non-empty object (REV014-001)"
+    if _depth > 100:
+        return "artifact JSON nesting too deep (REV014-001)"
+    if isinstance(parsed, float) and not math.isfinite(parsed):
+        return "artifact contains a non-finite value (REV014-001)"
+    if isinstance(parsed, dict):
+        for key, val in parsed.items():
+            canon = "_".join("".join(c if c.isalnum() else " "
+                                     for c in str(key)).lower().split())
+            if canon in _COUNT_KEYS and not (
+                    isinstance(val, int) and not isinstance(val, bool)
+                    and val >= 0):
+                return (f"artifact field {key!r}={val!r} must be a "
+                        "non-negative integer (REV014-001)")
+            failure = _artifact_content_failure(val, _depth + 1)
+            if failure:
+                return failure
+    elif isinstance(parsed, list):
+        for item in parsed:
+            failure = _artifact_content_failure(item, _depth + 1)
+            if failure:
+                return failure
+    return None
 
 STATUSES = {"PASS","FAIL","ERROR","BLOCKED","SKIPPED","NOT_TESTED","TIMED_OUT","CANCELLED","UNVERIFIED","NOT_APPLICABLE"}
 FRAMEWORK_VERSION = "1.1.0"
@@ -908,6 +969,66 @@ def validate(m, base_dir=None):
                     and approvals.get("decision_id") is not None \
                     and _idn(str(approvals.get("decision_id"))) != _idn(_rid):
                 v.append(("REV010-004", "human decision_id disagrees with review decision_id"))
+    # REV013-005: all provider identities anywhere (outer/inner,
+    # output/evidence) must agree and be real; contradictory
+    # ollama/gemini identities never qualify a GO / real claim.
+    def _prov_id(_p):
+        if not isinstance(_p,str) or not _p.strip(): return None
+        if _mocklike(_p): return "mock"
+        _f=_ud.normalize("NFKC",_p).translate(_ZW)
+        return "-".join("".join(c if c.isalnum() else " " for c in _f).lower().split())
+    _prov_ids={_prov_id(_p) for _rec in list(evidence)+[m.get("output")]
+               for _p in _providers(_rec)}
+    _real_claim=any(c.get("status")=="PASS" and _requires_real(c) for c in claims)
+    if (GO or _real_claim) and len(_prov_ids-{None})>1:
+        v.append(("REV013-005",f"contradictory provider identities {sorted(x for x in _prov_ids if x)}: all provider identities must agree"))
+    if (GO or _real_claim) and None in _prov_ids:
+        v.append(("REV013-005","provider identity is not a valid identity"))
+    # REV014-001: non-finite values anywhere never qualify.
+    def _nonfinite(_rec,_d=0):
+        if _d>100: return True
+        if isinstance(_rec,float) and not math.isfinite(_rec): return True
+        if isinstance(_rec,dict): return any(_nonfinite(_x,_d+1) for _x in _rec.values())
+        if isinstance(_rec,list): return any(_nonfinite(_x,_d+1) for _x in _rec)
+        return False
+    if _nonfinite(m):
+        v.append(("REV014-001","manifest contains a non-finite value"))
+    # REV013-005 task-specific execution relevance: generic no-op
+    # commands prove nothing real; a kernel-build claim requires a
+    # relevant kernel-build command in its bound evidence.
+    def _commands(_rec,_d=0):
+        if _d>50: return
+        if isinstance(_rec,dict):
+            if isinstance(_rec.get("command"),str): yield _rec["command"]
+            for _x in _rec.values(): yield from _commands(_x,_d+1)
+        elif isinstance(_rec,list):
+            for _x in _rec: yield from _commands(_x,_d+1)
+    def _noop(_cmd):
+        _c=" ".join(str(_cmd).strip().lower().split())
+        if _c in ("true",":","exit 0","exit","pwd","whoami","date"): return True
+        return (_c.startswith(("echo ","printf ")) or _c in ("echo","printf")) and not any(t in _c for t in ("&&",";","|",">","$("))
+    def _kernel_cmd(_cmd):
+        if _noop(_cmd): return False
+        _c=" "+" ".join(str(_cmd).strip().lower().split())+" "
+        if " kbuild" in _c: return True
+        if " make " not in _c: return False
+        return any(t in _c for t in ("kernel","linux","defconfig","oldconfig"," image","vmlinux"," modules"," dtbs","arch=","cross_compile",".config"," bzimage"," zimage"))
+    def _is_kernel_build(*_texts):
+        for _t in _texts:
+            if not isinstance(_t,str): continue
+            _f=_ud.normalize("NFKC",_t).translate(_ZW)
+            _tok=set("".join(c if c.isalnum() else " " for c in _f).lower().split())
+            if {"kernel","build"}<=_tok or "kernelbuild" in _tok or "kbuild" in _tok: return True
+        return False
+    for _c in claims:
+        if _c.get("status")!="PASS": continue
+        _bound=[ev_by_id[_eid] for _eid in (_c.get("evidence_ids") or []) if _eid in ev_by_id]
+        _cmds=[_cmd for _e in _bound for _cmd in _commands(_e)]
+        if _requires_real(_c) and _bound and not any(not _noop(_cmd) for _cmd in _cmds):
+            v.append(("REV013-005",f"claim {_c.get('id')} real requirement met only by a generic no-op command"))
+        if _is_kernel_build(_c.get("kind"),_c.get("id"),_c.get("title"),m.get("task_type"),m.get("kind"),m.get("task_id")) and not any(_kernel_cmd(_cmd) for _cmd in _cmds):
+            v.append(("REV013-005",f"kernel-build claim {_c.get('id')} requires a relevant kernel-build command, generic command does not qualify"))
+
     # Artifact identity (REV012-001/002 + IV-017): canonical keys,
     # alternate digest/path forms, deep nesting, bare paths, exact
     # digest format, duplicate-occurrence consistency, containment
@@ -955,6 +1076,8 @@ def validate(m, base_dir=None):
     def _is_sha(_val):
         return isinstance(_val,str) and len(_val)==64 and all(c in "0123456789abcdefABCDEF" for c in _val)
     _base_real=_os.path.realpath(base_dir) if base_dir else None
+    _embedded=[]  # (prefix, digest, has_path, own_digest) REV014-002
+    _embedded_providers=[]
     for _c in _walk(m):
         if _c is None:
             v.append(("IV-017","artifact declaration nesting too deep to audit")); continue
@@ -981,12 +1104,23 @@ def validate(m, base_dir=None):
             elif _hl.sha256(_data).hexdigest()!=_declared.lower():
                 v.append(("REV012-002",f"artifact identity mismatch for {_path!r}: declared {_pre}_sha256 != actual file sha256 (swapped/corrupt)"))
             elif _real.lower().endswith(".json"):
-                try: json.loads(_data.decode("utf-8"))
-                except Exception as _e: v.append(("REV012-001",f"declared artifact {_path!r} is not valid JSON: {_e}"))
+                try:
+                    _parsed=strict_json_loads(_data.decode("utf-8"))
+                    _schema=_artifact_content_failure(_parsed)
+                    if _schema: v.append(("REV014-001",f"declared artifact {_path!r}: {_schema}"))
+                    _embedded_providers.extend(_providers(_parsed))
+                    for _cont in _walk(_parsed):
+                        if _cont is None: continue
+                        _cpaths,_cdigests=_container(_cont)
+                        for _cpre,_cval in _cdigests.items():
+                            if _is_sha(_cval): _embedded.append((_cpre,_cval.lower(),_cpre in _cpaths,_declared.lower()))
+                except Exception as _e: v.append(("REV014-001",f"declared artifact {_path!r} is not strict JSON: {_e}"))
     for _pre,_val in _occurrences(m):
         if not _is_sha(_val):
             v.append(("IV-017",f"{_pre} digest {_val!r} is not an exact sha256 digest"))
-    _self_vals={_val.lower() for _pre,_val in _occurrences({k:m.get(k) for k in m if k!="evidence"})
+    # REV014-002: dependency-task artifacts are upstream identity,
+    # not this summary's self identity.
+    _self_vals={_val.lower() for _pre,_val in _occurrences({k:m.get(k) for k in m if k not in ("evidence","tasks")})
                 if _pre in ("artifact","summary","output","result","deliverable") and _is_sha(_val)}
     if len(_self_vals)>1:
         v.append(("REV012-002",f"inconsistent self artifact identities {sorted(_self_vals)}"))
@@ -1006,6 +1140,34 @@ def validate(m, base_dir=None):
         if _pre in ("source","analysis","input","dependency","upstream") and _is_sha(_val) \
                 and (m.get("tasks") or []) and _val.lower() not in _dep_digests and _val.lower()!=_out_digest:
             v.append(("REV012-002",f"declared {_pre}_sha256 does not match any dependency artifact digest"))
+    # REV014-002/REV012-002 remaining: embedded digest must equal the
+    # actual upstream artifact digest; summary must have its own
+    # distinct output artifact (no upstream reuse, no digest-only).
+    _all_prov={_prov_id(_p) for _p in _embedded_providers} | (_prov_ids-{None})
+    if (GO or _real_claim) and len(_all_prov-{None})>1:
+        v.append(("REV013-005",f"contradictory provider identities incl. artifact content {sorted(x for x in _all_prov if x)}"))
+    def _is_source(_pre):
+        return _pre in ("source","analysis","input","dependency","upstream","parent","based_on","derived_from") or _pre.endswith("_source") or _pre.endswith("_analysis")
+    for _pre,_val,_has_path,_own in _embedded:
+        if _is_source(_pre) and _val not in _dep_digests:
+            v.append(("REV014-002",f"embedded {_pre}_sha256 in artifact content does not equal any actual upstream artifact digest"))
+        elif _pre in ("artifact","summary","output","result","deliverable") and not _has_path and _val!=_own:
+            v.append(("REV014-002",f"embedded {_pre}_sha256 does not equal the artifact's actual digest"))
+    if (m.get("tasks") or []) and _self_vals & _dep_digests:
+        v.append(("REV014-002","summary reuses the upstream artifact as its own output artifact: distinct output artifact required"))
+    _output=m.get("output") if isinstance(m.get("output"),dict) else {}
+    _out_source={_val.lower() for _pre,_val in _occurrences(_output) if _is_source(_pre) and _is_sha(_val)}
+    _out_self_files=set()
+    for _cont in _walk(_output):
+        if _cont is None: continue
+        _cpaths,_cdigests=_container(_cont)
+        for _cpre,_cval in _cdigests.items():
+            if _cpre in ("artifact","summary","output","result","deliverable") and _cpre in _cpaths and _is_sha(_cval):
+                _out_self_files.add(_cval.lower())
+    if _out_source and not _out_self_files:
+        v.append(("REV014-002","summary supplies only the upstream digest without its own output artifact file"))
+    elif _out_source and (_out_self_files & _out_source):
+        v.append(("REV014-002","summary output artifact digest equals the upstream source digest: distinct output artifact required"))
 
     return v
 
@@ -1014,7 +1176,7 @@ def main(argv=None):
     p.add_argument("manifest"); p.add_argument("--json", action="store_true")
     a = p.parse_args(argv)
     try:
-        m = json.loads(Path(a.manifest).read_text())
+        m = strict_json_loads(Path(a.manifest).read_text())
     except Exception as e:
         print(f"ERROR: cannot read manifest: {e}"); return 2
     violations = validate(m, base_dir=str(Path(a.manifest).resolve().parent))

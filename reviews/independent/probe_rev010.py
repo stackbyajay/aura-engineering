@@ -10,6 +10,11 @@ only the action raising the expected invariant error counts as
 BLOCKED, and an unexpected exception in the action is also FAIL.
 Self-test: AURA_PROBE_SELFTEST_FIXTURE_FAIL=1 injects a fixture
 failure and must exit non-zero without printing ALL BLOCKED.
+REV013-004: each trial declares its exact expected invariant code;
+only that code counts as BLOCKED -- an unrelated invariant failure
+(e.g. I99) during a protected operation is FAIL, never
+"ALL BLOCKED AS EXPECTED". Self-test
+AURA_PROBE_SELFTEST_WRONG_CODE=1 injects I99 in the first action.
 Exit 0 only if every bypass is blocked as expected."""
 import os, pathlib, sys, tempfile, uuid
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -39,9 +44,17 @@ def done(m, evidence=EV, **kw):
     return m.state["tasks"]["t"]
 
 trials = []
-def trial(name, setup, action):
+def _code_of(e):
+    code = getattr(e, "code", None)
+    if isinstance(code, str) and code:
+        return code
+    head = str(e).split(":", 1)[0].strip()
+    return head if head.startswith("I") and head[1:].isdigit() else None
+def trial(name, setup, action, expected_code):
     """setup() prepares the fixture and returns context; action(ctx)
-    performs the bypass attempt. Fixture failure != blocked."""
+    performs the bypass attempt. Fixture failure != blocked, and
+    only the exact expected invariant code counts as BLOCKED
+    (REV013-004)."""
     try:
         if os.environ.get("AURA_PROBE_SELFTEST_FIXTURE_FAIL") and not trials:
             raise RuntimeError("injected fixture-preparation failure (self-test)")
@@ -50,10 +63,19 @@ def trial(name, setup, action):
         trials.append((name, f"FIXTURE-FAIL {type(e).__name__}: {e}"))
         return
     try:
+        if os.environ.get("AURA_PROBE_SELFTEST_WRONG_CODE") and not trials:
+            raise InvariantError("I99", "injected unrelated invariant "
+                                        "failure (self-test)")
         action(ctx)
         trials.append((name, "ALLOWED - FAIL"))
     except (InvariantError, EngineError) as e:
-        trials.append((name, f"BLOCKED {type(e).__name__}: {str(e)[:80]}"))
+        if _code_of(e) == expected_code:
+            trials.append((name, f"BLOCKED {_code_of(e)} "
+                                 f"{type(e).__name__}: {str(e)[:80]}"))
+        else:
+            trials.append((name, f"WRONG-CODE-FAIL expected "
+                                 f"{expected_code} got {_code_of(e)}: "
+                                 f"{str(e)[:80]}"))
     except Exception as e:
         trials.append((name, f"ERROR-FAIL {type(e).__name__}: {str(e)[:80]}"))
 
@@ -63,7 +85,7 @@ def setup1():
     m.compatibility_review("t", "rev", reason="compatible")
     return m, old
 trial("REV010-001 previous review after criteria revision", setup1,
-      lambda ctx: ctx[0].verify("t", "ver", True, **ctx[1]))
+      lambda ctx: ctx[0].verify("t", "ver", True, **ctx[1]), "I09")
 
 def setup2():
     m = machine()
@@ -72,7 +94,7 @@ def setup2():
          "success": False, "exit_code": 1}])
     return m, bind(t)
 trial("REV010-002 failed+successful evidence", setup2,
-      lambda ctx: ctx[0].verify("t", "ver", True, **ctx[1]))
+      lambda ctx: ctx[0].verify("t", "ver", True, **ctx[1]), "I02")
 
 def setup3():
     m = machine()
@@ -81,19 +103,19 @@ def setup3():
          "success": True, "exit_code": None}])
     return m, bind(t)
 trial("REV010-002 null exit_code", setup3,
-      lambda ctx: ctx[0].verify("t", "ver", True, **ctx[1]))
+      lambda ctx: ctx[0].verify("t", "ver", True, **ctx[1]), "I02")
 
 def setup4():
     m = machine(); t = done(m)
     return m, bind(t)
 trial("self-approval", setup4,
-      lambda ctx: ctx[0].verify("t", "maker", True, **ctx[1]))
+      lambda ctx: ctx[0].verify("t", "maker", True, **ctx[1]), "I01")
 
 def setup5():
     # ordinary interface must not mint a privileged verifier
     return machine(), None
 trial("REV010-005 ordinary privileged registration", setup5,
-      lambda ctx: ctx[0].register_agent("sneaky", role="verifier"))
+      lambda ctx: ctx[0].register_agent("sneaky", role="verifier"), "I01")
 
 for name, result in trials:
     print(name, "=>", result)

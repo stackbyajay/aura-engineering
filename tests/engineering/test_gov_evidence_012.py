@@ -147,7 +147,9 @@ class ArtifactEvasionIV017(unittest.TestCase):
         g = good(); g["output"] = {"artifact_path": "/nonexistent/x.json"}
         self.assertIn("IV-017", {c for c, _ in validate(g)})
         with tempfile.TemporaryDirectory() as d:
-            art = pathlib.Path(d) / "a.json"; art.write_text("{}")
+            # REV014-001: {} artifact no longer qualifies; use a
+            # non-empty trusted artifact object as the positive.
+            art = pathlib.Path(d) / "a.json"; art.write_text('{"ok": 1}')
             g = good()
             g["evidence"][0].update(artifact_path=str(art),
                                     artifact_sha256=f" {sha(art)} ")

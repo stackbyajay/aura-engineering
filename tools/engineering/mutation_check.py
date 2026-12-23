@@ -7,7 +7,8 @@ passes on the original must FAIL (probe assertion) on the mutant.
 REV008 reason-specific classification -- a mutant is KILLED only when the
 probe's own assertion fails on it. Everything else is classified, never
 counted as killed:
-  KILLED   probe assertion failed on mutant (reason=probe_assertion_failed)
+  KILLED   probe's own assertion (trusted code-object origin,
+           REV013-003) failed on mutant (reason=probe_assertion_failed)
   SURVIVED probe passed on mutant (probe_passed_on_mutant)
   ERROR    probe failed on original (probe_failed_on_original) or the
            mutant broke the probe harness (probe_harness_error_on_mutant)
@@ -162,8 +163,23 @@ _PROBE_WRAPPER = """
 import sys, traceback
 src = open(sys.argv[1]).read()
 expected = sys.argv[2] if len(sys.argv) > 2 else ""
+_code = compile(src, "<probe>", "exec")
+# REV013-003 trusted origin: collect the probe's own code objects.
+# KILLED requires the AssertionError to originate in one of THOSE
+# exact code objects (identity, not filename/message): an unrelated
+# assertion inside the mutated implementation carrying the expected
+# marker is a harness ERROR, never KILLED, even if it forges the
+# "<probe>" filename.
+_probe_codes = set()
+_stack = [_code]
+while _stack:
+    _c = _stack.pop()
+    if id(_c) in _probe_codes:
+        continue
+    _probe_codes.add(id(_c))
+    _stack.extend(x for x in _c.co_consts if hasattr(x, "co_consts"))
 try:
-    exec(compile(src, "<probe>", "exec"), {"__name__": "__main__"})
+    exec(_code, {"__name__": "__main__"})
 except AssertionError as _e:
     # REV010-006: KILLED only when the marker EQUALS this mutant's
     # expected probe id (PROBE_ASSERT:<expected>, optionally with a
@@ -172,7 +188,12 @@ except AssertionError as _e:
     traceback.print_exc()
     _msg = str(_e).strip()
     _want = "PROBE_ASSERT:" + expected
-    sys.exit(42 if expected and (_msg == _want or _msg.startswith(_want + ":"))
+    _tb = _e.__traceback__
+    while _tb is not None and _tb.tb_next is not None:
+        _tb = _tb.tb_next
+    _trusted = _tb is not None and id(_tb.tb_frame.f_code) in _probe_codes
+    sys.exit(42 if expected and _trusted
+             and (_msg == _want or _msg.startswith(_want + ":"))
              else 43)
 except BaseException:
     traceback.print_exc(); sys.exit(43)
