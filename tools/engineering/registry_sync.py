@@ -64,7 +64,11 @@ CANONICAL_MD_SOURCE_LINE = (
     'regeneration (134 findings) + GOV-EVIDENCE-029 exact REV029-001 '
     'confirmation-rejection and label-only REV030-001 dependency '
     'detection (136 findings, byte-identical KRI/AURA, durable intake '
-    'pending, REV030 exact definition pending, closure not claimed). '
+    'pending, REV030 exact definition pending, closure not claimed) + '
+    'GOV-EVIDENCE-030 exact REV030-001 prerequisite-prose detection and '
+    'label-only REV031-001 contract freeze (137 findings, byte-identical '
+    'KRI/AURA, durable intake pending, REV031 exact definition pending, '
+    'closure not claimed). '
     'Status FIXED_PENDING_VERIFICATION until independent re-score; '
     'OPEN = fix not yet present/verified or definition pending.')
 CANONICAL_MD_SUPERSEDED_HEADING = (
