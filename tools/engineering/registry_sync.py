@@ -68,7 +68,10 @@ CANONICAL_MD_SOURCE_LINE = (
     'GOV-EVIDENCE-030 exact REV030-001 prerequisite-prose detection and '
     'label-only REV031-001 contract freeze (137 findings, byte-identical '
     'KRI/AURA, durable intake pending, REV031 exact definition pending, '
-    'closure not claimed). '
+    'closure not claimed) + GOV-EVIDENCE-031 exact REV031-001 '
+    'external-contract continuity and REV030-001 adjacent-prose '
+    'residuals (137 findings, byte-identical KRI/AURA, durable '
+    'intake pending, closure not claimed). '
     'Status FIXED_PENDING_VERIFICATION until independent re-score; '
     'OPEN = fix not yet present/verified or definition pending.')
 CANONICAL_MD_SUPERSEDED_HEADING = (

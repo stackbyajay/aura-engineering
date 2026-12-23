@@ -225,9 +225,9 @@ CANONICAL_INTAKE_PINS = {
 # baseline + anchor) cannot update these.
 CANONICAL_REGISTRY_PINS = {
     "registry_anchor.json":
-        "309b75c6f2c460273a67abe2091bd45bda58b65b9d431e23118a3a99a7edbcfa",
+        "73beba072e1353a9534fdd3d4bb7f9741e2b525291650ec5a08a3d58d494bfb2",
     "REGISTRY.md":
-        "9f9342db2596675f51457689c28eaf3cd5dd3702903a4027036be82c4e76948c",
+        "639ea061ccecfc581d81be3918e248a26df3b30f0987a851f5f2d8bea8add8c8",
 }
 
 # REV024-001 canonical history-note pins: ordered sha256 of each
@@ -261,6 +261,7 @@ CANONICAL_HISTORY_NOTE_PINS = (
     "b01b9dad9be5abcfeea91e22f775fc3704f1526a78add05505d9c995c99475fa",  # GOV-EVIDENCE-027 sync note
     "b54011a21b92133404e1e2745b1481c373765b4eb1b6875571e2168a24f079b2",  # GOV-EVIDENCE-029 sync note
     "f27ae519a8c5dd377e0f807ea9c3ad6f72c6d6dddce692bd0da0e3e96144dd02",  # GOV-EVIDENCE-030 sync note
+    "49f5b409761ef79f68978e760d7f96b3b9b3f1965eee09da1d014a88f8b1d2c6",  # GOV-EVIDENCE-031 sync note
 )
 
 # REV026-003 label-registered findings pending reviewer intake:
@@ -283,10 +284,11 @@ LABEL_REGISTERED_PENDING_INTAKE = {
     # GOV-EVIDENCE-029: REV029-001 exact definition, durable intake
     # receipt pending; REV030-001 label only, exact definition pending.
     "REV029-001": "3a6fac30f107b9e51b538e8907d05add450648368de33582bb92e6fb1f77affa",
-    # GOV-EVIDENCE-030: REV030-001 exact definition replaces label;
-    # REV031-001 label only, exact definition pending.
-    "REV030-001": "39bdaf4c047ce356e102050cfe51d4a096b0fda1454f3a5067734907de9adb58",
-    "REV031-001": "994229936296001e9b7706143feeeb0f1c0800cfca8e1e435be91bb4d5ddd517",
+    # GOV-EVIDENCE-030: REV030-001 exact definition replaces label.
+    # GOV-EVIDENCE-031: REV031-001 exact external-contract definition
+    # replaces label; REV030-001 adjacent-prose residuals recorded.
+    "REV030-001": "2c43b4b8c1acdcdd37318f163556fd3a8b0108595d78b9a5e9e6b91fdb6edbb4",
+    "REV031-001": "2916d35f720625e04b61bb12834eb5309d80e99c35fa71809f7c97542c666fe4",
 }
 
 
