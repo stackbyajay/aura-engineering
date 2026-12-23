@@ -766,14 +766,148 @@
    "source": "GOV-EVIDENCE-012 independent probe"
   },
   {
-   "id": "REV013",
-   "definition": "DEFINITION_PENDING: GOV-REV-013 reviewer definitions unavailable in-repo at packet012 build; not invented; adjacent IV-017..IV-023 bypasses fixed pending exact definitions",
+   "id": "REV013-001",
+   "definition": "ordinary fresh helper binding still rejected after criteria revision plus fresh evidence and restart (global criteria version 2 vs task version 1); manually corrected binding accepted; original five-field/full V1 bindings correctly rejected",
+   "severity": "P1",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_gov_evidence_013.py (both repos, REV013-001..005 + REV014-001..003)",
+   "fixture_refs": [
+    {
+     "repo": "KRI",
+     "path": "tests/engineering/test_gov_evidence_013.py"
+    },
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_013.py"
+    }
+   ],
+   "source": "GOV-REV-013"
+  },
+  {
+   "id": "REV013-002",
+   "definition": "registry regeneration non-idempotent: first regeneration reproduces submitted registry, second generation changes registry/anchor because the GOV-EVIDENCE-012 history note is appended repeatedly",
+   "severity": "P1",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_gov_evidence_013.py (both repos, REV013-001..005 + REV014-001..003)",
+   "fixture_refs": [
+    {
+     "repo": "KRI",
+     "path": "tests/engineering/test_gov_evidence_013.py"
+    },
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_013.py"
+    }
+   ],
+   "source": "GOV-REV-013"
+  },
+  {
+   "id": "REV013-003",
+   "definition": "AURA mutation runner: unrelated assertion inside mutated implementation carrying expected marker returned KILLED",
+   "severity": "P1",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_gov_evidence_013.py (both repos, REV013-001..005 + REV014-001..003)",
+   "fixture_refs": [
+    {
+     "repo": "KRI",
+     "path": "tests/engineering/test_gov_evidence_013.py"
+    },
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_013.py"
+    }
+   ],
+   "source": "GOV-REV-013"
+  },
+  {
+   "id": "REV013-004",
+   "definition": "unrelated invariant failure (I99) during protected operation produced ALL BLOCKED AS EXPECTED",
+   "severity": "P1",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_gov_evidence_013.py (both repos, REV013-001..005 + REV014-001..003)",
+   "fixture_refs": [
+    {
+     "repo": "KRI",
+     "path": "tests/engineering/test_gov_evidence_013.py"
+    },
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_013.py"
+    }
+   ],
+   "source": "GOV-REV-013"
+  },
+  {
+   "id": "REV013-005",
+   "definition": "contradictory outer Ollama / inner Gemini provider identities verified on a real-required task; generic command=true still verified for kernel-build task",
    "severity": "P0",
-   "status": "OPEN",
-   "disposition_reason": "OPEN: exact REV013 definitions must be supplied/retrieved before closure can be claimed; packet012 fixes adjacent probed bypasses only",
-   "regression": "none - definition pending",
-   "fixture_refs": [],
-   "source": "GOV-REV-013 (definition pending)"
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_gov_evidence_013.py (both repos, REV013-001..005 + REV014-001..003)",
+   "fixture_refs": [
+    {
+     "repo": "KRI",
+     "path": "tests/engineering/test_gov_evidence_013.py"
+    },
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_013.py"
+    }
+   ],
+   "source": "GOV-REV-013"
+  },
+  {
+   "id": "REV014-001",
+   "definition": "duplicate JSON keys and non-finite artifact values (NaN) qualify with workflow PASS; AURA lacks strict JSON protections; invalid artifacts {functions:-1}, {}, [], null verified with matching digests; post-verification modification still shows verified immediately",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_gov_evidence_013.py (both repos, REV013-001..005 + REV014-001..003)",
+   "fixture_refs": [
+    {
+     "repo": "KRI",
+     "path": "tests/engineering/test_gov_evidence_013.py"
+    },
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_013.py"
+    }
+   ],
+   "source": "GOV-REV-014"
+  },
+  {
+   "id": "REV014-002",
+   "definition": "syntactically valid incorrect embedded source digest supports summary qualification; summary reusing upstream analysis file or supplying only upstream digest without output file PASS",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_gov_evidence_013.py (both repos, REV013-001..005 + REV014-001..003)",
+   "fixture_refs": [
+    {
+     "repo": "KRI",
+     "path": "tests/engineering/test_gov_evidence_013.py"
+    },
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_013.py"
+    }
+   ],
+   "source": "GOV-REV-014"
+  },
+  {
+   "id": "REV014-003",
+   "definition": "repeated migration appends duplicate history entries, the specific remaining cause of REV013-002",
+   "severity": "P1",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_gov_evidence_013.py (both repos, REV013-001..005 + REV014-001..003)",
+   "fixture_refs": [
+    {
+     "repo": "KRI",
+     "path": "tests/engineering/test_gov_evidence_013.py"
+    },
+    {
+     "repo": "AURA",
+     "path": "tests/engineering/test_gov_evidence_013.py"
+    }
+   ],
+   "source": "GOV-REV-014"
   }
  ],
  "superseded_history": [
@@ -853,12 +987,25 @@
    "fixture_refs": [],
    "superseded_reason": "erroneous REV010 mapping submitted in the GOV-EVIDENCE-010 packet (001/005/006/007 wrongly mapped, 002 expanded); canonical definition restored per GOV-REV-011/012 and REV012-003; preserved verbatim, not deleted",
    "superseded_by": "REV010-007 (canonical)"
+  },
+  {
+   "id": "REV013",
+   "definition": "DEFINITION_PENDING: GOV-REV-013 reviewer definitions unavailable in-repo at packet012 build; not invented; adjacent IV-017..IV-023 bypasses fixed pending exact definitions",
+   "severity": "P0",
+   "status": "OPEN",
+   "disposition_reason": "OPEN: exact REV013 definitions must be supplied/retrieved before closure can be claimed; packet012 fixes adjacent probed bypasses only",
+   "regression": "none - definition pending",
+   "fixture_refs": [],
+   "source": "GOV-REV-013 (definition pending)",
+   "superseded_reason": "aggregate DEFINITION_PENDING placeholder from GOV-EVIDENCE-012; exact individual REV013-001..005 definitions retrieved from GOV-REV-013/014 report and registered in GOV-EVIDENCE-013; preserved verbatim",
+   "superseded_by": "REV013-001..005 (exact)"
   }
  ],
  "history_notes": [
   "REV012-003: canonical REV010-001..007 restored and REV012-001..003 appended in GOV-EVIDENCE-011; erroneous submitted mapping preserved under superseded_history.",
   "IV-010/IV-015 remain OPEN_DESIGN: canonical definitions unavailable in-repo and not invented.",
   "GOV-EVIDENCE-011 AURA Engine fixes landed (7071491); REV010-003/004/005/007 and REV012-001/002 moved OPEN -> FIXED_PENDING_VERIFICATION.",
-  "GOV-EVIDENCE-012: IV-017..IV-023 appended from independent adversarial probes of packet011 fixes in both repos (same IDs, merged definitions noting AURA/KRI variants); REV013 recorded DEFINITION_PENDING/OPEN - definitions unavailable in-repo, not invented."
+  "GOV-EVIDENCE-012: IV-017..IV-023 appended from independent adversarial probes of packet011 fixes in both repos (same IDs, merged definitions noting AURA/KRI variants); REV013 recorded DEFINITION_PENDING/OPEN - definitions unavailable in-repo, not invented.",
+  "GOV-EVIDENCE-013: exact REV013-001..005 + REV014-001..003 registered individually from GOV-REV-013/014 report (75/100 NO-GO), aggregate REV013 placeholder moved to superseded_history; fixes in both repos FIXED_PENDING_VERIFICATION."
  ]
 }
