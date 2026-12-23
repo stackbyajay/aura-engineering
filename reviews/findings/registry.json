@@ -1,5 +1,5 @@
 {
- "registry_version": 1,
+ "registry_version": 2,
  "findings": [
   {
    "id": "DEF001",
@@ -310,8 +310,14 @@
    "definition": "obsolete criteria decision survives after fresh evidence is added",
    "severity": "P0",
    "status": "FIXED_PENDING_VERIFICATION",
-   "regression": "test_rev009 test_005_* (AURA+KRI validator)",
-   "source": "GOV-REV-009"
+   "regression": "test_rev009 test_005_* (AURA+KRI validator) + test_gov011_rev009_005_five_field_binding",
+   "source": "GOV-REV-009",
+   "fixture_refs": [
+    {
+     "repo": "KRI",
+     "path": "tests/engineering/test_gov_evidence_011.py"
+    }
+   ]
   },
   {
    "id": "REV009-006",
@@ -415,7 +421,9 @@
    "severity": "P1",
    "status": "OPEN_DESIGN",
    "regression": "none - design decision required",
-   "source": "GOV-REV-009 IV"
+   "source": "GOV-REV-009 IV",
+   "disposition_reason": "OPEN_DESIGN: canonical definition unavailable in this repo (held in verifier packet); not invented; awaiting reviewer-issued text",
+   "fixture_refs": []
   },
   {
    "id": "IV-011",
@@ -455,7 +463,9 @@
    "severity": "P1",
    "status": "OPEN_DESIGN",
    "regression": "none - design decision required",
-   "source": "GOV-REV-009 IV"
+   "source": "GOV-REV-009 IV",
+   "disposition_reason": "OPEN_DESIGN: canonical definition unavailable in this repo (held in verifier packet); not invented; awaiting reviewer-issued text",
+   "fixture_refs": []
   },
   {
    "id": "IV-016",
@@ -467,11 +477,154 @@
   },
   {
    "id": "REV010-001",
+   "definition": "execution evidence incomplete: command success=True without exit_code, spaced \"NOT TESTED\"/\"IN PROGRESS\" statuses, exit-zero without meaningful execution identity verify",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_gov011_001_* (KRI validator; AURA execution identity sibling)",
+   "source": "GOV-REV-011/012 canonical",
+   "fixture_refs": [
+    {
+     "repo": "KRI",
+     "path": "tests/engineering/test_gov_evidence_011.py"
+    }
+   ]
+  },
+  {
+   "id": "REV010-002",
+   "definition": "contradictory provider identity: failed+successful collection / real-required evidence provider=mock verifies",
+   "severity": "P0",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_gov011_002_* (KRI validator; AURA collection sibling)",
+   "source": "GOV-REV-011/012 canonical",
+   "fixture_refs": [
+    {
+     "repo": "KRI",
+     "path": "tests/engineering/test_gov_evidence_011.py"
+    }
+   ]
+  },
+  {
+   "id": "REV010-003",
+   "definition": "persistence: combined directory-sync + rollback-replacement failure leaves Engine restart failing",
+   "severity": "P0",
+   "status": "OPEN",
+   "regression": "none yet - AURA Engine persistence fix pending (sibling)",
+   "source": "GOV-REV-011/012 canonical",
+   "fixture_refs": []
+  },
+  {
+   "id": "REV010-004",
+   "definition": "human approval: stale generation rejected in manifest but no independently persisted unique human-decision record mandatory operationally",
+   "severity": "P0",
+   "status": "OPEN",
+   "regression": "test_gov011_004_* validator decision_id part; operational persisted record pending AURA (sibling)",
+   "source": "GOV-REV-011/012 canonical",
+   "fixture_refs": [
+    {
+     "repo": "KRI",
+     "path": "tests/engineering/test_gov_evidence_011.py"
+    }
+   ]
+  },
+  {
+   "id": "REV010-005",
+   "definition": "privileged principal: new privileged verifier registered via ordinary interface approves work; no separate administrative authority/revocation",
+   "severity": "P0",
+   "status": "OPEN",
+   "regression": "none yet - AURA administrative authority/revocation pending (sibling)",
+   "source": "GOV-REV-011/012 canonical",
+   "fixture_refs": []
+  },
+  {
+   "id": "REV010-006",
+   "definition": "mutation: unrelated assertion PROBE_ASSERT:wrong credited KILLED; exact assertion identity not enforced",
+   "severity": "P1",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_gov011_006_mutation_exact_assertion (KRI; AURA sibling)",
+   "source": "GOV-REV-011/012 canonical",
+   "fixture_refs": [
+    {
+     "repo": "KRI",
+     "path": "tests/engineering/test_gov_evidence_011.py"
+    }
+   ]
+  },
+  {
+   "id": "REV010-007",
+   "definition": "independent verifier: reports successful qualification when fixture preparation fails before protected operation",
+   "severity": "P1",
+   "status": "OPEN",
+   "regression": "none yet - independent verifier fixture-preparation failure pending (sibling)",
+   "source": "GOV-REV-011/012 canonical",
+   "fixture_refs": [
+    {
+     "repo": "AURA",
+     "path": "reviews/independent/probe_rev010.py"
+    }
+   ]
+  },
+  {
+   "id": "REV012-001",
+   "definition": "corrupted analysis artifact still final verification+PASS; no schema/content/linkage/dependent invalidation",
+   "severity": "P0",
+   "status": "OPEN",
+   "regression": "test_gov011_rev012_001_* validator part; AURA Engine invalidation pending (sibling)",
+   "fixture_refs": [
+    {
+     "repo": "KRI",
+     "path": "tests/engineering/test_gov_evidence_011.py"
+    }
+   ],
+   "source": "GOV-REV-012"
+  },
+  {
+   "id": "REV012-002",
+   "definition": "summary declares analysis digest as own artifact_sha256; Engine accepts inconsistent output/evidence/actual artifact identities",
+   "severity": "P0",
+   "status": "OPEN",
+   "regression": "test_gov011_rev012_002_* validator part; AURA Engine identity pending (sibling)",
+   "fixture_refs": [
+    {
+     "repo": "KRI",
+     "path": "tests/engineering/test_gov_evidence_011.py"
+    }
+   ],
+   "source": "GOV-REV-012"
+  },
+  {
+   "id": "REV012-003",
+   "definition": "canonical restoration claimed despite unchanged rejected registry",
+   "severity": "P1",
+   "status": "FIXED_PENDING_VERIFICATION",
+   "regression": "test_gov011_registry_* + registry_anchor.json (both repos)",
+   "fixture_refs": [
+    {
+     "repo": "KRI",
+     "path": "tests/engineering/test_gov_evidence_011.py"
+    },
+    {
+     "repo": "KRI",
+     "path": "reviews/findings/registry_anchor.json"
+    },
+    {
+     "repo": "AURA",
+     "path": "reviews/findings/registry_anchor.json"
+    }
+   ],
+   "source": "GOV-REV-012"
+  }
+ ],
+ "superseded_history": [
+  {
+   "id": "REV010-001",
    "definition": "previous review approves after criteria revision",
    "severity": "P0",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_rev010 test_001_* (AURA+KRI validator)",
-   "source": "GOV-REV-010"
+   "source": "GOV-REV-010",
+   "fixture_refs": [],
+   "superseded_reason": "erroneous REV010 mapping submitted in the GOV-EVIDENCE-010 packet (001/005/006/007 wrongly mapped, 002 expanded); canonical definition restored per GOV-REV-011/012 and REV012-003; preserved verbatim, not deleted",
+   "superseded_by": "REV010-001 (canonical)"
   },
   {
    "id": "REV010-002",
@@ -479,7 +632,10 @@
    "severity": "P0",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_rev010 test_002_* (AURA+KRI validator)",
-   "source": "GOV-REV-010"
+   "source": "GOV-REV-010",
+   "fixture_refs": [],
+   "superseded_reason": "erroneous REV010 mapping submitted in the GOV-EVIDENCE-010 packet (001/005/006/007 wrongly mapped, 002 expanded); canonical definition restored per GOV-REV-011/012 and REV012-003; preserved verbatim, not deleted",
+   "superseded_by": "REV010-002 (canonical)"
   },
   {
    "id": "REV010-003",
@@ -487,7 +643,10 @@
    "severity": "P0",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_rev010 test_003_*",
-   "source": "GOV-REV-010"
+   "source": "GOV-REV-010",
+   "fixture_refs": [],
+   "superseded_reason": "erroneous REV010 mapping submitted in the GOV-EVIDENCE-010 packet (001/005/006/007 wrongly mapped, 002 expanded); canonical definition restored per GOV-REV-011/012 and REV012-003; preserved verbatim, not deleted",
+   "superseded_by": "REV010-003 (canonical)"
   },
   {
    "id": "REV010-004",
@@ -495,7 +654,10 @@
    "severity": "P0",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_rev010 test_004_* (AURA+KRI validator)",
-   "source": "GOV-REV-010"
+   "source": "GOV-REV-010",
+   "fixture_refs": [],
+   "superseded_reason": "erroneous REV010 mapping submitted in the GOV-EVIDENCE-010 packet (001/005/006/007 wrongly mapped, 002 expanded); canonical definition restored per GOV-REV-011/012 and REV012-003; preserved verbatim, not deleted",
+   "superseded_by": "REV010-004 (canonical)"
   },
   {
    "id": "REV010-005",
@@ -503,7 +665,10 @@
    "severity": "P1",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_rev010 test_005_* (AURA+KRI)",
-   "source": "GOV-REV-010"
+   "source": "GOV-REV-010",
+   "fixture_refs": [],
+   "superseded_reason": "erroneous REV010 mapping submitted in the GOV-EVIDENCE-010 packet (001/005/006/007 wrongly mapped, 002 expanded); canonical definition restored per GOV-REV-011/012 and REV012-003; preserved verbatim, not deleted",
+   "superseded_by": "REV010-005 (canonical)"
   },
   {
    "id": "REV010-006",
@@ -511,7 +676,10 @@
    "severity": "P1",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_rev010 test_006_* + reviews/independent/probe_rev010.py",
-   "source": "GOV-REV-010"
+   "source": "GOV-REV-010",
+   "fixture_refs": [],
+   "superseded_reason": "erroneous REV010 mapping submitted in the GOV-EVIDENCE-010 packet (001/005/006/007 wrongly mapped, 002 expanded); canonical definition restored per GOV-REV-011/012 and REV012-003; preserved verbatim, not deleted",
+   "superseded_by": "REV010-006 (canonical)"
   },
   {
    "id": "REV010-007",
@@ -519,7 +687,14 @@
    "severity": "P1",
    "status": "FIXED_PENDING_VERIFICATION",
    "regression": "test_rev010 test_007_* + registry_baseline.json",
-   "source": "GOV-REV-010"
+   "source": "GOV-REV-010",
+   "fixture_refs": [],
+   "superseded_reason": "erroneous REV010 mapping submitted in the GOV-EVIDENCE-010 packet (001/005/006/007 wrongly mapped, 002 expanded); canonical definition restored per GOV-REV-011/012 and REV012-003; preserved verbatim, not deleted",
+   "superseded_by": "REV010-007 (canonical)"
   }
+ ],
+ "history_notes": [
+  "REV012-003: canonical REV010-001..007 restored and REV012-001..003 appended in GOV-EVIDENCE-011; erroneous submitted mapping preserved under superseded_history.",
+  "IV-010/IV-015 remain OPEN_DESIGN: canonical definitions unavailable in-repo and not invented."
  ]
 }
