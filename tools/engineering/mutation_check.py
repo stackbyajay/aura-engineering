@@ -90,15 +90,15 @@ except InvariantError:
     pass
 """},
     {"id": "M7-F08-gate-self-approval", "file": "tools/engineering/quality_gate.py",
-     "old": "if who and who.lower() in aliases:",
-     "new": "if who and who.lower() not in aliases:",
+     "old": "if isinstance(who,str) and who.strip() and who.strip().lower() in aliases:",
+     "new": "if isinstance(who,str) and who.strip() and who.strip().lower() not in aliases:",
      "probe": """
 from quality_gate import validate
 m = {"commit": "c1", "verdict": "GO", "implementer": "muse",
      "review_required": True,
-     "review": {"status": "COMPLETED", "reviewer": "chatgpt"},
+     "review": {"status": "COMPLETED", "reviewer": "chatgpt", "commit": "c1"},
      "approvals": {"verifier": "muse", "approver": "ajay"},
-     "claims": [], "evidence": [], "findings": [], "metrics": {},
+     "claims": [{"id": "C1", "status": "NOT_TESTED", "evidence_ids": []}], "evidence": [], "findings": [], "metrics": {},
      "execution": {}, "acceptance_criteria": {}}
 codes = {c for c, _ in validate(m)}
 assert "F08" in codes, f"self-approval not flagged: {codes}"

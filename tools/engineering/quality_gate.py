@@ -4,7 +4,7 @@ Validates an evidence manifest; rejects false completion (F01-F30).
 Manifest schema: see docs/engineering/ENGINEERING_FRAMEWORK.md
 Exit 0 = PASS, 1 = FAIL (gate violations), 2 = ERROR (malformed input).
 """
-import argparse, json, sys
+import argparse, json, math, sys
 from pathlib import Path
 
 STATUSES = {"PASS","FAIL","ERROR","BLOCKED","SKIPPED","NOT_TESTED","TIMED_OUT","CANCELLED","UNVERIFIED","NOT_APPLICABLE"}
@@ -20,6 +20,68 @@ def validate(m):
     evidence = m.get("evidence") or []; findings = m.get("findings") or []
     review = m.get("review") or {}; approvals = m.get("approvals") or {}
     metrics = m.get("metrics") or {}; execution = m.get("execution") or {}
+
+    # ---- DEF001-005 hardening (validator bypass fixes) ----
+    # DEF002: type confusion must be a violation, never a crash
+    for key, typ in (("claims",list),("evidence",list),("findings",list),
+                     ("review",dict),("approvals",dict),("metrics",dict),
+                     ("execution",dict),("acceptance_criteria",dict),("progress",dict)):
+        if m.get(key) is not None and not isinstance(m[key], typ):
+            v.append(("DEF002", f"{key} must be a {typ.__name__}"))
+    for key in ("claims","evidence","findings"):
+        if isinstance(m.get(key), list):
+            for i,it in enumerate(m[key]):
+                if not isinstance(it, dict):
+                    v.append(("DEF002", f"{key}[{i}] must be an object"))
+    if v: return v
+    # DEF003: normalize case/whitespace so verdict/severity/mode/identity
+    # checks cannot be evaded (" go ", "p0", " Mock ", " Muse ")
+    def _norm(x): return x.strip().upper() if isinstance(x,str) else x
+    def _low(x): return x.strip().lower() if isinstance(x,str) else x
+    if isinstance(m.get("verdict"),str): m["verdict"]=_norm(m["verdict"])
+    for c in claims:
+        if isinstance(c.get("status"),str): c["status"]=_norm(c["status"])
+        if isinstance(c.get("kind"),str): c["kind"]=_low(c["kind"])
+        if isinstance(c.get("required_levels"),list):
+            c["required_levels"]=[_norm(x) for x in c["required_levels"]]
+    for e in evidence:
+        for k in ("result","level","integration_level"):
+            if isinstance(e.get(k),str): e[k]=_norm(e[k]) if k!="integration_level" else _low(e[k])
+        if isinstance(e.get("dependency_mode"),str): e["dependency_mode"]=_low(e["dependency_mode"])
+    for f in findings:
+        if isinstance(f.get("severity"),str): f["severity"]=_norm(f["severity"])
+        if isinstance(f.get("status"),str): f["status"]=_norm(f["status"])
+    if isinstance(review.get("status"),str): review["status"]=_norm(review["status"])
+    if isinstance(execution.get("state"),str): execution["state"]=_norm(execution["state"])
+    # DEF001: empty / claim-free manifest cannot PASS; verdict must be known
+    if not commit: v.append(("DEF001","manifest missing commit"))
+    if m.get("verdict") not in ("GO","CONDITIONAL GO","NO-GO","PASS","COMPLETE","FAIL","BLOCKED"):
+        v.append(("DEF001", f"missing/unknown verdict {m.get('verdict')!r}"))
+    if not claims: v.append(("DEF001","manifest has no claims"))
+    # DEF004: numeric sanity - bool/NaN/inf/negative/string counts rejected
+    def _num(x): return isinstance(x,(int,float)) and not isinstance(x,bool) and math.isfinite(x)
+    for sect in (metrics, execution, m.get("progress") or {}):
+        for k,val in sect.items():
+            if isinstance(val,bool) or (isinstance(val,(int,float)) and not math.isfinite(val)):
+                v.append(("DEF004", f"non-finite/bool numeric {k}={val!r}"))
+    for k in ("executed","passed","failed","builds_executed"):
+        val=metrics.get(k)
+        if val is not None and (not _num(val) or val<0):
+            v.append(("DEF004", f"metrics.{k} must be a non-negative number"))
+    for k in ("success_rate_percent","build_success_rate_percent"):
+        val=metrics.get(k)
+        if val is not None and val!="N/A" and (not _num(val) or not 0<=val<=100):
+            v.append(("DEF004", f"metrics.{k} must be N/A or 0-100"))
+    for e in evidence:
+        ec=e.get("exit_code")
+        if ec is not None and (not isinstance(ec,int) or isinstance(ec,bool)):
+            v.append(("DEF004", f"evidence {e.get('id')} exit_code must be an integer"))
+    # DEF005: PASS evidence and completed review must bind to this commit
+    for e in evidence:
+        if e.get("result")=="PASS" and commit and e.get("commit")!=commit:
+            v.append(("DEF005", f"PASS evidence {e.get('id')} not bound to commit {commit}"))
+    if review.get("status")=="COMPLETED" and commit and review.get("commit")!=commit:
+        v.append(("DEF005","completed review not bound to this commit"))
     ev_by_id = {e.get("id"): e for e in evidence if isinstance(e, dict)}
     # F09 stale evidence / malformed evidence
     for e in evidence:
@@ -77,11 +139,11 @@ def validate(m):
         if m.get("verdict") in ("GO","PASS","COMPLETE"):
             v.append(("F07", "mandatory independent review not COMPLETED"))
     # F08 self-approval (incl. aliases)
-    implementer = (m.get("implementer") or "").lower()
-    aliases = {a.lower() for a in (m.get("implementer_aliases") or [])} | {implementer}
+    implementer = (m.get("implementer") or "").strip().lower()
+    aliases = {a.strip().lower() for a in (m.get("implementer_aliases") or []) if isinstance(a,str)} | {implementer}
     for role in ("verifier","reviewer","approver"):
         who = (approvals.get(role) or review.get(role) or "")
-        if who and who.lower() in aliases:
+        if isinstance(who,str) and who.strip() and who.strip().lower() in aliases:
             v.append(("F08", f"{role} {who} is the implementer (self-approval)"))
     # F10 repeated unsuccessful corrections
     if execution.get("consecutive_failed_corrections", 0) > execution.get("max_failed_corrections", 3):

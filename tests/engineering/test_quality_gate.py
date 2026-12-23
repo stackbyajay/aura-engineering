@@ -5,7 +5,7 @@ from quality_gate import validate
 
 def base():
     return {"commit":"abc123","verdict":"GO","implementer":"muse","review_required":True,
-      "review":{"status":"COMPLETED","reviewer":"chatgpt"},
+      "review":{"status":"COMPLETED","reviewer":"chatgpt","commit":"abc123"},
       "approvals":{"verifier":"ci","approver":"ajay"},
       "claims":[{"id":"C1","status":"PASS","evidence_ids":["E1"],"required_levels":["L2","L4"]}],
       "evidence":[{"id":"E1","commit":"abc123","result":"PASS","exit_code":0,"level":"L2","dependency_mode":"real"},
@@ -113,4 +113,32 @@ class TestGateV11(unittest.TestCase):
         m=good(); m["overall_score"]=95
         m["claims"].append({"id":"C2","status":"FAIL","mandatory":True,"evidence_ids":[]})
         self.assertIn("F30",codes(m))
+class TestDEF001to005(unittest.TestCase):
+    def test_def001_empty_and_claim_free(self):
+        self.assertIn("DEF001",codes({}))
+        m=good(); m["claims"]=[]; self.assertIn("DEF001",codes(m))
+        m=good(); del m["commit"]; self.assertIn("DEF001",codes(m))
+    def test_def002_type_confusion_no_crash(self):
+        for bad in ({"evidence":[123]},{"claims":"x"},{"claims":[None]},
+                    {"metrics":[]},{"findings":[42]}):
+            self.assertIn("DEF002",codes(bad))
+    def test_def003_case_whitespace_bypass(self):
+        m=good(); m["verdict"]=" go "
+        m["findings"]=[{"id":"x","severity":"p0","status":"open"}]
+        self.assertIn("F06",codes(m))
+        m=good(); m["approvals"]["verifier"]=" Muse "
+        self.assertIn("F08",codes(m))
+        m=good(); m["evidence"][1]["dependency_mode"]=" Mock "
+        m["evidence"][1]["integration_level"]="REAL"
+        self.assertIn("F03",codes(m))
+    def test_def004_numeric_bypass(self):
+        m=good(); m["metrics"]={"passed":1,"failed":1,"success_rate_percent":float("nan")}
+        self.assertIn("DEF004",codes(m))
+        m=good(); m["metrics"]={"executed":-1}; self.assertIn("DEF004",codes(m))
+        m=good(); m["evidence"][0]["exit_code"]=True; self.assertIn("DEF004",codes(m))
+        m=good(); m["evidence"][0]["exit_code"]="0"; self.assertIn("DEF004",codes(m))
+    def test_def005_unbound_evidence_and_review(self):
+        m=good(); del m["evidence"][0]["commit"]; self.assertIn("DEF005",codes(m))
+        m=good(); del m["review"]["commit"]; self.assertIn("DEF005",codes(m))
+
 if __name__=="__main__": unittest.main()
