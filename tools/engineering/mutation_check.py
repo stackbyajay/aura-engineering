@@ -239,6 +239,62 @@ with tempfile.TemporaryDirectory() as d:
             (e.code, e.reason, e.operation)
         assert m.state["tasks"]["kernel-build"]["status"] == "done"
 """},
+    {"id": "M11-REV017-001-source-identity",
+     "file": "src/aura/invariants.py",
+     "old": "    identity_failure = _source_identity_failure(\n"
+            "        state, task, out, ev, artifact_base, contract)",
+     "new": "    identity_failure = None",
+     "probe": INV_PROBE_HEAD + """
+import hashlib, pathlib, tempfile
+def sha(p): return hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest()
+with tempfile.TemporaryDirectory() as d:
+    p = pathlib.Path(d)
+    src = p / "src.py"; src.write_text("def f():\\n    return 1\\n")
+    other = p / "other.py"
+    other.write_text("def f():\\n    return 1\\ndef g():\\n    return 2\\n")
+    art = p / "a.json"; art.write_text('{"functions": 2}')
+    m = InvariantMachine(new_state(criteria=["c"]))
+    m.artifact_base = d
+    m.register_agent("maker", role="dev")
+    m.submit("work", "dev", title="Count functions in src.py",
+             measurement={"metric": "functions",
+                          "source_path": str(src),
+                          "source_sha256": sha(src)})
+    c = m.claim("work", "maker", "dev")
+    outcome = None
+    try:
+        m.complete("work", "maker",
+                   {"artifact_path": str(art),
+                    "artifact_sha256": sha(art),
+                    "source_path": str(other),
+                    "source_sha256": sha(other)},
+                   evidence=[{"result": "PASS",
+                              "dependency_mode": "real",
+                              "command": "make test", "exit_code": 0,
+                              "success": True}],
+                   lease_generation=c["lease_generation"])
+    except InvariantError as e:
+        outcome = (e.code, e.reason)
+    assert outcome == ("I02", "measurement_source_substituted"), \\
+        "PROBE_ASSERT:M11-REV017-001-source-identity"
+    assert m.state["tasks"]["work"]["status"] == "running", \\
+        "PROBE_ASSERT:M11-REV017-001-source-identity"
+"""},
+    {"id": "M12-REV017-002-deliverable-contract",
+     "file": "src/aura/invariants.py",
+     "old": "    if (deliverable or tokens & _DELIVERABLE_HINT_TOKENS) \\",
+     "new": "    if False and (deliverable or tokens & _DELIVERABLE_HINT_TOKENS) \\",
+     "probe": INV_PROBE_HEAD + """
+m = InvariantMachine(new_state(criteria=["c"]))
+try:
+    m.submit("work", "dev", title="Prepare a synopsis of findings")
+    raise AssertionError("PROBE_ASSERT:M12-REV017-002-deliverable-contract")
+except InvariantError as e:
+    assert (e.code, e.reason, e.operation) == \\
+        ("I02", "deliverable_contract_omitted", "submit"), \\
+        (e.code, e.reason, e.operation)
+    assert "work" not in m.state["tasks"]
+"""},
 ]
 
 

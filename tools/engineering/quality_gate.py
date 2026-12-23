@@ -1425,7 +1425,7 @@ def validate(m, base_dir=None):
         if _d>50: return
         if isinstance(_rec,dict):
             for _k,_val in _rec.items():
-                if _canon_key(_k) in ("required_outputs","output_contract","measurement","kernel_provenance","execution_provenance","provenance"): continue
+                if _canon_key(_k) in ("required_outputs","output_contract","measurement","task_contract","kernel_provenance","execution_provenance","provenance"): continue
                 if _METRIC.get(_canon_key(_k)) and isinstance(_val,int) and not isinstance(_val,bool):
                     yield (_METRIC[_canon_key(_k)],_val)
                 yield from _claims_measurements(_val,_d+1)
@@ -1445,15 +1445,67 @@ def validate(m, base_dir=None):
         if isinstance(_t,dict):
             for _pre,_path,_d,_data in _declared_files(_t.get("output")):
                 _materials.append(_data)
-    _claim_texts=" ".join(str(_c.get(_k) or "") for _c in claims for _k in ("kind","id","title"))+" "+str(m.get("task_id") or "")+" "+str(m.get("kind") or "")
-    _analysis=bool(set(_re.split(r"[^a-z]+",_claim_texts.lower()))&{"analysis","analyse","analyze","measurement","measure","count","audit","metrics"})
-    _summary=bool(set(_re.split(r"[^a-z]+",_claim_texts.lower()))&{"summary"}) or bool(_out_source)
+    _claim_texts=" ".join(str(_c.get(_k) or "") for _c in claims for _k in ("kind","id","title","task_type","outcome"))+" "+str(m.get("task_id") or "")+" "+str(m.get("kind") or "")+" "+str(m.get("title") or "")+" "+str(m.get("task_type") or "")+" "+str(m.get("outcome") or "")+" "+str(_output_rec.get("kind") or "")+" "+str(_output_rec.get("task_type") or "")
+    _tokens=set(_re.split(r"[^a-z]+",_re.sub(r"(?<=[a-z0-9])(?=[A-Z])"," ",_claim_texts).lower()))
+    _analysis=bool(_tokens&{"analysis","analyse","analyze","measurement","measure","count","audit","metrics"})
+    # REV017-002: vocabulary is only a hint that a deliverable
+    # contract was required; summary/synopsis/abstract/overview/
+    # recap are equivalent and enforcement comes from the contract
+    _summary=bool(_tokens&{"summary","synopsis","abstract","overview","recap","digest","briefing","report","writeup","deliverable","summarize","summarise"}) or bool(_out_source)
+    # REV017-001: pre-declared contract measurement specs bind the
+    # intended source identity (path+digest or source_task)
+    _contract_specs=[]
+    for _src in claims+[m]:
+        if not isinstance(_src,dict): continue
+        _tc=_src.get("task_contract") if isinstance(_src.get("task_contract"),dict) else {}
+        if "task_contract" in _src and not _tc and (GO or _src.get("status")=="PASS"):
+            v.append(("REV017-002","task_contract is empty/malformed; an empty contract enforces nothing and never qualifies"))
+        if set(str(_tc.get("task_type") or "").split("_"))&{"summary","synopsis","abstract","overview","recap","digest","briefing","report","writeup","deliverable"}: _summary=True
+        _meas=_src.get("measurement") or _tc.get("measurement")
+        if isinstance(_meas,dict): _contract_specs.append(_meas)
+        _req=_src.get("required_outputs") or _src.get("output_contract") or _tc.get("required_outputs")
+        for _entry in (_req if isinstance(_req,list) else [_req] if _req else []):
+            if isinstance(_entry,dict) and (_entry.get("metric") or _entry.get("measurement")): _contract_specs.append(_entry)
+    _producer_decls=[]
+    for _rec in [_output_rec]+list(evidence)+_own_parsed:
+        for _pre,_path,_d,_data in _declared_files(_rec):
+            if _is_src_pre(_pre): _producer_decls.append((_path,_d))
+        for _cont in _walk(_rec):
+            if _cont is None: continue
+            _cpaths,_cdigests=_container(_cont)
+            for _pre,_val in _cdigests.items():
+                if _is_src_pre(_pre) and _pre not in _cpaths and _is_sha(_val): _producer_decls.append((None,_val.lower()))
+            for _k,_val in _cont.items():
+                if _canon_key(_k) in ("source","input","source_file","input_file","upstream_file") and isinstance(_val,str) and _val.strip(): _producer_decls.append((_val.strip(),None))
     if GO or any(_c.get("status")=="PASS" for _c in claims):
+        for _spec in _contract_specs:
+            _metric=_METRIC.get(_canon_key(_spec.get("metric") or _spec.get("measurement") or _spec.get("name") or ""),_canon_key(_spec.get("metric") or _spec.get("measurement") or _spec.get("name") or ""))
+            _want_path=_spec.get("source_path") or _spec.get("input_path")
+            _want_digest=_spec.get("source_sha256") or _spec.get("input_sha256")
+            _source_task=_spec.get("source_task") or _spec.get("dependency_task")
+            if _source_task:
+                if not any(_d and _d in _dep_digests for _p,_d in _producer_decls):
+                    v.append(("REV017-001",f"producer declared source does not equal contract source_task {_source_task!r} artifact identity; omission/substitution never qualifies"))
+            elif not (isinstance(_want_path,str) and _want_path.strip() and _is_sha(_want_digest)):
+                v.append(("REV017-001",f"contract measurement {_metric} does not bind the intended source identity (source_path+source_sha256 or source_task); producer omission/substitution must not change enforcement"))
+            else:
+                _want_real=_os.path.realpath(_resolve(_want_path.strip()))
+                _materials.append(_file_data(_want_path.strip())); _explicit=True
+                if not any(_p and _d==_want_digest.lower() and _os.path.realpath(_resolve(_p))==_want_real for _p,_d in _producer_decls):
+                    v.append(("REV017-001",f"producer declared source {_producer_decls} does not equal contract source {_want_path!r} path+digest; a correct measurement of a substitute source never qualifies"))
+            if _metric and _metric not in {_mm for _mm,_vv in _meas_claims}:
+                v.append(("REV017-001",f"pre-declared contract measurement {_metric} is absent from the output artifact"))
+        if not _contract_specs and (_tokens&{"measurement","measure","count","counting","metrics"}):
+            v.append(("REV017-001","measurement task has no pre-declared measurement contract binding the metric and its intended source identity; generic output or producer-selected source never qualifies"))
         if not _meas_claims and _analysis and (_explicit or _materials):
             if any(_recompute(_metric,_data) is not None for _metric in ("functions","findings","lines") for _data in _materials) or _explicit:
                 v.append(("REV015-001","measurement artifact declares no measurement recomputed from source; generic artifact never qualifies"))
         for _metric,_val in _meas_claims:
-            if not (_explicit or _materials): continue
+            if not (_explicit or _materials):
+                if _analysis or _contract_specs:
+                    v.append(("REV015-001",f"claimed {_metric}={_val} cannot be recomputed: no contract-bound source was declared; producer omission never changes enforcement"))
+                    v.append(("REV017-001",f"claimed {_metric}={_val} has no contract-bound source identity; omission never qualifies"))
+                continue
             _recomputed=[_r for _data in _materials for _r in [_recompute(_metric,_data)] if _r is not None]
             if not _recomputed:
                 v.append(("REV015-001",f"claimed {_metric}={_val} cannot be recomputed from any declared source/dependency artifact; digest alone never proves a measurement"))
@@ -1586,14 +1638,19 @@ def validate(m, base_dir=None):
             for _pre,_path,_d,_data in _declared_files(_rec):
                 if _is_src_pre(_pre) and (_data is None or _hl.sha256(_data).hexdigest()!=_d):
                     v.append(("REV016-003",f"source {_path!r} changed since completion: declared {_pre}_sha256 does not match the current source bytes; analysis invalidated, fresh review required"))
-    # 003 summary contract
+    # 003 summary contract / REV017-002 deliverable contract:
+    # enforcement from the pre-declared contract, not vocabulary
     if _summary and (GO or any(_c.get("status")=="PASS" for _c in claims)):
         _contract=None
         for _src in claims+[m]+[ _t for _t in (m.get("tasks") or []) if isinstance(_t,dict)]:
-            if isinstance(_src,dict) and (_src.get("required_outputs") or _src.get("output_contract")):
-                _contract=_src.get("required_outputs") or _src.get("output_contract"); break
+            if isinstance(_src,dict):
+                _tc=_src.get("task_contract") if isinstance(_src.get("task_contract"),dict) else {}
+                _found=_src.get("required_outputs") or _src.get("output_contract") or _tc.get("required_outputs")
+                if _found:
+                    _contract=_found; break
         if not _contract:
             v.append(("REV015-003","summary has no pre-declared required_outputs contract; output contract must be declared before execution, distinct from inputs, with lineage"))
+            v.append(("REV017-002","deliverable task (summary/synopsis/abstract/overview/recap are equivalent) has no pre-declared required_outputs contract; generic output never qualifies"))
         else:
             _entries=_contract if isinstance(_contract,list) else [_contract]
             _self_files=[(_path,_d,_data) for _pre,_path,_d,_data in _declared_files(_output_rec) if _is_self_pre(_pre)]
@@ -1612,19 +1669,22 @@ def validate(m, base_dir=None):
                     if _want and _path!=_want and os.path.basename(_path)!=os.path.basename(str(_want)): continue
                     _chosen=(_idx,_path,_d,_data); break
                 if _chosen is None:
-                    v.append(("REV015-003",f"required output {_entry.get('name') or _want!r} has no declared output artifact file; generic output or bare upstream digest never satisfies the contract")); continue
+                    v.append(("REV015-003",f"required output {_entry.get('name') or _want!r} has no declared output artifact file; generic output or bare upstream digest never satisfies the contract"))
+                    v.append(("REV017-002",f"required output {_entry.get('name') or _want!r} has no declared output artifact file; generic output never satisfies the pre-declared deliverable contract")); continue
                 _idx,_path,_d,_data=_chosen; _used.add(_idx)
                 if _d in _dep_digests:
                     v.append(("REV015-003","required output artifact is an input/upstream artifact; outputs must be distinct from inputs"))
-                _fields_req=_entry.get("fields") or _entry.get("required_fields") or ([_entry.get("metric") or _entry.get("measurement")] if (_entry.get("metric") or _entry.get("measurement")) else ["summary"])
+                _fields_req=_entry.get("fields") or _entry.get("required_fields") or ([_entry.get("metric") or _entry.get("measurement")] if (_entry.get("metric") or _entry.get("measurement")) else [_entry.get("name") if isinstance(_entry.get("name"),str) and _entry.get("name").strip() else "summary"])
                 _p=_parsed(_data)
                 if not isinstance(_p,dict):
                     v.append(("REV015-003",f"required output artifact {_path!r} is not a JSON object carrying {_fields_req}"))
+                    v.append(("REV017-002",f"required output artifact {_path!r} is not a JSON object carrying {_fields_req}; generic artifact never satisfies the deliverable contract"))
                 else:
                     _present={_canon_key(_k):_val for _k,_val in _p.items()}
                     for _f in _fields_req:
-                        if _canon_key(_f) not in _present and not any(_METRIC.get(_k)==_METRIC.get(_canon_key(_f)) for _k in _present):
+                        if _canon_key(_f) not in _present and not (_METRIC.get(_canon_key(_f)) and any(_METRIC.get(_k)==_METRIC.get(_canon_key(_f)) for _k in _present)):
                             v.append(("REV015-003",f"required output artifact {_path!r} lacks required field {_f!r}; generic artifact never satisfies the contract"))
+                            v.append(("REV017-002",f"required output artifact {_path!r} lacks required field {_f!r}; generic artifact never satisfies the pre-declared deliverable contract"))
                 if (m.get("tasks") or []) and not (_lineage & _dep_digests):
                     v.append(("REV015-003","required output carries no lineage digest matching an upstream dependency artifact"))
                 if _d in _lineage:

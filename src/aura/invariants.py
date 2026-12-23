@@ -1542,6 +1542,375 @@ def _metric_name(value):
     return _METRIC_KEYS.get(canon, canon)
 
 
+# --- GOV-EVIDENCE-017 / REV017-001..002 --------------------------------
+# Immutable pre-execution task contract. The contract -- declared at
+# submit time, hash-bound into the task (and, on the Engine path, into
+# the evidence chain) -- is the ONLY authoritative statement of what
+# outcome is required: task type, required outputs, and for a source
+# measurement the intended source identity (path + digest, or the
+# dependency task whose verified artifact is the source). Producer
+# omission or substitution can never change enforcement: a contract
+# measurement without a bound source identity is rejected at submit,
+# and at complete/verify the producer's declared source must equal
+# the contract source exactly. Task vocabulary (summary/synopsis/
+# count/...) is at most a hint that a contract is required; it never
+# defines the enforcement, so synonyms cannot evade it and a contract
+# is enforced identically whatever words the title uses. A contract
+# invented in the output after completion is not a contract.
+
+_DELIVERABLE_TYPES = {"deliverable", "summary", "synopsis", "abstract",
+                      "overview", "recap", "digest", "briefing",
+                      "report", "writeup", "write_up"}
+_DELIVERABLE_HINT_TOKENS = _DELIVERABLE_TYPES | {"summarize",
+                                                 "summarise"}
+_MEASUREMENT_TYPES = {"measurement", "measure", "count", "metrics",
+                      "analysis_measurement"}
+_MEASUREMENT_HINT_TOKENS = {"measurement", "measure", "count",
+                            "counting", "metrics"}
+
+
+def _type_is_deliverable(task_type):
+    return isinstance(task_type, str) and bool(
+        set(task_type.split("_")) & _DELIVERABLE_TYPES)
+
+
+def _type_is_measurement(task_type):
+    return isinstance(task_type, str) and bool(
+        set(task_type.split("_")) & _MEASUREMENT_TYPES)
+
+
+def _norm_task_type(value):
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.strip():
+        raise InvariantError(
+            "I02", "task_type/outcome must be a non-empty string "
+                   "(REV017-002)",
+            reason="task_contract_malformed", operation="submit")
+    return "_".join(value.strip().lower().replace("-", " ").split())
+
+
+def _hint_tokens(task_id=None, title=None, task=None):
+    texts = [task_id, title]
+    if isinstance(task, dict):
+        texts += [task.get(k) for k in ("id", "title", "kind",
+                                        "task_type", "type")]
+        out = task.get("output")
+        if isinstance(out, dict):
+            texts += [out.get(k) for k in ("kind", "task_type",
+                                           "type", "task")]
+    tokens = set()
+    for text in texts:
+        if isinstance(text, str):
+            folded = unicodedata.normalize("NFKC", text).translate(
+                _ZERO_WIDTH)
+            spaced = []
+            for i, c in enumerate(folded):
+                if c.isupper() and i and (folded[i - 1].islower()
+                                          or folded[i - 1].isdigit()):
+                    spaced.append(" ")
+                spaced.append(c)
+            tokens |= set("".join(c if c.isalnum() else " "
+                                  for c in "".join(spaced))
+                          .lower().split())
+    return tokens
+
+
+def _bind_source_identity(spec, artifact_base, operation, deps,
+                          required, what="measurement"):
+    """Normalise the source identity in a contract spec in place.
+
+    A measurement source is bound as (source_path + source_sha256)
+    or as source_task (a declared dependency whose verified artifact
+    is the source). A path without a digest is hashed server-side at
+    submit time so the identity is bound before execution; a path
+    that cannot be read then, a digest without a path, or no source
+    at all fails closed (REV017-001)."""
+    source = spec.get("source")
+    if isinstance(source, dict):
+        for key, alt in (("source_path", "path"),
+                         ("source_sha256", "sha256"),
+                         ("source_task", "task")):
+            if spec.get(key) is None and source.get(alt) is not None:
+                spec[key] = source.get(alt)
+    elif isinstance(source, str) and source.strip() \
+            and spec.get("source_path") is None:
+        spec["source_path"] = source.strip()
+    path = spec.get("source_path") or spec.get("input_path")
+    digest = spec.get("source_sha256") or spec.get("input_sha256")
+    source_task = spec.get("source_task") or spec.get("dependency_task")
+    if source_task is not None:
+        if not _identity_ok(source_task):
+            raise InvariantError(
+                "I02", f"{what} source_task must be a task id "
+                       "(REV017-001)",
+                reason="measurement_source_contract_omitted",
+                operation=operation)
+        dep_ids = {str(d) for d in (deps or ())}
+        if dep_ids and source_task not in dep_ids and not any(
+                d.split(":")[-1] == source_task for d in dep_ids):
+            raise InvariantError(
+                "I02", f"{what} source_task {source_task!r} is not a "
+                       "declared dependency; the intended source "
+                       "must be bound in the pre-execution contract "
+                       "(REV017-001)",
+                reason="measurement_source_contract_omitted",
+                operation=operation)
+        spec["source_task"] = source_task
+        return spec
+    if path is None and digest is None:
+        if required:
+            raise InvariantError(
+                "I02", f"{what} declares no source identity: the "
+                       "intended source (source_path+source_sha256 "
+                       "or source_task) must be bound in the "
+                       "immutable pre-execution task contract; "
+                       "producer omission/substitution never "
+                       "changes enforcement (REV017-001)",
+                reason="measurement_source_contract_omitted",
+                operation=operation)
+        return spec
+    if not (isinstance(path, str) and path.strip()):
+        raise InvariantError(
+            "I02", f"{what} source digest without a source path "
+                   "does not bind the intended source identity "
+                   "(REV017-001)",
+            reason="measurement_source_contract_omitted",
+            operation=operation)
+    path = path.strip()
+    resolved = _resolve_artifact_path(path, artifact_base)
+    data = None
+    if os.path.isfile(resolved):
+        try:
+            with open(resolved, "rb") as f:
+                data = f.read()
+        except OSError:
+            data = None
+    actual = hashlib.sha256(data).hexdigest() if data is not None \
+        else None
+    if digest is not None and not _is_sha256(digest):
+        raise InvariantError(
+            "I02", f"{what} source_sha256 is not a sha256 digest "
+                   "(REV017-001)",
+            reason="measurement_source_contract_omitted",
+            operation=operation)
+    if digest is None:
+        if actual is None:
+            raise InvariantError(
+                "I02", f"{what} source {path!r} cannot be read at "
+                       "submit time to bind its digest into the "
+                       "task contract; failing closed (REV017-001)",
+                reason="measurement_source_unbound",
+                operation=operation)
+        digest = actual
+    elif actual is not None and actual != digest.lower():
+        raise InvariantError(
+            "I02", f"{what} contract source {path!r} digest does "
+                   "not match the source bytes at submit time; "
+                   "the intended source identity is inconsistent "
+                   "(REV017-001)",
+            reason="measurement_source_unbound", operation=operation)
+    spec["source_path"] = path
+    spec["source_sha256"] = digest.lower()
+    return spec
+
+
+def _normalize_measurement_contract(value, artifact_base, operation,
+                                    deps):
+    spec = _validate_measurement_spec(value, operation=operation)
+    if spec is None:
+        return None
+    spec["metric"] = _metric_name(spec.get("metric")
+                                  or spec.get("measurement")
+                                  or spec.get("name"))
+    return _bind_source_identity(spec, artifact_base, operation, deps,
+                                 required=True, what="measurement")
+
+
+def _normalize_required_outputs_contract(value, artifact_base,
+                                         operation, deps,
+                                         measurement=None):
+    entries = _validate_required_outputs(value, operation=operation)
+    if entries is None:
+        return None
+    for entry in entries:
+        metric = entry.get("metric") or entry.get("measurement")
+        if metric:
+            entry["metric"] = _metric_name(metric)
+            has_source = any(entry.get(k) for k in (
+                "source_path", "input_path", "source_sha256",
+                "input_sha256", "source_task", "dependency_task",
+                "source"))
+            if not has_source and isinstance(measurement, dict):
+                for key in ("source_path", "source_sha256",
+                            "source_task"):
+                    if measurement.get(key) is not None:
+                        entry[key] = measurement[key]
+                has_source = True
+            _bind_source_identity(entry, artifact_base, operation,
+                                  deps, required=True,
+                                  what="required-output measurement")
+        elif entry.get("source_path") or entry.get("input_path") \
+                or entry.get("source_task"):
+            # lineage source declared in the contract: bind its
+            # digest now so it cannot be re-pointed after execution
+            _bind_source_identity(entry, artifact_base, operation,
+                                  deps, required=False,
+                                  what="required-output lineage")
+    return entries
+
+
+def _build_task_contract(task_id=None, title=None, task_type=None,
+                         required_outputs=None, measurement=None,
+                         task_contract=None, artifact_base=None,
+                         operation="submit", deps=()):
+    """Build the immutable pre-execution contract from the submit
+    declaration. Returns the contract dict; raises InvariantError
+    when a deliverable/measurement requirement is hinted or declared
+    without the contract that defines its enforcement."""
+    declared = {}
+    if task_contract is not None:
+        if not isinstance(task_contract, dict) or not task_contract:
+            raise InvariantError(
+                "I02", "task_contract must be a non-empty object "
+                       "declaring task_type/required_outputs/"
+                       "measurement; an empty contract enforces "
+                       "nothing and never qualifies (REV017-002)",
+                reason="task_contract_malformed", operation=operation,
+                task_id=task_id)
+        declared = copy.deepcopy(task_contract)
+    def _pick(key, explicit, *alts):
+        value = declared.get(key)
+        for alt in alts:
+            if value is None:
+                value = declared.get(alt)
+        if explicit is not None and value is not None \
+                and explicit != value:
+            raise InvariantError(
+                "I02", f"contradictory {key} declarations in task "
+                       "contract (REV017-002)",
+                reason="task_contract_conflict", operation=operation,
+                task_id=task_id)
+        return explicit if explicit is not None else value
+    raw_type = _pick("task_type", task_type, "outcome", "type",
+                     "kind")
+    try:
+        norm_type = _norm_task_type(raw_type)
+    except InvariantError as e:
+        e.operation = operation
+        e.task_id = task_id
+        raise
+    raw_required = _pick("required_outputs", required_outputs,
+                         "output_contract")
+    raw_measurement = _pick("measurement", measurement)
+    # a contract-level source binds the measurement source identity
+    if isinstance(raw_measurement, dict) and any(
+            declared.get(k) is not None for k in (
+                "source", "source_path", "source_sha256",
+                "source_task")):
+        raw_measurement = copy.deepcopy(raw_measurement)
+        for key in ("source", "source_path", "source_sha256",
+                    "source_task"):
+            if raw_measurement.get(key) is None \
+                    and declared.get(key) is not None:
+                raw_measurement[key] = declared[key]
+    measurement_norm = _normalize_measurement_contract(
+        raw_measurement, artifact_base, operation, deps)
+    required_norm = _normalize_required_outputs_contract(
+        raw_required, artifact_base, operation, deps,
+        measurement=measurement_norm)
+    tokens = _hint_tokens(task_id, title)
+    deliverable = _type_is_deliverable(norm_type)
+    measuring = _type_is_measurement(norm_type)
+    if (deliverable or tokens & _DELIVERABLE_HINT_TOKENS) \
+            and not required_norm:
+        reason = "summary_output_contract_omitted" \
+            if "summary" in tokens or norm_type == "summary" \
+            else "deliverable_contract_omitted"
+        raise InvariantError(
+            "I02", "deliverable task has no pre-declared "
+                   "required_outputs contract: the required "
+                   "outputs must be declared in the immutable "
+                   "pre-execution task contract, whatever words "
+                   "the task title uses (summary/synopsis/"
+                   "abstract/overview/recap are equivalent, "
+                   "REV017-002)",
+            reason=reason, operation=operation, task_id=task_id)
+    has_metric_entry = any(
+        isinstance(e, dict) and e.get("metric")
+        for e in (required_norm or []))
+    if (measuring or tokens & _MEASUREMENT_HINT_TOKENS) \
+            and measurement_norm is None and not has_metric_entry:
+        raise InvariantError(
+            "I02", "measurement task has no pre-declared "
+                   "measurement contract binding the metric and "
+                   "its intended source identity (REV017-001)",
+            reason="measurement_contract_omitted",
+            operation=operation, task_id=task_id)
+    return {"version": 1, "task_type": norm_type,
+            "required_outputs": required_norm,
+            "measurement": measurement_norm}
+
+
+def _effective_contract(task):
+    """(contract, integrity_failure) for a persisted task.
+
+    The stored contract is authoritative; its hash and the
+    required_outputs/measurement/task_type mirrors must agree with
+    it, so a contract mutated (or invented) after submit is
+    detected. Legacy tasks without a stored contract synthesise one
+    from the mirrors -- deleting the contract therefore never
+    removes enforcement."""
+    contract = task.get("task_contract")
+    contract_hash = task.get("task_contract_hash")
+    if contract is None:
+        if contract_hash is not None:
+            return None, ("task_contract_tampered",
+                          "task contract was deleted after submit; "
+                          "the pre-execution contract is immutable "
+                          "(REV017-001/002)")
+        return {"version": 1,
+                "task_type": _norm_task_type(task.get("task_type"))
+                if isinstance(task.get("task_type"), str) else None,
+                "required_outputs": task.get("required_outputs"),
+                "measurement": task.get("measurement")}, None
+    if not isinstance(contract, dict) or not contract:
+        return None, ("task_contract_tampered",
+                      "persisted task contract is malformed "
+                      "(REV017-001/002)")
+    if not _is_sha256(contract_hash) \
+            or _hash(contract) != contract_hash.lower():
+        return None, ("task_contract_tampered",
+                      "task contract does not match its "
+                      "submit-time hash; a contract declared or "
+                      "mutated after execution never qualifies "
+                      "(REV017-001/002)")
+    for key in ("required_outputs", "measurement", "task_type"):
+        if task.get(key) != contract.get(key):
+            return None, ("task_contract_tampered",
+                          f"task {key} mirror does not match the "
+                          "immutable task contract (REV017-001/002)")
+    return contract, None
+
+
+def _contract_source_specs(contract):
+    """[(metric, spec)] source-bound measurements in the contract."""
+    specs = []
+    measurement = (contract or {}).get("measurement")
+    if isinstance(measurement, dict):
+        specs.append((_metric_name(measurement.get("metric")
+                                   or measurement.get("measurement")
+                                   or measurement.get("name")),
+                      measurement))
+    for entry in (contract or {}).get("required_outputs") or []:
+        if isinstance(entry, dict) and (entry.get("metric")
+                                        or entry.get("measurement")):
+            specs.append((_metric_name(entry.get("metric")
+                                       or entry.get("measurement")),
+                          entry))
+    return specs
+
+
 def _count_functions(text):
     """Trusted function-definition count recomputed from source bytes
     (REV015-001): Python def, Go func, Rust fn, JS function, and
@@ -1821,6 +2190,189 @@ def _source_change_failure(state, task, artifact_base):
             current)
 
 
+def _producer_source_declarations(out, ev, artifact_base):
+    """[(path, digest)] source identities the producer declared in
+    output/evidence/own artifact content. Contract-shaped subtrees
+    in the output (required_outputs/measurement/task_contract) are
+    NOT declarations: a contract invented after completion neither
+    binds nor satisfies the pre-execution contract (REV017-001)."""
+    decls = []
+
+    def walk(rec, depth=0):
+        if depth > 50:
+            return
+        if isinstance(rec, dict):
+            paths, digests = _container_decls(rec)
+            for prefix, path in paths.items():
+                if _is_source_prefix(prefix) \
+                        and isinstance(path, str) and path.strip():
+                    digest = digests.get(prefix)
+                    decls.append((path.strip(),
+                                  digest.lower()
+                                  if _is_sha256(digest) else None))
+            for prefix, digest in digests.items():
+                if _is_source_prefix(prefix) and prefix not in paths \
+                        and _is_sha256(digest):
+                    decls.append((None, digest.lower()))
+            for key, val in rec.items():
+                canon = _canon_key(key)
+                if canon in _SKIP_CLAIM_KEYS or canon == "task_contract":
+                    continue
+                if canon in ("source", "input", "source_file",
+                             "input_file", "upstream_file") \
+                        and isinstance(val, str) and val.strip():
+                    decls.append((val.strip(), None))
+                walk(val, depth + 1)
+        elif isinstance(rec, (list, tuple)):
+            for item in rec:
+                walk(item, depth + 1)
+
+    own_parsed = [parsed for record in [out] + list(ev)
+                  for _pre, _p, _d, _data, parsed in
+                  _declared_artifact_files(record, artifact_base)
+                  if parsed is not None]
+    for record in [out] + list(ev) + own_parsed:
+        walk(record)
+    # de-duplicate, order preserved
+    seen, unique = set(), []
+    for decl in decls:
+        if decl not in seen:
+            seen.add(decl)
+            unique.append(decl)
+    return unique
+
+
+def _real_source_path(path, artifact_base):
+    return os.path.realpath(_resolve_artifact_path(path, artifact_base))
+
+
+def _source_identity_failure(state, task, out, ev, artifact_base,
+                             contract):
+    """REV017-001: the producer's declared source must equal the
+    contract source identity exactly (resolved path + digest).
+    Omission, a digest-only or path-only declaration, and any
+    substituted/extra source fail closed; correctly measuring a
+    substitute source never qualifies the requested task."""
+    specs = _contract_source_specs(contract)
+    if not specs:
+        return None
+    decls = _producer_source_declarations(out, ev, artifact_base)
+    # dependency-artifact lineage declarations are legitimate extras
+    dep_identities = set()
+    for dep in _dep_closure(state, task):
+        for record in [dep.get("output")] + list(
+                dep.get("evidence") or []):
+            for _pre, path, digest, _data, _parsed in \
+                    _declared_artifact_files(record, artifact_base):
+                dep_identities.add(
+                    (_real_source_path(path, artifact_base), digest))
+                dep_identities.add((None, digest))
+    matched = set()
+    for metric, spec in specs:
+        source_task = spec.get("source_task") \
+            or spec.get("dependency_task")
+        if source_task:
+            dep = None
+            for cand in _dep_closure(state, task):
+                if cand.get("id") == source_task or str(
+                        cand.get("id", "")).split(":")[-1] \
+                        == source_task:
+                    dep = cand
+                    break
+            identities = set()
+            if dep is not None:
+                for record in [dep.get("output")] + list(
+                        dep.get("evidence") or []):
+                    for _pre, path, digest, _d, _p in \
+                            _declared_artifact_files(
+                                record, artifact_base):
+                        identities.add(
+                            (_real_source_path(path, artifact_base),
+                             digest))
+                        identities.add((None, digest))
+            if not identities:
+                return ("measurement_source_unbound",
+                        f"contract measurement {metric} source_task "
+                        f"{source_task!r} has no verified dependency "
+                        "artifact to bind the source identity "
+                        "(REV017-001)")
+            hits = [d for d in decls
+                    if ((_real_source_path(d[0], artifact_base)
+                         if d[0] else None), d[1]) in identities
+                    and d[1] is not None]
+            if not hits:
+                if not decls:
+                    return ("measurement_source_omitted",
+                            f"producer declared no source for the "
+                            f"contract measurement {metric} of "
+                            f"dependency {source_task!r}; omission "
+                            "never changes enforcement (REV017-001)")
+                return ("measurement_source_substituted",
+                        f"producer declared source {decls} does not "
+                        f"equal the contract source dependency "
+                        f"{source_task!r} artifact identity; a "
+                        "correct measurement of a substitute source "
+                        "never qualifies (REV017-001)")
+            matched.update(hits)
+            continue
+        want_path = spec.get("source_path") or spec.get("input_path")
+        want_digest = spec.get("source_sha256") \
+            or spec.get("input_sha256")
+        if not (isinstance(want_path, str) and want_path.strip()
+                and _is_sha256(want_digest)):
+            return ("measurement_source_contract_omitted",
+                    f"contract measurement {metric} does not bind "
+                    "the intended source identity "
+                    "(source_path+source_sha256 or source_task); "
+                    "failing closed (REV017-001)")
+        want_real = _real_source_path(want_path.strip(), artifact_base)
+        hits = [d for d in decls if d[0] and d[1] == want_digest.lower()
+                and _real_source_path(d[0], artifact_base) == want_real]
+        if hits:
+            matched.update(hits)
+            continue
+        if not decls:
+            return ("measurement_source_omitted",
+                    f"producer declared no source for the contract "
+                    f"measurement {metric} of {want_path!r}; "
+                    "omission never changes enforcement "
+                    "(REV017-001)")
+        if any(d[0] is None and d[1] == want_digest.lower()
+               for d in decls):
+            return ("measurement_source_digest_only",
+                    f"producer declared only the digest of contract "
+                    f"source {want_path!r} without its path; the "
+                    "declared source must equal the contract "
+                    "source path+digest (REV017-001)")
+        if any(d[0] and d[1] is None
+               and _real_source_path(d[0], artifact_base) == want_real
+               for d in decls):
+            return ("measurement_source_omitted",
+                    f"producer declared contract source "
+                    f"{want_path!r} without its digest; the "
+                    "declared source must equal the contract "
+                    "source path+digest (REV017-001)")
+        return ("measurement_source_substituted",
+                f"producer declared source {decls} does not equal "
+                f"the contract source {want_path!r} "
+                f"({want_digest.lower()[:12]}...); a correct "
+                "measurement of a substitute source never "
+                "qualifies the requested task (REV017-001)")
+    for decl in decls:
+        if decl in matched:
+            continue
+        identity = ((_real_source_path(decl[0], artifact_base)
+                     if decl[0] else None), decl[1])
+        if identity in dep_identities:
+            continue
+        return ("measurement_source_substituted",
+                f"producer declared an extra source {decl!r} "
+                "outside the contract source identity; "
+                "substitution never changes enforcement "
+                "(REV017-001)")
+    return None
+
+
 def _measurement_failure(state, task, out, ev, artifact_base):
     """REV015-001: a plausible-but-incorrect measurement never passes
     on digest alone. The trusted verifier recomputes the metric
@@ -1834,21 +2386,35 @@ def _measurement_failure(state, task, out, ev, artifact_base):
     claims = _claimed_measurements([out] + list(ev) + own_parsed)
     materials = _source_materials(state, task, out, ev, artifact_base)
     explicit = any(m["explicit"] for m in materials)
-    specs = []
-    if isinstance(task.get("measurement"), dict):
-        specs.append(task["measurement"])
-    for entry in task.get("required_outputs") or []:
-        if isinstance(entry, dict) and (entry.get("metric")
-                                        or entry.get("measurement")):
-            specs.append(entry)
+    contract, integrity = _effective_contract(task)
+    if integrity:
+        return integrity
+    # REV017-001: contract source identity is enforced before any
+    # recomputation, so a correct measurement of a substitute
+    # source is rejected for substitution, never recomputed into a
+    # PASS, and omission cannot switch verification off.
+    identity_failure = _source_identity_failure(
+        state, task, out, ev, artifact_base, contract)
+    if identity_failure:
+        return identity_failure
     required_metrics = []
-    for spec in specs:
-        metric = _metric_name(spec.get("metric")
-                              or spec.get("measurement")
-                              or spec.get("name"))
+    for metric, _spec in _contract_source_specs(contract):
         if metric and metric not in required_metrics:
             required_metrics.append(metric)
     analysis = _is_analysis_task(task)
+    out_tokens = _hint_tokens(task={"output": out}) \
+        if isinstance(out, dict) else set()
+    measuring_hint = bool((_hint_tokens(task=task) | out_tokens)
+                          & _MEASUREMENT_HINT_TOKENS) \
+        or _type_is_measurement((contract or {}).get("task_type"))
+    if measuring_hint and not required_metrics:
+        # claiming measurement qualification (task type/title/output
+        # kind) without a contract-bound source fails closed, even
+        # if the producer-selected source recomputes correctly
+        return ("measurement_contract_omitted",
+                "measurement qualification claimed without a "
+                "pre-declared measurement contract binding the "
+                "intended source identity (REV017-001)")
     if not claims and not required_metrics:
         if analysis and (explicit or materials):
             # measurement context with no measurement at all
@@ -1865,8 +2431,23 @@ def _measurement_failure(state, task, out, ev, artifact_base):
                         "measurement artifact declares no measurement "
                         "recomputed from its declared source "
                         "(REV015-001)")
+        if measuring_hint:
+            # REV017-001: a measurement task with a generic output
+            # and no source declaration never qualifies; the
+            # producer cannot switch verification off by omitting
+            # the source.
+            return ("measurement_contract_omitted",
+                    "measurement task declares no measurement "
+                    "recomputed from a contract-bound source; a "
+                    "generic output never qualifies (REV017-001)")
         return None
     if not materials and not required_metrics:
+        if measuring_hint:
+            return ("measurement_unverifiable",
+                    "claimed measurement cannot be recomputed: no "
+                    "contract-bound source was declared, and "
+                    "producer omission never changes enforcement "
+                    "(REV017-001)")
         return None  # bare count data, no source context to recompute
     for metric in required_metrics:
         if metric not in {m for m, _v in claims}:
@@ -1901,18 +2482,38 @@ def _contract_failure(state, task, out, ev, artifact_base, dep_digests):
     distinct output artifacts with lineage to the inputs. Omitted
     contract, generic {"v": 1}, upstream digest re-labelled as the
     output digest, and lineage-free artifacts never pass."""
-    summary = _is_summary_task(task)
-    contract = task.get("required_outputs")
-    if summary and not contract:
-        return ("summary_output_contract_omitted",
-                "summary task has no pre-declared required_outputs "
-                "contract; the output contract must be declared at "
-                "submit time, distinct from inputs, with lineage "
-                "(REV015-003)")
-    if not contract:
+    # REV017-002: enforcement comes from the pre-declared contract
+    # (task_type + required_outputs), never from task vocabulary.
+    # Vocabulary is only a hint that a contract was required, so
+    # "summary" and "synopsis" (abstract/overview/recap/...) are
+    # enforced identically and a contract-declaring task is
+    # enforced whatever words its title uses.
+    contract, integrity = _effective_contract(task)
+    if integrity:
+        return integrity
+    tokens = _hint_tokens(task=task) | (
+        _hint_tokens(task={"output": out})
+        if isinstance(out, dict) else set())
+    deliverable = _type_is_deliverable(
+        (contract or {}).get("task_type")) \
+        or bool(tokens & _DELIVERABLE_HINT_TOKENS)
+    required = (contract or {}).get("required_outputs")
+    if deliverable and not required:
+        reason = "summary_output_contract_omitted" \
+            if "summary" in tokens \
+            or (contract or {}).get("task_type") == "summary" \
+            else "deliverable_contract_omitted"
+        return (reason,
+                "deliverable task has no pre-declared "
+                "required_outputs contract; the output contract "
+                "must be declared in the immutable pre-execution "
+                "task contract, distinct from inputs, with "
+                "lineage, whatever words the task uses "
+                "(REV017-002)")
+    if not required:
         return None
     try:
-        entries = _validate_required_outputs(contract,
+        entries = _validate_required_outputs(required,
                                              operation="verify")
     except InvariantError as e:
         return (e.reason, str(e))
@@ -1966,8 +2567,14 @@ def _contract_failure(state, task, out, ev, artifact_base, dep_digests):
             metric = entry.get("metric") or entry.get("measurement")
             if metric:
                 fields = [metric]
-            elif summary:
-                fields = ["summary"]
+            elif deliverable:
+                # a deliverable contract entry with no explicit
+                # fields requires the named deliverable field, so
+                # a generic {"x": 1} artifact never satisfies it
+                # under any synonym (REV017-002)
+                name = entry.get("name")
+                fields = [name if isinstance(name, str)
+                          and name.strip() else "summary"]
             else:
                 fields = []
         if fields:
@@ -2399,6 +3006,19 @@ def validate_task_artifacts(state, task, output=None, evidence=None,
         for pre, _path, digest, _data, _parsed in
         _declared_artifact_files(record, artifact_base)
         if _is_source(pre)}
+    # REV017-001: the contract-bound source digest is a known
+    # identity, so a digest-only declaration of it reaches the
+    # exact measurement_source_digest_only attribution instead of
+    # a generic linkage failure
+    _contract_for_linkage, _integrity_for_linkage = \
+        _effective_contract(task)
+    if _contract_for_linkage:
+        for _metric, _spec in _contract_source_specs(
+                _contract_for_linkage):
+            _digest = _spec.get("source_sha256") \
+                or _spec.get("input_sha256")
+            if _is_sha256(_digest):
+                _explicit_source_digests.add(_digest.lower())
     for record in [out] + list(ev):
         for _pre, _path, _d, _data, _parsed in \
                 _declared_artifact_files(record, artifact_base):
@@ -3288,7 +3908,8 @@ class InvariantMachine:
     def submit(self, task_id, role, deps=(), idempotency_key=None,
                requires_real=False, contract_id=None,
                human_approval_required=False, required_outputs=None,
-               output_contract=None, measurement=None):
+               output_contract=None, measurement=None, title=None,
+               task_type=None, outcome=None, task_contract=None):
         if not isinstance(requires_real, bool) \
                 or not isinstance(human_approval_required, bool):
             raise InvariantError("I02", "requires_real/human_approval_required"
@@ -3313,15 +3934,25 @@ class InvariantMachine:
                        "declarations (REV015-003)",
                 reason="output_contract_conflict", operation="submit",
                 task_id=task_id, to_status="pending")
-        required_outputs = _validate_required_outputs(
-            required_outputs if required_outputs is not None
-            else output_contract, operation="submit")
-        measurement = _validate_measurement_spec(measurement,
-                                                 operation="submit")
+        # REV017-001/002: build the immutable pre-execution task
+        # contract now (task_type + required outputs + source-bound
+        # measurement); vocabulary only hints that it is required.
+        contract = _build_task_contract(
+            task_id=task_id, title=title,
+            task_type=task_type if task_type is not None else outcome,
+            required_outputs=required_outputs
+            if required_outputs is not None else output_contract,
+            measurement=measurement, task_contract=task_contract,
+            artifact_base=self.artifact_base, operation="submit",
+            deps=list(deps))
+        required_outputs = contract["required_outputs"]
+        measurement = contract["measurement"]
         payload = {"task_id": task_id, "role": role, "deps": list(deps),
                    "requires_real": requires_real,
                    "contract_id": contract_id,
                    "human_approval_required": human_approval_required,
+                   "title": title,
+                   "task_contract": contract,
                    "required_outputs": required_outputs,
                    "measurement": measurement}
         if idempotency_key is not None:
@@ -3351,6 +3982,10 @@ class InvariantMachine:
              "human_approval_required": human_approval_required,
              "requires_real": requires_real,
              "rejected_output_hash": None, "reassessment": None,
+             "title": title,
+             "task_type": contract["task_type"],
+             "task_contract": copy.deepcopy(contract),
+             "task_contract_hash": _hash(contract),
              "required_outputs": required_outputs,
              "measurement": measurement,
              "invalidation_generation": 0, "stale_artifact": False,
@@ -3755,6 +4390,12 @@ def check_state(state, now=None, artifact_base=None):
                     and canon not in maker_snapshot:
                 v.append(("I01", f"{tid} maker identity claimed as alias "
                                  f"by principal {canon}"))
+        # REV017-001/002: the pre-execution task contract is
+        # immutable; a mutated/deleted contract audits as tamper at
+        # any status, never as a weaker requirement.
+        _contract, _integrity = _effective_contract(t)
+        if _integrity:
+            v.append(("I02", f"{tid} {_integrity[1]}"))
         # I01
         if status == "verified":
             if not verdict.get("by"):

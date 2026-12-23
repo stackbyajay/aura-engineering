@@ -29,8 +29,20 @@ same-code wrong-reason, wrong-operation, wrong-exception and
 state-mutating rejections are FAIL. Self-tests
 AURA_PROBE_SELFTEST_WRONG_REASON=1 / _WRONG_OPERATION=1 /
 _WRONG_EXCEPTION=1 / _STATE_MUTATED=1 inject those.
+REV017-003: the negative-probe snapshot covers ALL protected state,
+not only task/agent/decision summaries: the complete state dict
+(global criteria list/version/hash/binding, principals incl.
+aliases/roles/revocation, task states and contracts, decisions,
+human decisions, budget, workflows, idempotency, invalidation
+events, evidence anchor), the evidence chain itself and persisted
+state/evidence files on the Engine path, and the findings
+registry/anchor files. Any mutation during a rejected operation --
+including an injected criteria_version change -- is
+STATE-MUTATED-FAIL with the changed protected keys named, never
+BLOCKED. Self-tests AURA_PROBE_SELFTEST_CRITERIA_MUTATED=1 /
+_ROLE_MUTATED=1 / _CHAIN_ANCHOR_MUTATED=1 inject those.
 Exit 0 only if every bypass is blocked as expected."""
-import os, pathlib, sys, tempfile, uuid
+import copy, hashlib, os, pathlib, sys, tempfile, uuid
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src")); sys.path.insert(0, str(ROOT / "tools/engineering"))
 from aura.invariants import InvariantMachine, InvariantError, new_state
@@ -61,21 +73,62 @@ trials = []
 def _code_of(e):
     code = getattr(e, "code", None)
     return code if isinstance(code, str) and code else None
+def _file_digest(path):
+    try:
+        p = pathlib.Path(path)
+        return hashlib.sha256(p.read_bytes()).hexdigest() \
+            if p.is_file() else None
+    except OSError:
+        return "unreadable"
+
 def _snapshot(ctx):
+    """REV017-003: snapshot ALL protected state. A summary snapshot
+    (task status/agents/decisions only) let an injected global
+    criteria_version change during a rejection survive
+    qualification; the complete state, chain anchor/generation,
+    registry/anchor files and persisted files are now compared."""
     m = ctx[0] if isinstance(ctx, tuple) else ctx
     state = getattr(m, "state", {}) or {}
-    return {
-        "tasks": {tid: (t.get("status"), t.get("attempts"),
-                        t.get("output_hash"),
-                        t.get("evidence_generation"),
-                        t.get("invalidation_generation", 0))
-                  for tid, t in (state.get("tasks") or {}).items()},
-        "agents": {a: (i.get("role"), bool(i.get("revoked")))
-                   for a, i in (state.get("agents") or {}).items()
-                   if isinstance(i, dict)},
-        "decisions": sorted(state.get("decisions") or {}),
-        "human_decisions": sorted(state.get("human_decisions") or {}),
+    snap = {
+        # complete state: criteria + criteria_version/hash/binding,
+        # principals/roles/aliases/revocation, every task field
+        # (status, contract, generations), decisions, human
+        # decisions, budget, workflows, idempotency, invalidation
+        # events and the evidence anchor/generation
+        "state": copy.deepcopy(state),
+        "criteria_version": state.get("criteria_version"),
+        "criteria_hash": state.get("criteria_hash"),
+        "evidence_anchor": copy.deepcopy(
+            state.get("evidence_anchor")),
+        # findings registry / anchor state
+        "registry": {name: _file_digest(
+            ROOT / "reviews/findings" / name)
+            for name in ("registry.json", "registry_anchor.json",
+                         "registry_baseline.json", "REGISTRY.md")},
     }
+    log = getattr(m, "log", None)
+    if log is not None:
+        try:
+            snap["evidence_chain"] = copy.deepcopy(log.entries())
+        except Exception as e:
+            snap["evidence_chain"] = f"unreadable:{type(e).__name__}"
+        snap["evidence_file_sha256"] = _file_digest(log.path)
+    state_path = getattr(m, "state_path", None)
+    if state_path is not None:
+        snap["state_file_sha256"] = _file_digest(state_path)
+    return snap
+
+def _changed_keys(before, after):
+    keys = []
+    for key in sorted(set(before) | set(after)):
+        if before.get(key) != after.get(key):
+            keys.append(key)
+            if key == "state" and isinstance(before.get(key), dict) \
+                    and isinstance(after.get(key), dict):
+                keys += [f"state.{k}" for k in sorted(
+                    set(before[key]) | set(after[key]))
+                    if before[key].get(k) != after[key].get(k)]
+    return keys
 
 def trial(name, setup, action, expected_code, expected_reason=None,
           expected_operation=None, expected_exception=InvariantError):
@@ -124,6 +177,42 @@ def trial(name, setup, action, expected_code, expected_reason=None,
                                  "(self-test)",
                                  reason=expected_reason,
                                  operation=expected_operation)
+        if os.environ.get("AURA_PROBE_SELFTEST_CRITERIA_MUTATED") \
+                and not trials:
+            m = ctx[0] if isinstance(ctx, tuple) else ctx
+            m.state["criteria_version"] = \
+                m.state.get("criteria_version", 1) + 1
+            raise InvariantError(expected_code,
+                                 "injected criteria_version mutation "
+                                 "during rejection (self-test)",
+                                 reason=expected_reason,
+                                 operation=expected_operation)
+        if os.environ.get("AURA_PROBE_SELFTEST_ROLE_MUTATED") \
+                and not trials:
+            m = ctx[0] if isinstance(ctx, tuple) else ctx
+            for info in (m.state.get("agents") or {}).values():
+                if isinstance(info, dict) \
+                        and info.get("role") != "admin":
+                    info["role"] = "admin"
+                    info.setdefault("aliases", []).append("injected")
+                    break
+            raise InvariantError(expected_code,
+                                 "injected principal role/alias "
+                                 "mutation during rejection "
+                                 "(self-test)",
+                                 reason=expected_reason,
+                                 operation=expected_operation)
+        if os.environ.get("AURA_PROBE_SELFTEST_CHAIN_ANCHOR_MUTATED") \
+                and not trials:
+            m = ctx[0] if isinstance(ctx, tuple) else ctx
+            m.state["evidence_anchor"] = {
+                "count": 999999, "head_hash": "0" * 64}
+            raise InvariantError(expected_code,
+                                 "injected evidence-chain anchor "
+                                 "mutation during rejection "
+                                 "(self-test)",
+                                 reason=expected_reason,
+                                 operation=expected_operation)
         if os.environ.get("AURA_PROBE_SELFTEST_FORGED_CODE") and not trials:
             raise EngineError(f"{expected_code}: forged message code "
                               "(self-test)")
@@ -153,7 +242,9 @@ def trial(name, setup, action, expected_code, expected_reason=None,
                                  f"{str(e)[:80]}"))
         elif after != before:
             trials.append((name, f"STATE-MUTATED-FAIL rejection "
-                                 f"changed state {before} -> {after}"))
+                                 f"changed protected state "
+                                 f"{_changed_keys(before, after)} "
+                                 f"(REV017-003)"))
         else:
             trials.append((name, f"BLOCKED {_code_of(e)}/"
                                  f"{expected_reason}/{expected_operation} "

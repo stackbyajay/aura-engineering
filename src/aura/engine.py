@@ -23,6 +23,7 @@ from .invariants import (InvariantError, InvariantMachine, accept_task, _identit
                          _kernel_provenance_failure,
                          _validate_required_outputs,
                          _validate_measurement_spec,
+                         _build_task_contract,
                          _source_snapshot, _source_change_failure,
                          _task_is_compilation, _is_inspection_command,
                          _record_commands as _engine_record_commands,
@@ -145,6 +146,8 @@ class Engine:
             t.setdefault("stale_criteria",False); t.setdefault("stale_evidence_hashes",[])
             t.setdefault("compatibility_review",None); t.setdefault("chain_evidence",True); t.setdefault("evidence_generation",0)
             t.setdefault("required_outputs",None); t.setdefault("measurement",None)
+            t.setdefault("task_type",None); t.setdefault("task_contract",None)
+            t.setdefault("task_contract_hash",None)
             t.setdefault("invalidation_generation",0); t.setdefault("stale_artifact",False)
             t.setdefault("invalidated_reason",None)
             t.setdefault("source_snapshot",None); t.setdefault("invalidated_source_snapshot",None)
@@ -356,7 +359,7 @@ class Engine:
                 raise EngineError("state records without evidence chain: forged state (IV-021)")
             return
         registered={}; revoked=set(); chain_decisions={}; chain_human={}
-        criteria_events=[]
+        criteria_events=[]; chain_contract_hashes={}
         for e in entries:
             detail=e.get("detail") or {}
             if e.get("event")=="agent_registered":
@@ -372,6 +375,10 @@ class Engine:
                     chain_human[hrec["decision_id"]]=hrec
             elif e.get("event")=="criteria_changed":
                 criteria_events.append(detail)
+            elif e.get("event")=="workflow_submitted":
+                # REV017-001/002: contract hashes anchored in chain
+                for _tid,_h in (detail.get("task_contract_hashes") or {}).items():
+                    chain_contract_hashes[_tid]=_h
         for canon,info in (self.state.get("agents") or {}).items():
             if isinstance(info,dict) and info.get("role")=="admin":
                 if info.get("aliases"):
@@ -388,6 +395,10 @@ class Engine:
             if isinstance(info,dict) and info.get("role") in ("verifier","reviewer","approver","human") \
                     and detail.get("authority")!=self.state.get("admin_id"):
                 raise EngineError(f"privileged principal {canon!r} registered without admin authority in chain (IV-021)")
+        for _tid,_h in chain_contract_hashes.items():
+            _t=(self.state.get("tasks") or {}).get(_tid)
+            if not isinstance(_t,dict) or _t.get("task_contract_hash")!=_h:
+                raise EngineError(f"task {_tid!r} contract hash state/chain mismatch: contract mutated after submit (REV017-001/002)")
         if (self.state.get("decisions") or {})!=chain_decisions:
             raise EngineError("decision records state/chain mismatch: forged or deleted decision record (IV-021)")
         if (self.state.get("human_decisions") or {})!=chain_human:
@@ -564,29 +575,39 @@ class Engine:
             for d in graph[n]: visit(d,path+[n])
             state[n]=2
         for n in ids: visit(n,[])
-    @staticmethod
-    def _spec_contract(sp):
-        # REV015-003/001 pre-declared contract/measurement in spec
+    def _spec_contract(self,sp):
+        # REV017-001/002: immutable pre-execution task contract
+        # built from the spec (task_type/outcome + required outputs
+        # + source-bound measurement) before any execution; title
+        # vocabulary only hints that a contract is required.
         req=sp.get("required_outputs", sp.get("output_contract"))
         if "required_outputs" in sp and "output_contract" in sp \
                 and sp["required_outputs"]!=sp["output_contract"]:
             raise EngineError("contradictory required_outputs/output_contract in spec (REV015-003)",code="I02",reason="output_contract_conflict",operation="submit_workflow")
         try:
-            return (_validate_required_outputs(req,operation="submit_workflow"),
-                    _validate_measurement_spec(sp.get("measurement"),operation="submit_workflow"))
+            return _build_task_contract(
+                task_id=sp["id"],title=sp["title"],
+                task_type=sp.get("task_type",sp.get("outcome")),
+                required_outputs=req,
+                measurement=sp.get("measurement"),
+                task_contract=sp.get("task_contract"),
+                artifact_base=self.artifact_base,
+                operation="submit_workflow",
+                deps=list(sp.get("deps",[])))
         except InvariantError as e:
             raise _engine_error(e,"submit_workflow") from e
-    @staticmethod
-    def _spec_payload(workflow_key,specs):
+    def _spec_payload(self,workflow_key,specs):
         norm=[]
         for sp in specs:
-            _req,_meas=Engine._spec_contract(sp)
+            _contract=self._spec_contract(sp)
             norm.append({"id":sp["id"],"title":sp["title"],"role":sp["role"],
                 "deps":sorted(sp.get("deps",[])),
                 "contract_id":sp.get("contract_id") or workflow_key,
                 "requires_real":sp.get("requires_real",False),
                 "human_approval_required":sp.get("human_approval_required",False),
-                "required_outputs":_req,"measurement":_meas})
+                "task_contract":_contract,
+                "required_outputs":_contract["required_outputs"],
+                "measurement":_contract["measurement"]})
         return sorted(norm,key=lambda x:x["id"])
     def submit_workflow(self,workflow_key,specs,agent_id="orchestrator"):
         """Idempotent: same key+same requirements returns existing;
@@ -614,6 +635,7 @@ class Engine:
                             "contract_id":t.get("contract_id") or workflow_key,
                             "requires_real":t.get("requires_real",False),
                             "human_approval_required":t.get("human_approval_required",False),
+                            "task_contract":t.get("task_contract") or {"version":1,"task_type":t.get("task_type"),"required_outputs":t.get("required_outputs"),"measurement":t.get("measurement")},
                             "required_outputs":t.get("required_outputs"),
                             "measurement":t.get("measurement")})
                     seen=_hash(sorted(legacy,key=lambda x:x["id"]))
@@ -627,7 +649,9 @@ class Engine:
                 if tid in self.state["tasks"]:
                     raise EngineError(f"task id collision: {tid} already exists (IV-003)")
                 ids.append(tid)
+            _contracts={}
             for sp,tid in zip(specs,ids):
+                _contract=self._spec_contract(sp); _contracts[tid]=_contract
                 self.state["tasks"][tid]={"id":tid,"title":sp["title"],"role":sp["role"],
                     "deps":[f"{workflow_key}:{d}" for d in sp.get("deps",[])],
                     "status":"pending","assignee":None,"output":None,"output_hash":None,
@@ -641,8 +665,11 @@ class Engine:
                     "human_approval_required":sp.get("human_approval_required",False),
                     "requires_real":sp.get("requires_real",False),
                     "stale_criteria":False,"stale_evidence_hashes":[],
-                    "required_outputs":Engine._spec_contract(sp)[0],
-                    "measurement":Engine._spec_contract(sp)[1],
+                    "task_type":_contract["task_type"],
+                    "task_contract":copy.deepcopy(_contract),
+                    "task_contract_hash":_hash(_contract),
+                    "required_outputs":_contract["required_outputs"],
+                    "measurement":_contract["measurement"],
                     "invalidation_generation":0,"stale_artifact":False,
                     "invalidated_reason":None,
                     "source_snapshot":None,"invalidated_source_snapshot":None,
@@ -650,7 +677,7 @@ class Engine:
                     "reassessment":None}
             self.state["workflows"][workflow_key]=ids
             self.state.setdefault("workflow_specs",{})[workflow_key]=payload_hash
-            self._append("workflow_submitted",agent_id,workflow_key,{"tasks":ids})
+            self._append("workflow_submitted",agent_id,workflow_key,{"tasks":ids,"task_contract_hashes":{tid:_hash(_contracts[tid]) for tid in ids}})
             return list(ids)
         return self._locked(fn)
     def _observe_invalidations(self):
