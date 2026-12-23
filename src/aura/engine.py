@@ -9,8 +9,8 @@ atomic acceptance operation (REV008).
 """
 import copy, fcntl, hashlib, json, math, os, pathlib, tempfile, time, uuid
 
-from .invariants import (InvariantError, accept_task, check_state,
-                         identity_closure, register_principal,
+from .invariants import (InvariantError, InvariantMachine, accept_task,
+                         check_state, identity_closure, register_principal,
                          _canon, _criteria_binding, _hash, _norm,
                          _registered_role, _stamp_evidence)
 
@@ -424,4 +424,51 @@ class Engine:
             return copy.deepcopy(t)
         return self._locked(fn)
     accept=verify
+    # I09 transitions on the persistent path (packet010 practical defect:
+    # these existed only on the in-memory InvariantMachine, so a real
+    # Engine workflow could not change criteria / add fresh evidence
+    # without bypassing the lock, anchored chain and rollback). Each
+    # delegates to InvariantMachine under _locked and appends a chain
+    # event in the same transaction; _validate_chain recognises the
+    # criteria_changed/evidence_added cycle on re-verification.
+    def change_criteria(self,new_criteria,reviewed_by=None,weakened=False,
+                        implementer=None):
+        def fn():
+            before=(self.state.get("criteria_version"),
+                    self.state.get("criteria_hash"))
+            version=InvariantMachine(self.state).change_criteria(
+                new_criteria,reviewed_by=reviewed_by,weakened=weakened,
+                implementer=implementer)
+            if (version,self.state.get("criteria_hash"))!=before:
+                self._append("criteria_changed",
+                             self.state.get("criteria_reviewed_by"),"criteria",
+                             {"criteria":list(self.state["criteria"]),
+                              "criteria_hash":self.state["criteria_hash"],
+                              "criteria_version":version,
+                              "weakened":bool(weakened)})
+            return version
+        return self._locked(fn)
+    def add_evidence(self,task_id,agent_id,evidence):
+        def fn():
+            before=len(self.state["tasks"].get(task_id,{}).get("evidence") or [])
+            t=InvariantMachine(self.state).add_evidence(task_id,agent_id,evidence)
+            self._append("evidence_added",t["assignee"],task_id,
+                         {"attempt":t["attempts"],
+                          "lease_generation":t["completed_lease_generation"],
+                          "evidence_generation":t["evidence_generation"],
+                          "evidence_hashes":[_hash(e) for e in t["evidence"][before:]]})
+            return copy.deepcopy(t)
+        return self._locked(fn)
+    def compatibility_review(self,task_id,reviewer_id,reason=""):
+        def fn():
+            t=InvariantMachine(self.state).compatibility_review(
+                task_id,reviewer_id,reason=reason)
+            self._append("compatibility_reviewed",
+                         t["compatibility_review"]["by"],task_id,
+                         {"attempt":t["attempts"],
+                          "criteria_hash":self.state.get("criteria_hash"),
+                          "criteria_version":self.state.get("criteria_version",1),
+                          "evidence_generation":t.get("evidence_generation",0)})
+            return copy.deepcopy(t)
+        return self._locked(fn)
     def status(self): return json.loads(json.dumps(self.state))

@@ -342,18 +342,44 @@ def _validate_chain(state, task, chain, anchor):
                 and detail.get("output_hash") == task.get("output_hash") \
                 and detail.get("attempt") == task.get("attempts") \
                 and detail.get("lease_generation") == \
-                task.get("completed_lease_generation") \
-                and detail.get("evidence_hashes") == [
-                    _hash(e) for e in (task.get("evidence") or [])]:
+                task.get("completed_lease_generation"):
             completed = entry
     if completed is not None:
+        # Evidence identity across the I09 cycle (packet010): completed
+        # hashes plus each later evidence_added event's hashes, in chain
+        # order, must reconstruct exactly the task's current evidence.
+        # Appending evidence outside the chain (or dropping it) fails.
+        detail = completed.get("detail") or {}
+        chain_hashes = list(detail.get("evidence_hashes") or [])
         for entry in chain:
             if entry.get("seq", 0) <= completed.get("seq", 0):
+                continue
+            if entry.get("task_id") == tid \
+                    and entry.get("event") == "evidence_added":
+                chain_hashes += list(
+                    (entry.get("detail") or {}).get("evidence_hashes") or [])
+        if chain_hashes != [_hash(e) for e in (task.get("evidence") or [])]:
+            raise InvariantError(
+                "I02", "evidence chain hashes do not reconstruct task "
+                       "evidence (completed + evidence_added != current)")
+        # A verified event blocks re-verification of this attempt unless
+        # a later criteria_changed event invalidated it (I09); two
+        # verified events with no intervening criteria change, and any
+        # rejected/cancelled event, remain inconsistent.
+        pending_verified = False
+        for entry in chain:
+            if entry.get("seq", 0) <= completed.get("seq", 0):
+                continue
+            if entry.get("event") == "criteria_changed":
+                pending_verified = False
                 continue
             detail = entry.get("detail") or {}
             if entry.get("task_id") == tid and entry.get("event") in (
                     "rejected", "cancelled", "verified") and detail.get(
                     "attempt", task.get("attempts")) == task.get("attempts"):
+                if entry["event"] == "verified" and not pending_verified:
+                    pending_verified = True
+                    continue
                 raise InvariantError(
                     "I02", f"evidence chain has later {entry['event']} event "
                            "for this attempt; state/chain inconsistent")
