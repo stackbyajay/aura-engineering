@@ -1,0 +1,14 @@
+{
+  "model_calls": 7,
+  "by_provider": {
+    "ollama": 6,
+    "gemini-SUBSTITUTED": 1
+  },
+  "implement_attempts": 4,
+  "amendments_rejections": 3,
+  "compile_runs": 2,
+  "test_runs": 2,
+  "prompt_tokens": 6552,
+  "output_tokens": 8439,
+  "model_seconds": 577.47
+}

@@ -1,0 +1,33 @@
+MODEL_CALL seq=7 role=verifier-review provider=ollama model=qwen2.5:0.5b seconds=27.59 prompt_tokens=1958 output_tokens=88
+Traceback (most recent call last):
+  File "/home/hatch/workspace/aura-engineering/src/aura/engine.py", line 509, in _locked
+    r=fn()
+      ^^^^
+  File "/home/hatch/workspace/aura-engineering/src/aura/engine.py", line 1078, in fn
+    t=accept_task(self.state,task_id,verifier_id,approve,reason=reason,
+      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/hatch/workspace/aura-engineering/src/aura/invariants.py", line 4040, in accept_task
+    verifier = _registered_role(state, verifier_id, REVIEWER_ROLES)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/hatch/workspace/aura-engineering/src/aura/invariants.py", line 359, in _registered_role
+    raise InvariantError(
+aura.invariants.InvariantError: I01: reviewer role 'lead' not authorised ['approver', 'human', 'reviewer', 'verifier']
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/home/hatch/workspace/aura-engineering/evidence/exec-036/run_assignment.py", line 362, in <module>
+    main()
+  File "/home/hatch/workspace/aura-engineering/evidence/exec-036/run_assignment.py", line 356, in main
+    {"init": do_init, "clarify": do_clarify, "contract": do_contract,
+  File "/home/hatch/workspace/aura-engineering/evidence/exec-036/run_assignment.py", line 334, in do_verify
+    gate_verify(e, f"{WF}:verify", "agent-lead", verdict == "APPROVE",
+  File "/home/hatch/workspace/aura-engineering/evidence/exec-036/run_assignment.py", line 114, in gate_verify
+    return e.verify(task_id, verifier, approve, reason, **acceptance_binding(done))
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/hatch/workspace/aura-engineering/src/aura/engine.py", line 1093, in verify
+    return self._locked(fn)
+           ^^^^^^^^^^^^^^^^
+  File "/home/hatch/workspace/aura-engineering/src/aura/engine.py", line 516, in _locked
+    raise _engine_error(e) from e
+aura.engine.EngineError: I01: reviewer role 'lead' not authorised ['approver', 'human', 'reviewer', 'verifier']

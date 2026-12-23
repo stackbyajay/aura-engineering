@@ -1,0 +1,31 @@
+MODEL_CALL seq=3 role=implementer-attempt1 provider=ollama model=qwen2.5:0.5b seconds=239.27 prompt_tokens=1923 output_tokens=2600
+attempt=1 provider=ollama model=qwen2.5:0.5b extracted=[]
+FAIL extraction: need audio_buf.h, audio_buf.c, test_audio_buf.c
+
+Traceback (most recent call last):
+  File "/home/hatch/workspace/aura-engineering/src/aura/engine.py", line 1040, in fn
+    validate_task_artifacts(self.state,t,output=output,evidence=stamped,artifact_base=self.artifact_base)
+  File "/home/hatch/workspace/aura-engineering/src/aura/invariants.py", line 3220, in validate_task_artifacts
+    raise InvariantError("I02", failure)
+aura.invariants.InvariantError: I02: files digest {} is not a sha256 digest (IV-017)
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "/home/hatch/workspace/aura-engineering/evidence/exec-036/run_assignment.py", line 342, in <module>
+    main()
+  File "/home/hatch/workspace/aura-engineering/evidence/exec-036/run_assignment.py", line 336, in main
+    {"init": do_init, "clarify": do_clarify, "contract": do_contract,
+  File "/home/hatch/workspace/aura-engineering/evidence/exec-036/run_assignment.py", line 266, in do_implement
+    done = e.complete(f"{WF}:implement", "agent-implementer",
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/hatch/workspace/aura-engineering/src/aura/engine.py", line 1064, in complete
+    return self._locked(fn)
+           ^^^^^^^^^^^^^^^^
+  File "/home/hatch/workspace/aura-engineering/src/aura/engine.py", line 509, in _locked
+    r=fn()
+      ^^^^
+  File "/home/hatch/workspace/aura-engineering/src/aura/engine.py", line 1041, in fn
+    except InvariantError as e: raise _engine_error(e) from e
+                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+aura.engine.EngineError: I02: files digest {} is not a sha256 digest (IV-017)

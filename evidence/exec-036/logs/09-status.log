@@ -1,0 +1,61 @@
+{
+  "exec036:clarify": {
+    "status": "verified",
+    "attempts": 1,
+    "output": {
+      "model": "qwen2.5:0.5b",
+      "provider": "ollama",
+      "question_marks": 10,
+      "questions_sha256": "8ad7248773d232527d6002723248250fe4d9ade4f8de791e27091ad2802fcf6b"
+    }
+  },
+  "exec036:contract": {
+    "status": "verified",
+    "attempts": 1,
+    "output": {
+      "contract_sha256": "378d45b698d1e53b1297ca86ada4c8f07b47fd1fbdfbb8cb9d71c1a18efca325",
+      "model": "qwen2.5:0.5b",
+      "provider": "ollama"
+    }
+  },
+  "exec036:implement": {
+    "status": "verified",
+    "attempts": 4,
+    "output": {
+      "attempt": 4,
+      "checks_pass": true,
+      "extracted": [
+        "audio_buf.c:b6cd7f8f6334177fd285ec40d0803e3863394c2441409ce5c73363268d51d3de",
+        "audio_buf.h:675b0824f63a15e599ecb0797e496a19304d3c3a9a796bffbb0a23848fcd80ec",
+        "test_audio_buf.c:9a52554a275035ee91ecf7db83b32bd7534ffb21b202403457a3e2be98598839"
+      ],
+      "model": "gemini-3.5-flash-lite",
+      "provider": "gemini-SUBSTITUTED"
+    }
+  },
+  "exec036:verify": {
+    "status": "verified",
+    "attempts": 1,
+    "output": {
+      "model": "qwen2.5:0.5b",
+      "provider": "ollama",
+      "review_sha256": "511623b4038a3e7d58e52a8db9230a08aa41f0b95bf2a031057568a047982279",
+      "verdict": "APPROVE"
+    }
+  }
+}
+chain_valid True
+counters {
+  "model_calls": 7,
+  "by_provider": {
+    "ollama": 6,
+    "gemini-SUBSTITUTED": 1
+  },
+  "implement_attempts": 4,
+  "amendments_rejections": 3,
+  "compile_runs": 2,
+  "test_runs": 2,
+  "prompt_tokens": 6552,
+  "output_tokens": 8439,
+  "model_seconds": 577.47
+}

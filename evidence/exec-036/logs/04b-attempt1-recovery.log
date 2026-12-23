@@ -1,0 +1,2 @@
+SELF_VERIFY_PROBE: rejected as required: I01: self-approval forbidden: verifier is the maker principal (alias-resolved)
+attempt1 REJECTED, amendment counter 1 chain True

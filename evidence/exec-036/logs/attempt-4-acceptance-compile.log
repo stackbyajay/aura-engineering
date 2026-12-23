@@ -1,0 +1,5 @@
+$ gcc -std=c11 -Wall -Wextra -Werror -I /home/hatch/workspace/aura-engineering/evidence/exec-036/attempts/attempt-4 /home/hatch/workspace/aura-engineering/evidence/exec-036/attempts/attempt-4/audio_buf.c /home/hatch/workspace/aura-engineering/evidence/exec-036/verifier/acceptance.c -o /home/hatch/workspace/aura-engineering/evidence/exec-036/attempts/attempt-4/acceptance
+exit=0
+--- stdout ---
+
+--- stderr ---

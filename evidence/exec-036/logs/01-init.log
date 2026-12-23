@@ -1,0 +1,1 @@
+INIT ['exec036:clarify', 'exec036:contract', 'exec036:implement', 'exec036:verify'] chain_valid True
